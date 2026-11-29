@@ -2055,16 +2055,17 @@ app.get("/api/lms/guru/siswa", async (req, res) => {
       kelas: managedClasses,
       siswa: students.map((s) => {
         const loginInfo = summarizeAccountSessions(s.akun?.sesi, now);
+        const safeNisn = typeof s.nisn === "string" ? s.nisn : "";
         return {
           id: s.id,
-          nama: s.nama,
-          nisn: s.nisn,
+          nama: s.nama ?? "",
+          nisn: safeNisn,
           telepon: s.telepon ?? "",
-          kelasId: s.kelasId,
+          kelasId: s.kelasId ?? null,
           kelasNama: s.kelasId ? kelasNameById.get(s.kelasId) ?? "" : "",
-          status: s.status,
+          status: s.status ?? "Aktif",
           punyaAkun: Boolean(s.akun?.aktif),
-          username: s.nisn.trim() || s.akun?.email || "",
+          username: safeNisn.trim() || s.akun?.email || "",
           statusLogin: loginInfo.statusLogin,
           lastLoginAt: loginInfo.lastLoginAt,
         };
@@ -4257,15 +4258,16 @@ app.get("/api/sekolah/:jenis", async (req, res) => {
       ]);
       rows = data.map((item) => {
         const loginInfo = summarizeAccountSessions(item.akun?.sesi, now);
+        const safeNisn = typeof item.nisn === "string" ? item.nisn : "";
         return {
           id: item.id,
-          nama: item.nama,
-          keterangan: item.nisn,
+          nama: item.nama ?? "",
+          keterangan: safeNisn,
           telepon: item.telepon ?? "",
-          kelasId: item.kelasId,
-          status: item.status,
+          kelasId: item.kelasId ?? null,
+          status: item.status ?? "Aktif",
           punyaAkun: Boolean(item.akun?.aktif),
-          username: item.nisn.trim() || item.akun?.email || "",
+          username: safeNisn.trim() || item.akun?.email || "",
           statusLogin: loginInfo.statusLogin,
           lastLoginAt: loginInfo.lastLoginAt,
         };

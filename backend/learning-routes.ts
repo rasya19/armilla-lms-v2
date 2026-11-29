@@ -122,20 +122,48 @@ export function learningRoutes(getSession: GetSession, today: () => Date) {
     const data = parseLearningContent(req.body, kind);
     if (!data) return res.status(400).json({ error: "Periksa kelas, mata pelajaran, judul, isi, tautan HTTPS, dan batas waktu." });
     try {
-      let target: { tahunAjaranId: string; kelasId: string; mapelId: string } | null = null;
-      if (data.jadwalId) {
-        target = await prisma.jadwalPelajaran.findFirst({ where: { ...scope(s), id: data.jadwalId, guruId: s.guruId }, select: { tahunAjaranId: true, kelasId: true, mapelId: true } });
-        if (!target) return res.status(404).json({ error: "Jadwal aktif tidak ditemukan." });
-      } else if (data.kelasId && data.mapelId) {
-        const [kelas, mapel, activeYear] = await Promise.all([
-          prisma.kelas.findFirst({ where: { id: data.kelasId, sekolahId: s.sekolahId }, select: { id: true } }),
-          prisma.mapel.findFirst({ where: { id: data.mapelId, sekolahId: s.sekolahId }, select: { id: true } }),
-          prisma.tahunAjaran.findFirst({
-            where: { sekolahId: s.sekolahId, mulai: { lte: today() }, selesai: { gte: today() } },
-            select: { id: true },
-          }),
+      const rawKelasIds: string[] = Array.isArray(req.body?.kelasIds)
+        ? Array.from(
+            new Set<string>(
+              (req.body.kelasIds as unknown[])
+                .filter((v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.trim().length <= 100)
+                .map((v: string) => v.trim()),
+            ),
+          ).slice(0, 50)
+        : [];
+      let targets: Array<{ tahunAjaranId: string; kelasId: string; mapelId: string }> = [];
+      if (data.jadwalId && rawKelasIds.length <= 1) {
+        const single = await prisma.jadwalPelajaran.findFirst({ where: { ...scope(s), id: data.jadwalId, guruId: s.guruId }, select: { tahunAjaranId: true, kelasId: true, mapelId: true } });
+        if (!single) return res.status(404).json({ error: "Jadwal aktif tidak ditemukan." });
+        targets = [single];
+      } else {
+        let resolvedMapelId = data.mapelId ?? "";
+        let resolvedYearId = "";
+        if (data.jadwalId) {
+          const sched = await prisma.jadwalPelajaran.findFirst({
+            where: { ...scope(s), id: data.jadwalId, guruId: s.guruId },
+            select: { tahunAjaranId: true, kelasId: true, mapelId: true },
+          });
+          if (sched) {
+            resolvedMapelId = resolvedMapelId || sched.mapelId;
+            resolvedYearId = sched.tahunAjaranId;
+          }
+        }
+        const requestedKelasIds = rawKelasIds.length > 0 ? rawKelasIds : (data.kelasId ? [data.kelasId] : []);
+        if (!requestedKelasIds.length || !resolvedMapelId) {
+          return res.status(400).json({ error: "Pilih minimal satu kelas dan mata pelajaran terlebih dahulu." });
+        }
+        const [validClasses, mapel, activeYear] = await Promise.all([
+          prisma.kelas.findMany({ where: { id: { in: requestedKelasIds }, sekolahId: s.sekolahId }, select: { id: true } }),
+          prisma.mapel.findFirst({ where: { id: resolvedMapelId, sekolahId: s.sekolahId }, select: { id: true } }),
+          resolvedYearId
+            ? Promise.resolve({ id: resolvedYearId })
+            : prisma.tahunAjaran.findFirst({
+                where: { sekolahId: s.sekolahId, mulai: { lte: today() }, selesai: { gte: today() } },
+                select: { id: true },
+              }),
         ]);
-        if (!kelas || !mapel) return res.status(404).json({ error: "Kelas atau mata pelajaran tidak ditemukan di sekolah ini." });
+        if (!validClasses.length || !mapel) return res.status(404).json({ error: "Kelas atau mata pelajaran tidak ditemukan di sekolah ini." });
         let year = activeYear ?? await prisma.tahunAjaran.findFirst({
           where: { sekolahId: s.sekolahId },
           orderBy: { mulai: "desc" },
@@ -149,19 +177,35 @@ export function learningRoutes(getSession: GetSession, today: () => Date) {
               nama: `${y}/${y + 1}`,
               semester: "Ganjil",
               mulai: new Date(`${y}-01-01T00:00:00.000Z`),
-              selesai: new Date(`${y}-12-31T00:00:00.000Z`),
+              selesai: new Date(`${y}-12-31T23:59:59.000Z`),
             },
             select: { id: true },
           });
         }
-        target = { tahunAjaranId: year.id, kelasId: kelas.id, mapelId: mapel.id };
+        targets = validClasses.map((k) => ({ tahunAjaranId: year!.id, kelasId: k.id, mapelId: mapel.id }));
       }
-      if (!target) return res.status(400).json({ error: "Pilih kelas dan mata pelajaran terlebih dahulu." });
-      const base = { ...target, sekolahId: s.sekolahId, guruId: s.guruId, judul: data.judul };
-      const result = kind === "materi"
-        ? await prisma.materiAjar.create({ data: { ...base, deskripsi: data.isi, tautan: data.tautan, jenis: "TEKS_TAUTAN" }, select: { id: true } })
-        : await prisma.tugas.create({ data: { ...base, instruksi: data.isi, batasWaktu: data.batasWaktu }, select: { id: true } });
-      return res.status(201).json(result);
+      if (!targets.length) return res.status(400).json({ error: "Pilih kelas dan mata pelajaran terlebih dahulu." });
+      if (targets.length === 1) {
+        const base = { ...targets[0], sekolahId: s.sekolahId, guruId: s.guruId, judul: data.judul };
+        const result = kind === "materi"
+          ? await prisma.materiAjar.create({ data: { ...base, deskripsi: data.isi, tautan: data.tautan, jenis: "TEKS_TAUTAN" }, select: { id: true } })
+          : await prisma.tugas.create({ data: { ...base, instruksi: data.isi, batasWaktu: data.batasWaktu }, select: { id: true } });
+        return res.status(201).json({ ...result, createdCount: 1 });
+      }
+      const created = await prisma.$transaction(
+        targets.map((t) => {
+          const base = { ...t, sekolahId: s.sekolahId, guruId: s.guruId, judul: data.judul };
+          return kind === "materi"
+            ? prisma.materiAjar.create({ data: { ...base, deskripsi: data.isi, tautan: data.tautan, jenis: "TEKS_TAUTAN" }, select: { id: true } })
+            : prisma.tugas.create({ data: { ...base, instruksi: data.isi, batasWaktu: data.batasWaktu }, select: { id: true } });
+        }),
+      );
+      return res.status(201).json({
+        id: created[0]?.id,
+        ids: created.map((c) => c.id),
+        createdCount: created.length,
+        message: `${kind === "materi" ? "Materi" : "Tugas"} berhasil dibagikan sekaligus ke ${created.length} kelas.`,
+      });
     } catch (error) {
       console.error("Gagal membuat materi atau tugas:", error);
       return res.status(503).json({ error: "Materi atau tugas belum dapat disimpan." });

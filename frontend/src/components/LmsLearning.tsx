@@ -273,6 +273,7 @@ export function LmsLearning({
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ jadwalId: "", kelasId: kelasId ?? "", mapelId: mapelId ?? "", judul: "", isi: "", tautan: "", batasWaktu: "" });
+  const [selectedKelasIds, setSelectedKelasIds] = useState<string[]>(() => (kelasId ? [kelasId] : []));
   const [editing, setEditing] = useState<Content | null>(null);
   const [editForm, setEditForm] = useState({ judul: "", isi: "", tautan: "", batasWaktu: "" });
   const [selected, setSelected] = useState<Content | null>(null);
@@ -347,11 +348,40 @@ export function LmsLearning({
       if (Number.isNaN(parsed.getTime())) { setError("Batas waktu tidak valid."); return; }
       batasWaktu = parsed.toISOString();
     }
+    const targetIds = selectedKelasIds.length > 0
+      ? selectedKelasIds
+      : (kelasId || form.kelasId ? [kelasId || form.kelasId] : []);
+    if (!useScheduleSelect && targetIds.length === 0) {
+      setError("Pilih minimal satu kelas tujuan.");
+      return;
+    }
     const payload = useScheduleSelect && form.jadwalId
-      ? { jadwalId: form.jadwalId, judul: form.judul, isi: form.isi, tautan: form.tautan, batasWaktu }
-      : { kelasId: kelasId || form.kelasId, mapelId: mapelId || form.mapelId, judul: form.judul, isi: form.isi, tautan: form.tautan, batasWaktu };
-    if (await mutate(`/${kind}`, "POST", payload, `${kind === "materi" ? "Materi" : "Tugas"} disimpan.`)) {
-      setForm({ jadwalId: "", kelasId: kelasId ?? "", mapelId: mapelId ?? "", judul: "", isi: "", tautan: "", batasWaktu: "" }); setPage(1); setCreateOpen(false);
+      ? {
+          jadwalId: form.jadwalId,
+          ...(targetIds.length > 1 ? { kelasIds: targetIds } : {}),
+          judul: form.judul,
+          isi: form.isi,
+          tautan: form.tautan,
+          batasWaktu,
+        }
+      : {
+          kelasId: targetIds[0],
+          kelasIds: targetIds,
+          mapelId: mapelId || form.mapelId,
+          judul: form.judul,
+          isi: form.isi,
+          tautan: form.tautan,
+          batasWaktu,
+        };
+    const successLabel =
+      targetIds.length > 1
+        ? `${kind === "materi" ? "Materi" : "Tugas"} berhasil dibagikan ke ${targetIds.length} kelas.`
+        : `${kind === "materi" ? "Materi" : "Tugas"} disimpan.`;
+    if (await mutate(`/${kind}`, "POST", payload, successLabel)) {
+      setForm({ jadwalId: "", kelasId: kelasId ?? "", mapelId: mapelId ?? "", judul: "", isi: "", tautan: "", batasWaktu: "" });
+      setSelectedKelasIds(kelasId ? [kelasId] : []);
+      setPage(1);
+      setCreateOpen(false);
     }
   }
   async function handlePhotoSelected(event: React.ChangeEvent<HTMLInputElement>) {
@@ -441,7 +471,7 @@ export function LmsLearning({
 
   return <section className="mt-6 rounded-xl border border-[#e6dfd0] bg-[#f8f6ef] p-5">
     {!kelasId && <><h2 className="font-bold">Materi dan tugas</h2><p className="mt-2 text-sm text-slate-600">Hanya periode aktif dan kelas yang sesuai ditampilkan. Tautan harus HTTPS; pastikan penerima memiliki izin mengaksesnya.</p></>}
-    <div className="mt-3 flex flex-wrap items-center gap-3">{!kelasId && <><button type="button" aria-pressed={kind === "materi"} onClick={() => switchKind("materi")} className={`rounded-full px-4 py-2 text-sm font-bold ${kind === "materi" ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>Materi</button><button type="button" aria-pressed={kind === "tugas"} onClick={() => switchKind("tugas")} className={`rounded-full px-4 py-2 text-sm font-bold ${kind === "tugas" ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>Tugas</button></>}{role === "GURU" && <button type="button" onClick={() => { setError(""); setForm((prev) => ({ ...prev, kelasId: kelasId ?? prev.kelasId ?? schoolKelas[0]?.id ?? "", mapelId: mapelId ?? prev.mapelId ?? schoolMapel[0]?.id ?? "" })); setCreateOpen(true); }} className="master-primary ml-auto">{kelasId && kind === "materi" ? "+ Bagikan Materi ke Kelas ini" : `+ Buat ${kind}`}</button>}</div>
+    <div className="mt-3 flex flex-wrap items-center gap-3">{!kelasId && <><button type="button" aria-pressed={kind === "materi"} onClick={() => switchKind("materi")} className={`rounded-full px-4 py-2 text-sm font-bold ${kind === "materi" ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>Materi</button><button type="button" aria-pressed={kind === "tugas"} onClick={() => switchKind("tugas")} className={`rounded-full px-4 py-2 text-sm font-bold ${kind === "tugas" ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>Tugas</button></>}{role === "GURU" && <button type="button" onClick={() => { setError(""); const defaultKelas = kelasId ?? form.kelasId ?? schoolKelas[0]?.id ?? ""; setForm((prev) => ({ ...prev, kelasId: defaultKelas, mapelId: mapelId ?? prev.mapelId ?? schoolMapel[0]?.id ?? "" })); setSelectedKelasIds(defaultKelas ? [defaultKelas] : []); setCreateOpen(true); }} className="master-primary ml-auto">{kelasId && kind === "materi" ? "+ Bagikan Materi ke Kelas ini" : `+ Buat ${kind}`}</button>}</div>
     {error && !createOpen && !editing && <p role="alert" className="mt-3 text-sm font-semibold text-rose-700">{error}</p>}{message && <p role="status" className="mt-3 text-sm font-semibold text-green-700">{message}</p>}
     {role === "GURU" && createOpen && <SchoolModal title={`Buat ${kind}`} busy={busy} onClose={() => { setCreateOpen(false); setError(""); }}><form onSubmit={create}>
       {assignmentError && <p role="alert" className="mt-2 text-sm text-rose-700">{assignmentError} <button type="button" onClick={() => setVersion((v) => v + 1)} className="font-bold underline">Coba lagi</button></p>}
@@ -449,15 +479,6 @@ export function LmsLearning({
         <label className="mt-3 block text-sm font-semibold">Jadwal mengajar<select required className={field} value={form.jadwalId} onChange={(e) => setForm({ ...form, jadwalId: e.target.value })}><option value="">Pilih jadwal aktif</option>{filteredAssignments?.map((a) => <option key={a.id} value={a.id}>{a.mapel.nama} · {a.kelas.nama} · {a.tahunAjaran.nama} {a.tahunAjaran.semester} · {days[a.hari]} {a.jamMulai}–{a.jamSelesai}</option>)}</select></label>
       ) : (
         <>
-          {!kelasId && (
-            <label className="mt-3 block text-sm font-semibold">
-              Kelas tujuan
-              <select required className={field} value={form.kelasId} onChange={(e) => setForm({ ...form, kelasId: e.target.value })}>
-                <option value="">Pilih kelas</option>
-                {schoolKelas.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
-              </select>
-            </label>
-          )}
           {!mapelId && (
             <label className="mt-3 block text-sm font-semibold">
               Mata pelajaran
@@ -470,10 +491,67 @@ export function LmsLearning({
           {!canCreate && <p className="mt-2 text-sm text-amber-800">Belum ada kelas atau mata pelajaran terdaftar di sekolah ini.</p>}
         </>
       )}
+      {schoolKelas.length > 0 && (
+        <div className="mt-3 rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-indigo-950">
+              Bagikan ke Kelas ({selectedKelasIds.length}/{schoolKelas.length} dipilih)
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedKelasIds(schoolKelas.map((k) => k.id))}
+                className="rounded-lg border border-indigo-300 bg-white px-2 py-0.5 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100"
+              >
+                Pilih Semua Kelas
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKelasIds(kelasId ? [kelasId] : [])}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+              >
+                {kelasId ? "Hanya Kelas Ini" : "Reset"}
+              </button>
+            </div>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-600">
+            Centang beberapa kelas sekaligus untuk membuat {kind} secara kolektif dalam 1 kali simpan.
+          </p>
+          <div className="mt-2 grid max-h-36 grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
+            {schoolKelas.map((k) => {
+              const checked = selectedKelasIds.includes(k.id);
+              return (
+                <label
+                  key={k.id}
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                    checked
+                      ? "border-indigo-500 bg-indigo-100/80 text-indigo-950"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedKelasIds((prev) => (prev.includes(k.id) ? prev : [...prev, k.id]));
+                      } else {
+                        setSelectedKelasIds((prev) => prev.filter((id) => id !== k.id));
+                      }
+                    }}
+                    className="h-3.5 w-3.5 rounded accent-indigo-600"
+                  />
+                  <span className="truncate">{k.nama}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <label className="mt-3 block text-sm font-semibold">Judul<input required maxLength={200} className={field} value={form.judul} onChange={(e) => setForm({ ...form, judul: e.target.value })} /></label>
       <label className="mt-3 block text-sm font-semibold">{kind === "materi" ? "Isi materi (boleh kosong jika ada tautan)" : "Instruksi tugas"}<textarea required={kind === "tugas"} maxLength={5000} className={field} value={form.isi} onChange={(e) => setForm({ ...form, isi: e.target.value })} /></label>
       {kind === "materi" ? <label className="mt-3 block text-sm font-semibold">Tautan HTTPS (opsional)<input type="url" maxLength={2000} className={field} value={form.tautan} onChange={(e) => setForm({ ...form, tautan: e.target.value })} /></label> : <label className="mt-3 block text-sm font-semibold">Batas waktu WIB (opsional)<input type="datetime-local" className={field} value={form.batasWaktu} onChange={(e) => setForm({ ...form, batasWaktu: e.target.value })} /></label>}
-      {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}<button disabled={busy || !canCreate} className={button}>Simpan {kind}</button>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}<button disabled={busy || !canCreate || selectedKelasIds.length === 0} className={button}>{selectedKelasIds.length > 1 ? `Simpan ${kind} ke ${selectedKelasIds.length} kelas` : `Simpan ${kind}`}</button>
     </form></SchoolModal>}
     {role !== "SISWA" && editing && <SchoolModal title={`Edit ${kind}`} busy={busy} onClose={() => { setEditing(null); setError(""); }}><form onSubmit={saveEdit}>
       <p className="text-xs text-slate-600">{editing.mapel.nama} · {editing.kelas.nama} · {editing.tahunAjaran.nama} {editing.tahunAjaran.semester}</p>

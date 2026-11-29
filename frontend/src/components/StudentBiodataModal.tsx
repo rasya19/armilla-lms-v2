@@ -13,7 +13,7 @@ import {
   Upload,
   UserRound,
 } from "lucide-react";
-import { buildKopSuratProfile, KopSurat } from "./KopSurat";
+import { buildKopSuratProfile, KopSurat, renderKopSuratHtml } from "./KopSurat";
 import type { SchoolProfile } from "./schoolProfile";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 
@@ -385,15 +385,152 @@ export function StudentBiodataModal({
     setLocked(true);
   }
 
+  function escapeHtml(text: string): string {
+    return text.replace(
+      /[&<>"']/g,
+      (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? ch),
+    );
+  }
+
+  function handlePrintBiodata() {
+    if (!meta) return;
+    const kopProfile = buildKopSuratProfile(meta.kopSurat, meta.sekolah);
+    const sName = meta.kopSurat?.nama || meta.sekolah.nama || "PKBM";
+    const sNpsn = meta.kopSurat?.npsn || meta.sekolah.npsn || "-";
+    const sAddress = meta.kopSurat?.alamatLengkap || meta.sekolah.alamat || "-";
+    const ttl = [form.tempatLahir.trim(), form.tanggalLahir ? formatTanggalIndo(form.tanggalLahir) : ""].filter(Boolean).join(", ") || "-";
+    const hasTransfer = Boolean(
+      form.isSiswaPindahan || form.asalLembaga.trim() || form.keteranganPindah.trim() || form.semesterMasuk.trim(),
+    );
+    const rows: Array<[string, string, string]> = [
+      ["1.", "Nama Lengkap Peserta Didik", meta.siswa.nama],
+      ["2.", "NISN / Nomor Induk", meta.siswa.nisn || "-"],
+      ["3.", "Kelas / Program Kesetaraan", meta.kelasNama || meta.siswa.jenjang || "-"],
+      ["4.", "Tempat, Tanggal Lahir", ttl],
+      ["5.", "Jenis Kelamin", formatJk(form.jenisKelamin)],
+      ["6.", "Anak ke-berapa", form.anakKe.trim() || "-"],
+      ["7.", "Alamat Peserta Didik", form.alamat.trim() || "-"],
+      ["8.", "Satuan Pendidikan", `${sName} (NPSN: ${sNpsn})`],
+      ["9.", "Alamat Satuan Pendidikan", sAddress],
+      ["10.", "Nama Orang Tua / Wali", form.namaOrangTuaWali.trim() || "-"],
+      ["11.", "Pekerjaan Orang Tua / Wali", form.pekerjaanOrangTuaWali.trim() || "-"],
+      ...(hasTransfer
+        ? ([
+            ["12.", "Asal Satuan Pendidikan / Lembaga", form.asalLembaga.trim() || "-"],
+            [
+              "13.",
+              "Tanggal / Semester Masuk",
+              [form.tanggalMasuk ? formatTanggalIndo(form.tanggalMasuk) : "", form.semesterMasuk.trim()]
+                .filter(Boolean)
+                .join(" · ") || "-",
+            ],
+            ["14.", "Keterangan Mutasi / Pindahan", form.keteranganPindah.trim() || "-"],
+          ] as Array<[string, string, string]>)
+        : []),
+    ];
+
+    const tableRowsHtml = rows
+      .map(
+        ([no, label, value]) => `
+        <tr>
+          <td class="col-no">${escapeHtml(no)}</td>
+          <td class="col-label">${escapeHtml(label)}</td>
+          <td class="col-sep">:</td>
+          <td class="col-val">${escapeHtml(value)}</td>
+        </tr>`,
+      )
+      .join("");
+
+    const photoHtml = form.pasFotoUrl
+      ? `<img src="${escapeHtml(form.pasFotoUrl)}" alt="Pas Foto" style="width:100%;height:100%;object-fit:cover;" />`
+      : `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#64748b;font-size:11px;"><span>Pas Foto</span><span>3 &times; 4</span></div>`;
+
+    const signHtml = form.tandaTanganUrl
+      ? `<img src="${escapeHtml(form.tandaTanganUrl)}" alt="Tanda Tangan" style="max-height:64px;max-width:180px;object-fit:contain;" />`
+      : `<div style="height:56px;"></div>`;
+
+    const html = `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<title>Biodata Peserta Didik — ${escapeHtml(meta.siswa.nama)}</title>
+<style>
+  @page { size: A4 portrait; margin: 14mm 16mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; background: #fff; font-size: 12px; line-height: 1.5; }
+  .sheet { max-width: 780px; margin: 0 auto; }
+  .title-block { text-align: center; margin: 12px 0 18px; }
+  .title-block h1 { margin: 0; font-size: 14.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+  .title-block p { margin: 3px 0 0; font-size: 11.5px; color: #475569; font-weight: 600; }
+  table.bio { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  table.bio tr { border-bottom: 1px solid #e2e8f0; }
+  table.bio td { padding: 7px 4px; vertical-align: top; }
+  .col-no { width: 28px; color: #475569; font-weight: 600; }
+  .col-label { width: 230px; color: #334155; }
+  .col-sep { width: 14px; color: #334155; }
+  .col-val { font-weight: 600; color: #0f172a; word-break: break-word; }
+  .footer-sign { margin-top: 32px; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 0 12px; page-break-inside: avoid; }
+  .photo-box { width: 112px; height: 148px; border: 1px solid #64748b; background: #f8fafc; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .sign-box { min-width: 230px; text-align: center; font-size: 12px; }
+  .sign-box p { margin: 0; }
+  .sign-box .role { font-weight: 700; margin-top: 2px; }
+  .sign-box .sign-img { height: 68px; display: flex; align-items: center; justify-content: center; margin: 6px 0; }
+  .sign-box .name { font-weight: 800; text-decoration: underline; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderKopSuratHtml(kopProfile)}
+    <div class="title-block">
+      <h1>Identitas Peserta Didik Pendidikan Kesetaraan</h1>
+      <p>${escapeHtml(sName)} &middot; NPSN ${escapeHtml(sNpsn)}</p>
+    </div>
+    <table class="bio">
+      <tbody>${tableRowsHtml}</tbody>
+    </table>
+    <div class="footer-sign">
+      <div class="photo-box">${photoHtml}</div>
+      <div class="sign-box">
+        <p>${escapeHtml(meta.sekolah.kabupatenKota || "Setempat")}, ${escapeHtml(formatTanggalIndo(form.tandaTanganTanggal))}</p>
+        <p class="role">Kepala ${escapeHtml(sName)}</p>
+        <div class="sign-img">${signHtml}</div>
+        <p class="name">${escapeHtml(meta.sekolah.kepalaSekolah || "Kepala PKBM")}</p>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.addEventListener("load", function () {
+      setTimeout(function () { window.focus(); window.print(); }, 250);
+    });
+  </script>
+</body>
+</html>`;
+
+    const popup = window.open("", "_blank", "width=900,height=1100");
+    if (!popup) {
+      setError("Pop-up browser diblokir. Izinkan pop-up untuk mencetak biodata.");
+      return;
+    }
+    popup.document.open();
+    popup.document.write(html);
+    popup.document.close();
+  }
+
   if (loading) {
-    return <p className="py-8 text-center text-sm text-slate-500">Memuat biodata lengkap peserta didik...</p>;
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-8 sm:px-7">
+        <p className="text-center text-sm text-slate-500">Memuat biodata lengkap peserta didik...</p>
+      </div>
+    );
   }
 
   if (!meta) {
     return (
-      <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-700">
-        {error || "Biodata siswa tidak ditemukan."}
-      </p>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-700">
+          {error || "Biodata siswa tidak ditemukan."}
+        </p>
+      </div>
     );
   }
 
@@ -406,7 +543,7 @@ export function StudentBiodataModal({
   );
 
   return (
-    <div className="mt-3 space-y-4">
+    <div className="mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-6 sm:px-7">
       <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
         <div className="flex flex-wrap gap-2">
           <button
@@ -433,7 +570,7 @@ export function StudentBiodataModal({
         {tab === "preview" && (
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handlePrintBiodata}
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-500"
           >
             <Printer size={14} />

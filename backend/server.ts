@@ -1926,19 +1926,33 @@ app.get("/api/lms/jadwal", async (req, res) => {
     const scope = peran === "SISWA" && kelasId ? { kelasId } : peran === "GURU" && guruId ? { guruId } : null;
     if (!scope) return res.status(401).json({ error: "Sesi tidak valid." });
     const today = jakartaDate();
-    const jadwal = await prisma.jadwalPelajaran.findMany({
+    const baseWhere = {
+      sekolahId,
+      ...scope,
+      kelas: { sekolahId },
+      guru: { sekolahId },
+      mapel: { sekolahId },
+    };
+    let jadwal = await prisma.jadwalPelajaran.findMany({
       where: {
-        sekolahId,
-        ...scope,
-        kelas: { sekolahId },
-        guru: { sekolahId },
-        mapel: { sekolahId },
+        ...baseWhere,
         tahunAjaran: { sekolahId, mulai: { lte: today }, selesai: { gte: today } },
       },
       select: { id: true, hari: true, jamMulai: true, jamSelesai: true, ruangan: true, kelas: { select: { nama: true } }, guru: { select: { nama: true } }, mapel: { select: { nama: true } }, tahunAjaran: { select: { nama: true, semester: true } } },
       orderBy: [{ hari: "asc" }, { jamMulai: "asc" }, { id: "asc" }],
       skip: (page - 1) * 25, take: 26,
     });
+    if (jadwal.length === 0) {
+      jadwal = await prisma.jadwalPelajaran.findMany({
+        where: {
+          ...baseWhere,
+          tahunAjaran: { sekolahId },
+        },
+        select: { id: true, hari: true, jamMulai: true, jamSelesai: true, ruangan: true, kelas: { select: { nama: true } }, guru: { select: { nama: true } }, mapel: { select: { nama: true } }, tahunAjaran: { select: { nama: true, semester: true } } },
+        orderBy: [{ tahunAjaran: { mulai: "desc" } }, { hari: "asc" }, { jamMulai: "asc" }, { id: "asc" }],
+        skip: (page - 1) * 25, take: 26,
+      });
+    }
     return res.json({ rows: jadwal.slice(0, 25), page, hasNext: jadwal.length > 25, belumDitempatkan: false });
   } catch (error) {
     console.error("Gagal memuat jadwal LMS:", error);

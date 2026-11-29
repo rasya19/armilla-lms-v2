@@ -136,7 +136,7 @@ type SchoolModuleId =
   | "manajemen-aset"
   | "kartu-digital-qr";
 
-type ActiveDataKind = Exclude<SchoolDataKind, "akademik">;
+type ActiveDataKind = SchoolDataKind;
 
 type SchoolView =
   | ActiveDataKind
@@ -175,7 +175,7 @@ type SchoolNavGroup = {
   items: SchoolMenuItem[];
 };
 
-const DATA_KINDS = new Set<SchoolView>(["siswa", "guru", "ppdb", "kelas", "mapel"]);
+const DATA_KINDS = new Set<SchoolView>(["siswa", "guru", "ppdb", "kelas", "mapel", "akademik"]);
 
 function isSchoolDataKind(view: SchoolView): view is ActiveDataKind {
   return DATA_KINDS.has(view);
@@ -208,6 +208,7 @@ const SIDEBAR_NAV_GROUPS: SchoolNavGroup[] = [
     label: "KBM",
     icon: BookOpen,
     items: [
+      { label: "Jadwal KBM", tooltip: "Tahun Ajaran & Jadwal Mengajar", icon: CalendarDays, target: "akademik" },
       { label: "Materi & Tugas", tooltip: "Materi & Tugas Kelas", icon: BookOpen, target: "materi-tugas" },
       { label: "Bank Modul", tooltip: "Bank Modul Belajar", icon: Library, target: "bank-modul" },
       { label: "Presensi Siswa", tooltip: "Presensi Warga Belajar", icon: UserCheck, target: "presensi" },

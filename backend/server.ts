@@ -1961,16 +1961,22 @@ async function resolveTeacherManagedClasses(sekolahId: string, guruId: string) {
     }),
   ]);
   const assignedSet = new Set<string>();
+  let isWaliKelas = false;
   for (const k of allClasses) {
-    if (k.waliGuruId === guruId) assignedSet.add(k.id);
+    if (k.waliGuruId === guruId) {
+      assignedSet.add(k.id);
+      isWaliKelas = true;
+    }
   }
   for (const j of schedules) {
     assignedSet.add(j.kelasId);
   }
-  // If teacher has specific wali/jadwal classes, scope strictly to them; otherwise allow school classes
-  const managedClasses = assignedSet.size > 0
-    ? allClasses.filter((k) => assignedSet.has(k.id))
-    : allClasses;
+  // Selaraskan dengan resolveTeacherScope di /api/lms/guru/beranda:
+  // Wali kelas dapat melihat seluruh rombel sekolah; guru mapel non-wali mengikuti jadwalnya (atau semua kelas bila belum ada jadwal)
+  const managedClasses =
+    isWaliKelas || assignedSet.size === 0
+      ? allClasses
+      : allClasses.filter((k) => assignedSet.has(k.id));
   return {
     managedClasses: managedClasses.map((k) => ({ id: k.id, nama: k.nama, isWali: k.waliGuruId === guruId })),
     managedIds: managedClasses.map((k) => k.id),

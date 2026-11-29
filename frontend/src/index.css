@@ -757,7 +757,7 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
 
 .print-only { display: none; }
 @media print {
-  @page { size: A4 portrait; margin: 12mm 14mm; }
+  @page { size: 215mm 330mm; margin: 12mm 14mm; }
   .no-print, aside, header.dashboard-header, nav[aria-label^="Navigasi"] { display: none !important; }
   .print-only { display: block !important; }
   .dashboard-canvas, body, main { background: #ffffff !important; background-image: none !important; color: #0f172a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

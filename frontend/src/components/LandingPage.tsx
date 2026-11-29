@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { LandingReviewsMarquee } from './LandingReviewsMarquee';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS } from './subscriptionPlans';
 import { fetchWithTimeout, isCallerAborted } from './fetchWithTimeout';
@@ -710,6 +711,13 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
         </section>
+
+        <LandingReviewsMarquee
+          eyebrowClass={palette.eyebrow}
+          headingClass={palette.heading}
+          bodyTextClass={palette.bodyText}
+          isDark={theme === 'dark'}
+        />
 
         <section id="registrasi" className="scroll-mt-24 px-5 py-20 sm:px-8 sm:py-24">
           <div className="glass-panel mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 rounded-3xl p-7 sm:flex-row sm:items-center sm:p-10">

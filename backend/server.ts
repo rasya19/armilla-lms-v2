@@ -3240,6 +3240,173 @@ app.use(
 );
 app.use("/api/module-bank", moduleBankRoutes(resolveAdminOrTeacherSession));
 app.use("/api/buku-tamu", publicGuestbookRoutes());
+
+// ==========================================
+// ULASAN & RATING PENGGUNA LMS (FEEDBACK & PROMOSI LANDING PAGE)
+// ==========================================
+const PLATFORM_REVIEWS_KEY = "platform_lms_reviews";
+type PlatformLmsReview = {
+  id: string;
+  sekolahId: string;
+  namaSekolah: string;
+  kabupatenKota: string | null;
+  namaPengulas: string;
+  jabatan: string;
+  rating: number;
+  komentar: string;
+  tampilDiLanding: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+async function readPlatformReviews(): Promise<PlatformLmsReview[]> {
+  try {
+    const row = await prisma.platformSetting.findUnique({ where: { key: PLATFORM_REVIEWS_KEY } });
+    if (!row?.value) return [];
+    const parsed: unknown = JSON.parse(row.value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PlatformLmsReview =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as PlatformLmsReview).id === "string" &&
+        typeof (item as PlatformLmsReview).sekolahId === "string" &&
+        typeof (item as PlatformLmsReview).namaSekolah === "string" &&
+        typeof (item as PlatformLmsReview).komentar === "string" &&
+        typeof (item as PlatformLmsReview).rating === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function writePlatformReviews(reviews: PlatformLmsReview[]): Promise<void> {
+  await prisma.platformSetting.upsert({
+    where: { key: PLATFORM_REVIEWS_KEY },
+    create: { key: PLATFORM_REVIEWS_KEY, value: JSON.stringify(reviews) },
+    update: { value: JSON.stringify(reviews) },
+  });
+}
+
+app.get("/api/public/ulasan", async (_req, res) => {
+  try {
+    const all = await readPlatformReviews();
+    const published = all
+      .filter((r) => r.tampilDiLanding && r.rating >= 4 && r.komentar.trim().length >= 10)
+      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
+      .slice(0, 30)
+      .map((r) => ({
+        id: r.id,
+        namaSekolah: r.namaSekolah,
+        kabupatenKota: r.kabupatenKota,
+        namaPengulas: r.namaPengulas,
+        jabatan: r.jabatan,
+        rating: r.rating,
+        komentar: r.komentar,
+        updatedAt: r.updatedAt,
+      }));
+    const average =
+      published.length > 0
+        ? Math.round((published.reduce((sum, item) => sum + item.rating, 0) / published.length) * 10) / 10
+        : 0;
+    return res.json({ reviews: published, summary: { total: published.length, average } });
+  } catch (error) {
+    console.error("Gagal memuat ulasan publik:", error);
+    return res.json({ reviews: [], summary: { total: 0, average: 0 } });
+  }
+});
+
+app.get("/api/sekolah/ulasan", async (req, res) => {
+  try {
+    const session = await getSession(req, "ADMIN");
+    const sekolahId = session?.akun.sekolahId;
+    if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
+
+    const [school, all] = await Promise.all([
+      prisma.sekolah.findUnique({
+        where: { id: sekolahId },
+        select: { nama: true, kabupatenKota: true, namaKepalaSekolah: true },
+      }),
+      readPlatformReviews(),
+    ]);
+    const own = all.find((r) => r.sekolahId === sekolahId) ?? null;
+    return res.json({
+      review: own,
+      defaultSekolah: school?.nama ?? "PKBM",
+      defaultWilayah: school?.kabupatenKota ?? null,
+      defaultNama: school?.namaKepalaSekolah?.trim() || session.akun.nama || "Pengelola PKBM",
+    });
+  } catch (error) {
+    console.error("Gagal memuat ulasan sekolah:", error);
+    return res.status(503).json({ error: "Data ulasan belum dapat dimuat." });
+  }
+});
+
+app.post("/api/sekolah/ulasan", async (req, res) => {
+  try {
+    const session = await getSession(req, "ADMIN");
+    const sekolahId = session?.akun.sekolahId;
+    if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
+
+    const ratingRaw = Number(req.body?.rating);
+    const rating = Number.isInteger(ratingRaw) ? ratingRaw : 0;
+    const komentar = typeof req.body?.komentar === "string" ? req.body.komentar.trim().replace(/\s+/g, " ") : "";
+    const namaPengulas = typeof req.body?.namaPengulas === "string" ? req.body.namaPengulas.trim().slice(0, 100) : "";
+    const jabatan = typeof req.body?.jabatan === "string" ? req.body.jabatan.trim().slice(0, 80) : "Admin / Pengelola PKBM";
+
+    if (rating < 1 || rating > 5) {
+      return res.status(400).json({ error: "Pilih penilaian bintang antara 1 sampai 5." });
+    }
+    if (komentar.length < 10 || komentar.length > 280) {
+      return res.status(400).json({ error: "Ulasan wajib diisi antara 10 sampai 280 karakter." });
+    }
+    if (namaPengulas.length < 2) {
+      return res.status(400).json({ error: "Nama pengulas minimal 2 karakter." });
+    }
+
+    const school = await prisma.sekolah.findUnique({
+      where: { id: sekolahId },
+      select: { nama: true, kabupatenKota: true },
+    });
+    if (!school) return res.status(404).json({ error: "Data sekolah tidak ditemukan." });
+
+    const all = await readPlatformReviews();
+    const nowIso = new Date().toISOString();
+    const existingIdx = all.findIndex((r) => r.sekolahId === sekolahId);
+    const tampilDiLanding = rating >= 4;
+
+    const entry: PlatformLmsReview = {
+      id: existingIdx >= 0 ? all[existingIdx].id : randomUUID(),
+      sekolahId,
+      namaSekolah: school.nama,
+      kabupatenKota: school.kabupatenKota ?? null,
+      namaPengulas,
+      jabatan: jabatan || "Admin / Pengelola PKBM",
+      rating,
+      komentar,
+      tampilDiLanding,
+      createdAt: existingIdx >= 0 ? all[existingIdx].createdAt : nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (existingIdx >= 0) {
+      all[existingIdx] = entry;
+    } else {
+      all.unshift(entry);
+    }
+
+    await writePlatformReviews(all.slice(0, 200));
+    return res.json({
+      review: entry,
+      message: tampilDiLanding
+        ? "Terima kasih! Ulasan positif Anda telah disimpan dan otomatis ditayangkan di halaman utama SIPUT PKBM."
+        : "Terima kasih atas masukan Anda! Feedback telah diterima tim pengembang SIPUT PKBM sebagai bahan evaluasi.",
+    });
+  } catch (error) {
+    console.error("Gagal menyimpan ulasan sekolah:", error);
+    return res.status(503).json({ error: "Ulasan belum dapat disimpan. Silakan coba lagi." });
+  }
+});
 app.use("/api/sekolah", schoolGuestbookRoutes(resolveAdminOrTeacherSession));
 app.use("/api/sekolah", mailAgendaRoutes(resolveAdminOrTeacherSession));
 app.use("/api/sekolah", schoolTutorAttendanceRoutes(async (req) => {

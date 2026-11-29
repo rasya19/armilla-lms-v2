@@ -987,7 +987,7 @@ export function CbtBankSoalView({
       })
       .join("");
 
-    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Naskah Soal - ${esc(activeUjian.judul)}</title><style>@page{size:A4 portrait;margin:14mm 15mm;}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#0f172a;margin:0;padding:20px;max-width:820px;margin-inline:auto;}table.meta{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;}table.meta td{padding:4px 8px;border:1px solid #cbd5e1;}@media print{body{padding:0;max-width:none;}.no-print{display:none!important;}}</style></head><body>
+    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Naskah Soal - ${esc(activeUjian.judul)}</title><style>@page{size:215mm 330mm;margin:14mm 15mm;}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#0f172a;margin:0;padding:20px;max-width:820px;margin-inline:auto;}table.meta{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;}table.meta td{padding:4px 8px;border:1px solid #cbd5e1;}@media print{body{padding:0;max-width:none;}.no-print{display:none!important;}}</style></head><body>
       <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:14px;">
         <button onclick="window.print()" style="padding:8px 16px;border-radius:8px;border:0;background:#1e40af;color:#fff;font-weight:700;cursor:pointer;">Cetak / Simpan PDF</button>
       </div>

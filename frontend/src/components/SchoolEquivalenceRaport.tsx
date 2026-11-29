@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Award,
   BookOpen,
@@ -1035,49 +1035,113 @@ export function CekRaportView({
   });
   const [newYearSemester, setNewYearSemester] = useState<"Ganjil" | "Genap">("Ganjil");
 
-  const loadRaport = useCallback(async (kId: string, tId: string, signal?: AbortSignal) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (kId) params.set("kelasId", kId);
-      if (tId) params.set("tahunAjaranId", tId);
-      const res = await fetchWithTimeout(`/api/sekolah/raport?${params.toString()}`, {
-        signal,
-        ...(sandboxRole ? { headers: { "X-Dev-Sandbox-Role": sandboxRole } } : {}),
-      });
-      const body = (await res.json()) as RaportPayload & { error?: string };
-      if (!res.ok) throw new Error(body.error || "Gagal memuat data E-Raport.");
-      setData(body);
-      setKelasId(body.selectedKelasId);
-      setTahunId(body.selectedTahunId);
-      if (body.siswa.length > 0 && !body.siswa.some((s) => s.id === selectedSiswaId)) {
-        setSelectedSiswaId(body.siswa[0].id);
-      } else if (body.siswa.length === 0) {
-        setSelectedSiswaId("");
-      }
-      setError("");
-    } catch (failure) {
-      if (!isCallerAborted(failure, signal)) {
-        setError(describeFetchError(failure, "Data E-Raport belum dapat dimuat."));
-      }
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [selectedSiswaId, sandboxRole]);
+  // Request deduplication, session cache, AbortController, & sequence tracking agar tidak menumpuk (pending)
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
+  const lastLoadedKeyRef = useRef<string | null>(null);
+  const raportCacheRef = useRef<Map<string, { payload: RaportPayload; ts: number }>>(new Map());
+  const prevSubTabRef = useRef<"input" | "raport" | "leger-6sem" | "leger" | "transkrip">(raportSubTab);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadRaport(kelasId, tahunId, controller.signal);
-    return () => controller.abort();
-  }, [kelasId, tahunId]);
+  const applyRaportPayload = useCallback((body: RaportPayload, requestedKelasId: string, requestedTahunId: string) => {
+    const resolvedKey = `${body.selectedKelasId}::${body.selectedTahunId}`;
+    lastLoadedKeyRef.current = resolvedKey;
+    setData(body);
+    if (body.selectedKelasId !== requestedKelasId) setKelasId(body.selectedKelasId);
+    if (body.selectedTahunId !== requestedTahunId) setTahunId(body.selectedTahunId);
+    setSelectedSiswaId((prev) => {
+      if (body.siswa.length === 0) return "";
+      return body.siswa.some((s) => s.id === prev) ? prev : body.siswa[0].id;
+    });
+    setError("");
+  }, []);
 
-  useEffect(() => {
-    if (raportSubTab === "raport" || raportSubTab === "input" || raportSubTab === "leger") {
+  const loadRaport = useCallback(
+    async (kId: string, tId: string, options?: { force?: boolean; silent?: boolean; clearAllCache?: boolean }) => {
+      const requestKey = `${kId}::${tId}`;
+      if (options?.clearAllCache) {
+        raportCacheRef.current.clear();
+      } else if (options?.force) {
+        raportCacheRef.current.delete(requestKey);
+      }
+
+      if (!options?.force) {
+        if (lastLoadedKeyRef.current !== null && lastLoadedKeyRef.current === requestKey) {
+          return;
+        }
+        const cached = raportCacheRef.current.get(requestKey);
+        if (cached && Date.now() - cached.ts < 120_000) {
+          applyRaportPayload(cached.payload, kId, tId);
+          setLoading(false);
+          return;
+        }
+      }
+
+      // Batalkan request sebelumnya yang masih berjalan agar tidak menumpuk
+      abortControllerRef.current?.abort();
       const controller = new AbortController();
-      void loadRaport(kelasId, tahunId, controller.signal);
-      return () => controller.abort();
+      abortControllerRef.current = controller;
+      const seq = ++requestSeqRef.current;
+
+      if (!options?.silent) {
+        setLoading(true);
+      }
+
+      try {
+        const params = new URLSearchParams();
+        if (kId) params.set("kelasId", kId);
+        if (tId) params.set("tahunAjaranId", tId);
+        const query = params.toString();
+        const res = await fetchWithTimeout(`/api/sekolah/raport${query ? `?${query}` : ""}`, {
+          signal: controller.signal,
+          ...(sandboxRole ? { headers: { "X-Dev-Sandbox-Role": sandboxRole } } : {}),
+        });
+        const body = (await res.json()) as RaportPayload & { error?: string };
+        if (!res.ok) throw new Error(body.error || "Gagal memuat data E-Raport.");
+        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
+
+        const now = Date.now();
+        const resolvedKey = `${body.selectedKelasId}::${body.selectedTahunId}`;
+        raportCacheRef.current.set(resolvedKey, { payload: body, ts: now });
+        if (requestKey !== resolvedKey) {
+          raportCacheRef.current.set(requestKey, { payload: body, ts: now });
+        }
+
+        applyRaportPayload(body, kId, tId);
+      } catch (failure) {
+        if (seq !== requestSeqRef.current || isCallerAborted(failure, controller.signal)) return;
+        setError(describeFetchError(failure, "Data E-Raport belum dapat dimuat."));
+      } finally {
+        if (seq === requestSeqRef.current && !controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [sandboxRole, applyRaportPayload],
+  );
+
+  // Satu-satunya effect pemuat saat mount & saat kelas/tahun ajaran berubah
+  useEffect(() => {
+    void loadRaport(kelasId, tahunId);
+  }, [kelasId, tahunId, loadRaport]);
+
+  // Pastikan request aktif dibatalkan saat komponen unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  // Hanya lakukan silent refresh (tanpa skeleton) saat kembali dari tab Leger 1-6 / Transkrip
+  useEffect(() => {
+    const prev = prevSubTabRef.current;
+    prevSubTabRef.current = raportSubTab;
+    if (
+      (prev === "leger-6sem" || prev === "transkrip") &&
+      (raportSubTab === "raport" || raportSubTab === "input" || raportSubTab === "leger")
+    ) {
+      void loadRaport(kelasId, tahunId, { force: true, silent: true });
     }
-  }, [raportSubTab]);
+  }, [raportSubTab, kelasId, tahunId, loadRaport]);
 
   const activeSiswa = useMemo(
     () => data?.siswa.find((s) => s.id === selectedSiswaId) ?? data?.siswa[0] ?? null,
@@ -1208,7 +1272,7 @@ export function CekRaportView({
       setNotice(body?.message || "Tahun ajaran berhasil ditambahkan.");
       const nextYearId = body?.tahunAjaran?.id ?? tahunId;
       setTahunId(nextYearId);
-      await loadRaport(kelasId, nextYearId);
+      await loadRaport(kelasId, nextYearId, { force: true, silent: true, clearAllCache: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Tahun ajaran belum dapat ditambahkan."));
     } finally {
@@ -1236,7 +1300,7 @@ export function CekRaportView({
       if (!res.ok) throw new Error(body?.error || "Tahun ajaran belum dapat dihapus.");
       setNotice(body?.message || `Tahun ajaran ${activeYearName} berhasil dihapus.`);
       setTahunId("");
-      await loadRaport(kelasId, "");
+      await loadRaport(kelasId, "", { force: true, silent: true, clearAllCache: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Tahun ajaran belum dapat dihapus."));
     } finally {
@@ -1294,7 +1358,7 @@ export function CekRaportView({
       setNotice(body?.message || "Semua nilai berhasil disimpan.");
       setHasSavedGrades(true);
       setGradesLocked(true);
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
       if (goToReview) {
         setRaportSubTab("raport");
       }
@@ -1332,7 +1396,7 @@ export function CekRaportView({
       setNotice(body?.message || "Capaian P5, ekstrakurikuler, dan prestasi tersimpan.");
       setHasSavedP5Ekskul(true);
       setP5EkskulLocked(true);
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Data tambahan rapor belum dapat disimpan."));
     } finally {
@@ -1484,7 +1548,7 @@ export function CekRaportView({
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memperbarui sumber nilai semester.");
       setNotice(body?.message || "Sumber nilai semester berhasil diperbarui.");
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Sumber nilai semester belum dapat diperbarui."));
     } finally {
@@ -1515,7 +1579,7 @@ export function CekRaportView({
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memperbarui status terbit raport.");
       setNotice(body?.message || (diterbitkan ? "Raport Digital diterbitkan." : "Terbitan Raport Digital ditarik."));
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Status terbit Raport Digital belum dapat diperbarui."));
     } finally {
@@ -1540,7 +1604,7 @@ export function CekRaportView({
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyinkronkan nilai otomatis.");
       setNotice(body?.message || "Sinkronisasi nilai selesai.");
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Sinkronisasi nilai otomatis gagal."));
     } finally {
@@ -1574,7 +1638,7 @@ export function CekRaportView({
       setNotice(body.message || "Catatan wali kelas diperbarui.");
       setHasSavedGrades(true);
       setGradesLocked(true);
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Catatan wali kelas belum dapat disimpan."));
     } finally {
@@ -1622,7 +1686,7 @@ export function CekRaportView({
         throw new Error(body?.error || "Semester belum dapat disiapkan.");
       }
       setTahunId(body.tahunAjaran.id);
-      await loadRaport(kelasId, body.tahunAjaran.id);
+      await loadRaport(kelasId, body.tahunAjaran.id, { force: true, silent: true, clearAllCache: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Gagal berpindah semester."));
     } finally {
@@ -1654,7 +1718,7 @@ export function CekRaportView({
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memuat mapel standar.");
       setNotice(body?.message || "Mapel standar berhasil dimuat.");
-      await loadRaport(kelasId, tahunId);
+      await loadRaport(kelasId, tahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Mapel standar belum dapat dimuat."));
     } finally {
@@ -2018,7 +2082,7 @@ export function CekRaportView({
           </div>
         )}
 
-        {raportSubTab === "input" && (loading ? (
+        {raportSubTab === "input" && (loading && !data ? (
           <CardGridSkeleton count={2} columns={2} />
         ) : !activeSiswa ? (
           <EmptyState title="Belum ada warga belajar di kelas terpilih" description="Pastikan kelas memiliki warga belajar aktif melalui menu Penempatan / Kenaikan Kelas." />
@@ -2693,7 +2757,7 @@ export function CekRaportView({
           paketCTrack={paketCTrack}
           onChangePaketCTrack={handleSelectPaketCTrack}
           onOpenTranscript={() => setRaportSubTab("transkrip")}
-          onSaved={() => void loadRaport(kelasId, tahunId)}
+          onSaved={() => void loadRaport(kelasId, tahunId, { force: true, silent: true, clearAllCache: true })}
         />
       )}
 

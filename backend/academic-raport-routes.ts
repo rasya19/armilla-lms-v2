@@ -622,7 +622,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
       const requestedKelasId = typeof req.query.kelasId === "string" ? req.query.kelasId.trim() : "";
       const requestedTahunId = typeof req.query.tahunAjaranId === "string" ? req.query.tahunAjaranId.trim() : "";
 
-      const [school, settings, kelasList, tahunList, mapelList, modulList] = await Promise.all([
+      const [school, settings, kelasList, tahunList, mapelList, modulList, kopSurat] = await Promise.all([
         prisma.sekolah.findUnique({
           where: { id: sekolahId },
           select: { nama: true, npsn: true, alamatSekolah: true, namaKepalaSekolah: true, kabupatenKota: true },
@@ -660,51 +660,52 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           select: { mapelId: true, skkTotal: true, kelompok: true, jenjang: true },
           take: 500,
         }).catch(() => []),
+        readSchoolKopSurat(sekolahId),
       ]);
 
       const activeKelas = kelasList.find((k) => k.id === requestedKelasId) ?? kelasList[0] ?? null;
       const activeTahun = tahunList.find((t) => t.id === requestedTahunId) ?? tahunList[0] ?? null;
 
-      let waliNama: string | null = null;
-      if (activeKelas?.waliGuruId) {
-        const wali = await prisma.guru.findFirst({
-          where: { id: activeKelas.waliGuruId, sekolahId },
-          select: { nama: true },
-        });
-        waliNama = wali?.nama ?? null;
-      }
-
-      const siswaList = activeKelas
-        ? await prisma.siswa.findMany({
-            where: { sekolahId, kelasId: activeKelas.id, status: "Aktif" },
-            select: {
-              id: true,
-              nama: true,
-              nisn: true,
-              jenjang: true,
-              tempatLahir: true,
-              tanggalLahir: true,
-              jenisKelamin: true,
-              alamatLengkap: true,
-              desaKelurahan: true,
-              kecamatan: true,
-              namaAyah: true,
-              pekerjaanAyah: true,
-              namaIbu: true,
-              namaIbuKandung: true,
-              pekerjaanIbu: true,
-              namaWali: true,
-              pekerjaanWali: true,
-              sekolahAsal: true,
-              npsnAsal: true,
-              tanggalMasuk: true,
-              jalurPendaftaran: true,
-              urlSuratPindah: true,
-            },
-            orderBy: { nama: "asc" },
-            take: 500,
-          })
-        : [];
+      const [waliRow, siswaList] = await Promise.all([
+        activeKelas?.waliGuruId
+          ? prisma.guru.findFirst({
+              where: { id: activeKelas.waliGuruId, sekolahId },
+              select: { nama: true },
+            })
+          : Promise.resolve(null),
+        activeKelas
+          ? prisma.siswa.findMany({
+              where: { sekolahId, kelasId: activeKelas.id, status: "Aktif" },
+              select: {
+                id: true,
+                nama: true,
+                nisn: true,
+                jenjang: true,
+                tempatLahir: true,
+                tanggalLahir: true,
+                jenisKelamin: true,
+                alamatLengkap: true,
+                desaKelurahan: true,
+                kecamatan: true,
+                namaAyah: true,
+                pekerjaanAyah: true,
+                namaIbu: true,
+                namaIbuKandung: true,
+                pekerjaanIbu: true,
+                namaWali: true,
+                pekerjaanWali: true,
+                sekolahAsal: true,
+                npsnAsal: true,
+                tanggalMasuk: true,
+                jalurPendaftaran: true,
+                urlSuratPindah: true,
+              },
+              orderBy: { nama: "asc" },
+              take: 500,
+            })
+          : Promise.resolve([]),
+      ]);
+      const waliNama = waliRow?.nama ?? null;
 
       const siswaIds = siswaList.map((s) => s.id);
       const extraKeys = siswaIds.flatMap((id) => [
@@ -722,16 +723,41 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
                   NOT_UPK_MARKER_FILTER,
                 ],
               },
+              select: {
+                id: true,
+                siswaId: true,
+                mapelId: true,
+                tahunAjaranId: true,
+                nilaiMandiri: true,
+                nilaiSimulasi: true,
+                nilaiAkhir: true,
+                catatanKompetensi: true,
+                tanggalSimulasi: true,
+              },
               orderBy: { tanggalSimulasi: "desc" },
             }),
             activeTahun
               ? prisma.catatanRaport.findMany({
                   where: { sekolahId, tahunAjaranId: activeTahun.id, siswaId: { in: siswaIds } },
+                  select: {
+                    id: true,
+                    siswaId: true,
+                    tahunAjaranId: true,
+                    kelasId: true,
+                    catatanWali: true,
+                    statusKenaikan: true,
+                    tanggalRapor: true,
+                    raportDiterbitkan: true,
+                    raportDiterbitkanPada: true,
+                  },
                 }).catch(() => [])
               : Promise.resolve([]),
             extraKeys.length
               ? prisma.platformSetting
-                  .findMany({ where: { key: { in: extraKeys } } })
+                  .findMany({
+                    where: { key: { in: extraKeys } },
+                    select: { key: true, value: true },
+                  })
                   .catch(() => [])
               : Promise.resolve([]),
           ])
@@ -744,7 +770,12 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         const rawBio = settingMap.get(raportBiodataSettingKey(sekolahId, sId));
         if (rawBio) {
           try {
-            biodata = sanitizeRaportBiodata(JSON.parse(rawBio));
+            const parsedBio = sanitizeRaportBiodata(JSON.parse(rawBio));
+            // Strip base64 pas foto & tanda tangan dari payload massal E-Raport (dimuat on-demand di modal Biodata)
+            const { pasFotoUrl: _omitPhoto, tandaTanganUrl: _omitSign, ...lightBio } = parsedBio;
+            void _omitPhoto;
+            void _omitSign;
+            biodata = lightBio;
           } catch {
             biodata = {};
           }
@@ -773,8 +804,6 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           skkByMapel.set(m.mapelId, m.skkTotal);
         }
       }
-
-      const kopSurat = await readSchoolKopSurat(sekolahId);
 
       return res.json({
         sekolah: {

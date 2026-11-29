@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, CheckCircle2, Download, FileSpreadsheet, GraduationCap, Lock, Printer, Save, Unlock } from "lucide-react";
 import { buildSandboxHeaders } from "../utils/safeUrl";
 import { CardGridSkeleton, EmptyState } from "./DashboardUI";
@@ -342,6 +342,30 @@ type TranscriptPayload = {
   rows: TranscriptStudentRow[];
 };
 
+const TRANSCRIPT_CACHE_TTL_MS = 120_000;
+const transcriptSessionCache = new Map<string, { payload: TranscriptPayload; ts: number }>();
+
+function readTranscriptCache(key: string): TranscriptPayload | null {
+  const hit = transcriptSessionCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > TRANSCRIPT_CACHE_TTL_MS) {
+    transcriptSessionCache.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+function writeTranscriptCache(keys: string[], payload: TranscriptPayload) {
+  const ts = Date.now();
+  for (const k of keys) {
+    transcriptSessionCache.set(k, { payload, ts });
+  }
+}
+
+function invalidateTranscriptCache() {
+  transcriptSessionCache.clear();
+}
+
 export function RaportSixSemesterLegerPanel({
   initialKelasId,
   initialSiswaId,
@@ -384,9 +408,37 @@ export function RaportSixSemesterLegerPanel({
     >
   >({});
 
+  const abortRef = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
+  const lastKeyRef = useRef<string | null>(null);
+
   const loadData = useCallback(
-    async (targetKelasId: string, signal?: AbortSignal) => {
-      setLoading(true);
+    async (targetKelasId: string, options?: { force?: boolean; silent?: boolean }) => {
+      const cacheKey = `${sandboxRole ?? "ADMIN"}::${targetKelasId}::${graduationYear}`;
+      if (options?.force) {
+        invalidateTranscriptCache();
+      } else {
+        if (lastKeyRef.current === cacheKey) return;
+        const cached = readTranscriptCache(cacheKey);
+        if (cached) {
+          const resolvedKey = `${sandboxRole ?? "ADMIN"}::${cached.selectedKelasId}::${graduationYear}`;
+          lastKeyRef.current = resolvedKey;
+          setData(cached);
+          if (cached.selectedKelasId !== targetKelasId) setKelasId(cached.selectedKelasId);
+          setSelectedSiswaId((prev) =>
+            cached.rows.some((r) => r.siswa.id === prev) ? prev : (cached.rows[0]?.siswa.id ?? ""),
+          );
+          setLoading(false);
+          return;
+        }
+      }
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++seqRef.current;
+
+      if (!options?.silent) setLoading(true);
       setError("");
       try {
         const params = new URLSearchParams();
@@ -395,32 +447,41 @@ export function RaportSixSemesterLegerPanel({
         const qs = params.toString() ? `?${params.toString()}` : "";
         const headers = buildSandboxHeaders(sandboxRole === "GURU" ? "GURU" : undefined);
         const res = await fetchWithTimeout(`/api/sekolah/raport/transkrip${qs}`, {
-          signal,
+          signal: controller.signal,
           ...(headers ? { headers } : {}),
         });
         const body = (await res.json().catch(() => null)) as (TranscriptPayload & { error?: string }) | null;
         if (!res.ok || !body) throw new Error(body?.error || "Data leger semester 1–6 belum dapat dimuat.");
+        if (seq !== seqRef.current || controller.signal.aborted) return;
+
+        const resolvedKey = `${sandboxRole ?? "ADMIN"}::${body.selectedKelasId}::${graduationYear}`;
+        lastKeyRef.current = resolvedKey;
+        writeTranscriptCache([cacheKey, resolvedKey], body);
+
         setData(body);
-        setKelasId(body.selectedKelasId);
+        if (body.selectedKelasId !== targetKelasId) setKelasId(body.selectedKelasId);
         setSelectedSiswaId((prev) =>
           body.rows.some((r) => r.siswa.id === prev) ? prev : (body.rows[0]?.siswa.id ?? ""),
         );
       } catch (failure) {
-        if (!isCallerAborted(failure, signal)) {
-          setError(describeFetchError(failure, "Data leger semester 1–6 belum dapat dimuat."));
-        }
+        if (seq !== seqRef.current || isCallerAborted(failure, controller.signal)) return;
+        setError(describeFetchError(failure, "Data leger semester 1–6 belum dapat dimuat."));
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (seq === seqRef.current && !controller.signal.aborted) setLoading(false);
       }
     },
     [sandboxRole, graduationYear],
   );
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadData(kelasId, controller.signal);
-    return () => controller.abort();
+    void loadData(kelasId);
   }, [kelasId, loadData]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const activeRow = data?.rows.find((r) => r.siswa.id === selectedSiswaId) ?? data?.rows[0] ?? null;
   const activeProgram = detectKesetaraanProgram(data?.selectedKelasNama ?? "", activeRow?.siswa.jenjang);
@@ -520,7 +581,7 @@ export function RaportSixSemesterLegerPanel({
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyimpan leger raport semester 1–6.");
       setNotice(body?.message || "Leger raport semester 1–6 berhasil disimpan.");
-      await loadData(kelasId);
+      await loadData(kelasId, { force: true, silent: true });
       onSaved?.();
     } catch (failure) {
       setError(describeFetchError(failure, "Gagal menyimpan leger raport semester 1–6."));
@@ -946,38 +1007,76 @@ export function RaportTranscriptPanel({
     }
   }
 
-  const loadTranscript = useCallback(async (targetKelasId: string, signal?: AbortSignal) => {
-    setLoading(true);
+  const transcriptAbortRef = useRef<AbortController | null>(null);
+  const transcriptSeqRef = useRef(0);
+  const lastTranscriptKeyRef = useRef<string | null>(null);
+
+  const loadTranscript = useCallback(async (targetKelasId: string, options?: { force?: boolean; silent?: boolean }) => {
+    const cacheKey = `${sandboxRole ?? "ADMIN"}::${targetKelasId}::`;
+    if (options?.force) {
+      invalidateTranscriptCache();
+    } else {
+      if (lastTranscriptKeyRef.current === cacheKey) return;
+      const cached = readTranscriptCache(cacheKey);
+      if (cached) {
+        const resolvedKey = `${sandboxRole ?? "ADMIN"}::${cached.selectedKelasId}::`;
+        lastTranscriptKeyRef.current = resolvedKey;
+        setData(cached);
+        if (cached.selectedKelasId !== targetKelasId) setKelasId(cached.selectedKelasId);
+        setSelectedSiswaId((prev) =>
+          cached.rows.some((r) => r.siswa.id === prev) ? prev : (cached.rows[0]?.siswa.id ?? ""),
+        );
+        setUpkMapelId((prev) => prev || cached.mapel[0]?.id || "");
+        setLoading(false);
+        return;
+      }
+    }
+
+    transcriptAbortRef.current?.abort();
+    const controller = new AbortController();
+    transcriptAbortRef.current = controller;
+    const seq = ++transcriptSeqRef.current;
+
+    if (!options?.silent) setLoading(true);
     setError("");
     try {
       const qs = targetKelasId ? `?kelasId=${encodeURIComponent(targetKelasId)}` : "";
       const headers = buildSandboxHeaders(sandboxRole === "GURU" ? "GURU" : undefined);
       const res = await fetchWithTimeout(`/api/sekolah/raport/transkrip${qs}`, {
-        signal,
+        signal: controller.signal,
         ...(headers ? { headers } : {}),
       });
       const body = (await res.json().catch(() => null)) as (TranscriptPayload & { error?: string }) | null;
       if (!res.ok || !body) throw new Error(body?.error || "Transkrip nilai belum dapat dimuat.");
+      if (seq !== transcriptSeqRef.current || controller.signal.aborted) return;
+
+      const resolvedKey = `${sandboxRole ?? "ADMIN"}::${body.selectedKelasId}::`;
+      lastTranscriptKeyRef.current = resolvedKey;
+      writeTranscriptCache([cacheKey, resolvedKey], body);
+
       setData(body);
-      setKelasId(body.selectedKelasId);
+      if (body.selectedKelasId !== targetKelasId) setKelasId(body.selectedKelasId);
       setSelectedSiswaId((prev) =>
         body.rows.some((r) => r.siswa.id === prev) ? prev : (body.rows[0]?.siswa.id ?? ""),
       );
       setUpkMapelId((prev) => prev || body.mapel[0]?.id || "");
     } catch (failure) {
-      if (!isCallerAborted(failure, signal)) {
-        setError(describeFetchError(failure, "Transkrip nilai belum dapat dimuat."));
-      }
+      if (seq !== transcriptSeqRef.current || isCallerAborted(failure, controller.signal)) return;
+      setError(describeFetchError(failure, "Transkrip nilai belum dapat dimuat."));
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (seq === transcriptSeqRef.current && !controller.signal.aborted) setLoading(false);
     }
   }, [sandboxRole]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadTranscript(kelasId, controller.signal);
-    return () => controller.abort();
+    void loadTranscript(kelasId);
   }, [kelasId, loadTranscript]);
+
+  useEffect(() => {
+    return () => {
+      transcriptAbortRef.current?.abort();
+    };
+  }, []);
 
   const rawActiveRow = data?.rows.find((r) => r.siswa.id === selectedSiswaId) ?? data?.rows[0] ?? null;
   const transcriptProgram = detectKesetaraanProgram(data?.selectedKelasNama ?? "", rawActiveRow?.siswa.jenjang);
@@ -1071,7 +1170,7 @@ export function RaportTranscriptPanel({
       const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memperbarui status terbit transkrip.");
       setNotice(body?.message || (diterbitkan ? "Transkrip diterbitkan ke portal siswa." : "Terbitan transkrip ditarik."));
-      await loadTranscript(kelasId);
+      await loadTranscript(kelasId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Gagal memperbarui status terbit transkrip."));
     } finally {
@@ -1106,7 +1205,7 @@ export function RaportTranscriptPanel({
       const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyimpan nilai UPK.");
       setNotice(body?.message || "Nilai UPK disimpan.");
-      await loadTranscript(kelasId);
+      await loadTranscript(kelasId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Gagal menyimpan nilai UPK."));
     } finally {

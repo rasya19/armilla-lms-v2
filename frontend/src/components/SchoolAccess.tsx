@@ -77,6 +77,7 @@ import {
 } from "./SchoolEquivalenceRaport";
 import { SchoolGuestbookView } from "./SchoolGuestbookView";
 import { SchoolMailAgendaView } from "./SchoolMailAgendaView";
+import { SchoolReviewCard } from "./SchoolReviewCard";
 import { SchoolTutorAttendanceView } from "./SchoolTutorAttendanceView";
 import {
   CbtBankSoalView,
@@ -2167,6 +2168,7 @@ function SchoolOverview({
               </div>
             </div>
           </div>
+          <SchoolReviewCard />
         </>
       )}
     </div>

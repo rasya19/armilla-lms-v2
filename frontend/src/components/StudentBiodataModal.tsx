@@ -438,7 +438,7 @@ export function StudentBiodataModal({
             }`}
           >
             <Printer size={14} />
-            Lembar Cetak A4
+            Lembar Cetak F4
           </button>
         </div>
       </div>
@@ -781,7 +781,7 @@ export function StudentBiodataModal({
               className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
             >
               <Printer size={13} />
-              Buka Lembar Cetak A4
+              Buka Lembar Cetak F4
             </button>
             {locked ? (
               <button

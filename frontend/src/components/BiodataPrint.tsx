@@ -244,8 +244,8 @@ export function BiodataPrint({
     <div className="space-y-4">
       <style>{`
         @page {
-          size: A4 portrait !important;
-          margin: 8mm 12mm !important;
+          size: 215mm 330mm !important;
+          margin: 10mm 14mm !important;
         }
         @media print {
           html, body {
@@ -296,9 +296,9 @@ export function BiodataPrint({
             left: 0 !important;
             right: 0 !important;
             width: 100% !important;
-            max-width: 184mm !important;
-            min-height: 268mm !important;
-            max-height: 277mm !important;
+            max-width: 187mm !important;
+            min-height: 298mm !important;
+            max-height: 308mm !important;
             margin: 0 auto !important;
             padding: 0 !important;
             border: none !important;
@@ -313,14 +313,14 @@ export function BiodataPrint({
             print-color-adjust: exact !important;
           }
           #biodata-print-view table.biodata-print-table {
-            font-size: 9.5pt !important;
-            line-height: 1.45 !important;
+            font-size: 10pt !important;
+            line-height: 1.5 !important;
           }
           #biodata-print-view table.biodata-print-table td {
-            padding: 5.5px 8px !important;
+            padding: 6.5px 8px !important;
           }
           #biodata-print-view table.biodata-print-table th {
-            padding: 6px 8px !important;
+            padding: 7px 8px !important;
           }
           #biodata-print-view .biodata-photo-box {
             width: 3cm !important;
@@ -339,10 +339,10 @@ export function BiodataPrint({
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900">
-            Lembar Biodata Warga Belajar (Siap Cetak A4)
+            Lembar Biodata Warga Belajar (Siap Cetak F4)
           </h3>
           <p className="text-[11px] text-slate-500">
-            Atur kop surat atau foto 3×4, lalu klik Cetak / Simpan PDF untuk mencetak sesuai tampilan di bawah.
+            Format kertas F4 (215×330 mm) seragam dengan E-Raport, Leger, dan rekap lembaga.
           </p>
         </div>
 
@@ -409,7 +409,7 @@ export function BiodataPrint({
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5">
         <article
           id="biodata-print-view"
-          className="mx-auto flex min-h-[268mm] w-full max-w-[184mm] flex-col justify-between rounded-xl border border-slate-300 bg-white px-6 py-5 text-slate-900 shadow-sm"
+          className="mx-auto flex min-h-[298mm] w-full max-w-[187mm] flex-col justify-between rounded-xl border border-slate-300 bg-white px-6 py-5 text-slate-900 shadow-sm"
         >
           <div>
             {/* 3. KOP SURAT (gunakan div agar tidak tersembunyi oleh rule @media print header) */}

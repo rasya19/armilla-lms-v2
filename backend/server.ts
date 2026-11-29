@@ -4167,6 +4167,117 @@ app.post("/api/sekolah/penempatan-massal", async (req, res) => {
   }
 });
 
+app.post("/api/sekolah/luluskan-massal", async (req, res) => {
+  try {
+    const sekolahId = (await getSession(req, "ADMIN"))?.akun.sekolahId;
+    if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
+
+    const rawIds: unknown = req.body?.siswaIds;
+    if (!Array.isArray(rawIds) || rawIds.length < 1 || rawIds.length > 50) {
+      return res.status(400).json({ error: "Pilih 1 sampai 50 siswa aktif untuk diluluskan." });
+    }
+    const siswaIds: string[] = [];
+    for (const item of rawIds) {
+      if (typeof item !== "string" || !item.trim() || item.length > 100 || item !== item.trim()) {
+        return res.status(400).json({ error: "Data siswa tidak valid." });
+      }
+      if (!siswaIds.includes(item)) siswaIds.push(item);
+    }
+
+    const rawYear = Number(req.body?.tahunLulus);
+    const currentYear = new Date().getFullYear();
+    const tahunLulus =
+      Number.isInteger(rawYear) && rawYear >= 1990 && rawYear <= 2100 ? rawYear : currentYear;
+
+    const now = new Date();
+    const graduated = await prisma.$transaction(async (tx) => {
+      const targets = await tx.siswa.findMany({
+        where: { id: { in: siswaIds }, sekolahId, status: "Aktif" },
+        select: {
+          id: true,
+          nama: true,
+          nisn: true,
+          jenjang: true,
+          telepon: true,
+          nomorIjazahTerakhir: true,
+          kelasId: true,
+          akun: { select: { id: true } },
+        },
+      });
+      if (targets.length === 0) {
+        throw new Error("NO_ACTIVE_STUDENTS");
+      }
+
+      const targetIds = targets.map((s) => s.id);
+      const kelasIds = Array.from(new Set(targets.map((s) => s.kelasId).filter((v): v is string => Boolean(v))));
+      const kelasList = kelasIds.length
+        ? await tx.kelas.findMany({ where: { id: { in: kelasIds }, sekolahId }, select: { id: true, nama: true } })
+        : [];
+      const kelasNameById = new Map(kelasList.map((k) => [k.id, k.nama]));
+
+      await tx.siswa.updateMany({
+        where: { id: { in: targetIds }, sekolahId },
+        data: { status: "Alumni", kelasId: null },
+      });
+
+      const akunIds = targets.map((s) => s.akun?.id).filter((v): v is string => Boolean(v));
+      if (akunIds.length > 0) {
+        await tx.sesiAkun.updateMany({
+          where: { akunId: { in: akunIds }, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
+
+      // Sinkronkan otomatis ke tabel AlumniTracer bagi siswa yang belum tercatat
+      try {
+        const existingAlumni = await tx.alumniTracer.findMany({
+          where: { sekolahId, siswaId: { in: targetIds } },
+          select: { siswaId: true },
+        });
+        const existingSet = new Set(existingAlumni.map((a) => a.siswaId).filter((v): v is string => Boolean(v)));
+        const toInsert = targets
+          .filter((s) => !existingSet.has(s.id))
+          .map((s) => {
+            const kNama = s.kelasId ? kelasNameById.get(s.kelasId) ?? "" : "";
+            const combined = `${s.jenjang ?? ""} ${kNama}`.toLowerCase();
+            const program = /paket\s*a\b|kelas\s*[1-6]\b/.test(combined)
+              ? "Paket A"
+              : /paket\s*b\b|kelas\s*[7-9]\b/.test(combined)
+                ? "Paket B"
+                : "Paket C";
+            return {
+              sekolahId,
+              siswaId: s.id,
+              nama: s.nama,
+              nisn: s.nisn || null,
+              program,
+              tahunLulus,
+              nomorIjazah: s.nomorIjazahTerakhir || null,
+              statusPascaLulus: "LAINNYA",
+              kontakAktif: s.telepon || null,
+              catatan: kNama ? `Lulusan massal dari ${kNama}` : "Lulusan massal",
+            };
+          });
+        if (toInsert.length > 0) {
+          await tx.alumniTracer.createMany({ data: toInsert });
+        }
+      } catch {
+        // Abaikan jika tabel AlumniTracer belum dimigrasi; status Siswa tetap berhasil menjadi Alumni
+      }
+
+      return targets.length;
+    });
+
+    return res.json({ graduated, tahunLulus });
+  } catch (error) {
+    if (error instanceof Error && error.message === "NO_ACTIVE_STUDENTS") {
+      return res.status(409).json({ error: "Tidak ada siswa aktif yang cocok untuk diluluskan. Muat ulang daftar." });
+    }
+    console.error("Gagal meluluskan siswa massal:", error);
+    return res.status(503).json({ error: "Kelulusan massal belum dapat diproses. Silakan coba lagi." });
+  }
+});
+
 app.patch("/api/sekolah/siswa/:id/kelas", async (req, res) => {
   try {
     const sekolahId = (await getSession(req, "ADMIN"))?.akun.sekolahId;

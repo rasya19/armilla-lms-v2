@@ -287,13 +287,16 @@ export function BiodataPrint({
           #biodata-print-view * {
             visibility: visible !important;
           }
+          #biodata-print-view .biodata-kop-surat {
+            display: block !important;
+          }
           #biodata-print-view {
             position: fixed !important;
             top: 0 !important;
-            left: 50% !important;
-            transform: translateX(-50%) !important;
+            left: 0 !important;
+            right: 0 !important;
             width: 100% !important;
-            max-width: 180mm !important;
+            max-width: 184mm !important;
             min-height: 268mm !important;
             max-height: 277mm !important;
             margin: 0 auto !important;
@@ -305,17 +308,19 @@ export function BiodataPrint({
             display: flex !important;
             flex-direction: column !important;
             justify-content: space-between !important;
-            overflow: hidden !important;
+            overflow: visible !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
           #biodata-print-view table.biodata-print-table {
-            font-size: 8.5pt !important;
-            line-height: 1.2 !important;
+            font-size: 9.5pt !important;
+            line-height: 1.45 !important;
           }
-          #biodata-print-view table.biodata-print-table td,
+          #biodata-print-view table.biodata-print-table td {
+            padding: 5.5px 8px !important;
+          }
           #biodata-print-view table.biodata-print-table th {
-            padding: 3px 6px !important;
+            padding: 6px 8px !important;
           }
           #biodata-print-view .biodata-photo-box {
             width: 3cm !important;
@@ -334,10 +339,10 @@ export function BiodataPrint({
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900">
-            Pratinjau Hasil Cetak Lembar Biodata Warga Belajar
+            Lembar Biodata Warga Belajar (Siap Cetak A4)
           </h3>
           <p className="text-[11px] text-slate-500">
-            Format presisi 1 halaman A4 portrait siap cetak atau simpan ke PDF.
+            Atur kop surat atau foto 3×4, lalu klik Cetak / Simpan PDF untuk mencetak sesuai tampilan di bawah.
           </p>
         </div>
 
@@ -395,7 +400,7 @@ export function BiodataPrint({
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#00897B] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#00796B]"
           >
             <Printer size={14} />
-            Cetak Biodata
+            Cetak / Simpan PDF
           </button>
         </div>
       </div>
@@ -404,12 +409,12 @@ export function BiodataPrint({
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5">
         <article
           id="biodata-print-view"
-          className="mx-auto flex min-h-[268mm] w-full max-w-[180mm] flex-col justify-between rounded-xl border border-slate-300 bg-white px-6 py-5 text-slate-900 shadow-sm"
+          className="mx-auto flex min-h-[268mm] w-full max-w-[184mm] flex-col justify-between rounded-xl border border-slate-300 bg-white px-6 py-5 text-slate-900 shadow-sm"
         >
           <div>
-            {/* 3. KOP SURAT */}
+            {/* 3. KOP SURAT (gunakan div agar tidak tersembunyi oleh rule @media print header) */}
             {useKopSurat && (
-              <header className="mb-3 border-b-4 border-double border-black pb-2.5">
+              <div className="biodata-kop-surat mb-4 border-b-4 border-double border-black pb-3">
                 <div className="grid grid-cols-[75px_1fr_75px] items-center gap-3">
                   <div className="flex h-[75px] w-[75px] items-center justify-center">
                     {school.logoUrl ? (
@@ -426,9 +431,9 @@ export function BiodataPrint({
                     )}
                   </div>
 
-                  <div className="min-w-0 text-center leading-tight">
+                  <div className="min-w-0 text-center leading-snug">
                     {school.namaYayasan?.trim() && (
-                      <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-700">
+                      <p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-700">
                         {school.namaYayasan.trim()}
                       </p>
                     )}
@@ -456,11 +461,11 @@ export function BiodataPrint({
                     )}
                   </div>
                 </div>
-              </header>
+              </div>
             )}
 
             {/* 4. JUDUL DOKUMEN */}
-            <div className="mb-3 text-center">
+            <div className="mb-4 text-center">
               <h2 className="text-sm font-black uppercase tracking-[0.06em] text-slate-950">
                 LEMBAR BIODATA WARGA BELAJAR
               </h2>
@@ -470,14 +475,14 @@ export function BiodataPrint({
                 </span>
               </div>
               {regNumber && (
-                <p className="mt-1 text-[10px] font-semibold text-slate-600">
+                <p className="mt-1 text-[10.5px] font-semibold text-slate-600">
                   Nomor Induk / NISN: <span className="font-mono font-bold text-slate-900">{regNumber}</span>
                 </p>
               )}
             </div>
 
             {/* 5. TABEL BIODATA 3 SECTION */}
-            <table className="biodata-print-table w-full table-fixed border-collapse border-x-0 border-y border-slate-300 text-[11px] leading-snug">
+            <table className="biodata-print-table w-full table-fixed border-collapse border-x-0 border-y border-slate-300 text-xs leading-relaxed">
               <colgroup>
                 <col style={{ width: "38%" }} />
                 <col style={{ width: "20px" }} />
@@ -488,72 +493,72 @@ export function BiodataPrint({
                 <tr className="bg-slate-100/90">
                   <th
                     colSpan={3}
-                    className="border-y border-slate-300 px-1.5 py-1 text-left text-[10px] font-extrabold uppercase tracking-wider text-slate-800"
+                    className="border-y border-slate-300 px-2 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-slate-800"
                   >
                     A. IDENTITAS WARGA BELAJAR
                   </th>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">1. Nama Lengkap</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-extrabold uppercase text-slate-950">
+                  <td className="px-2 py-2 align-top text-slate-700">1. Nama Lengkap</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-extrabold uppercase text-slate-950">
                     {student.nama || "-"}
                   </td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">2. Nama Panggilan</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">
+                  <td className="px-2 py-2 align-top text-slate-700">2. Nama Panggilan</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">
                     {student.namaPanggilan?.trim() || "-"}
                   </td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">3. NIK / NISN / NIS</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-mono font-semibold text-slate-900">{identityNumbers}</td>
+                  <td className="px-2 py-2 align-top text-slate-700">3. NIK / NISN / NIS</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-mono font-semibold text-slate-900">{identityNumbers}</td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">4. Tempat, Tanggal Lahir</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{ttlText}</td>
+                  <td className="px-2 py-2 align-top text-slate-700">4. Tempat, Tanggal Lahir</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{ttlText}</td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">5. Jenis Kelamin</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">
+                  <td className="px-2 py-2 align-top text-slate-700">5. Jenis Kelamin</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">
                     {normalizeGender(student.jenisKelamin)}
                   </td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">6. Agama</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">
+                  <td className="px-2 py-2 align-top text-slate-700">6. Agama</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">
                     {student.agama?.trim() || "-"}
                   </td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">
+                  <td className="px-2 py-2 align-top text-slate-700">
                     7. Anak Ke- / Jumlah Saudara / Status
                   </td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{familyOrderText}</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{familyOrderText}</td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">8. Kewarganegaraan</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">
+                  <td className="px-2 py-2 align-top text-slate-700">8. Kewarganegaraan</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">
                     {student.kewarganegaraan?.trim() || "Indonesia"}
                   </td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">9. Program / Rombel / Status</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{programText}</td>
+                  <td className="px-2 py-2 align-top text-slate-700">9. Program / Rombel / Status</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{programText}</td>
                 </tr>
                 <tr>
-                  <td className="px-1.5 py-1 align-top text-slate-700">10. Alamat &amp; No. HP/WA</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900 break-words">
+                  <td className="px-2 py-2 align-top text-slate-700">10. Alamat &amp; No. HP/WA</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900 break-words">
                     {addressPhoneText}
                   </td>
                 </tr>
@@ -562,66 +567,66 @@ export function BiodataPrint({
                 <tr className="bg-slate-100/90">
                   <th
                     colSpan={3}
-                    className="border-y border-slate-300 px-1.5 py-1 text-left text-[10px] font-extrabold uppercase tracking-wider text-slate-800"
+                    className="border-y border-slate-300 px-2 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-slate-800"
                   >
                     B. IDENTITAS ORANG TUA / WALI
                   </th>
                 </tr>
                 <tr className="bg-slate-50/70">
-                  <td colSpan={3} className="px-1.5 py-1 font-bold text-slate-800">
+                  <td colSpan={3} className="px-2 py-1.5 font-bold text-slate-800">
                     1. Ayah kandung/tiri/angkat/wali*)
                   </td>
                 </tr>
                 <tr>
-                  <td className="pl-5 pr-1.5 py-1 align-top text-slate-700">a. Nama</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{fatherName}</td>
+                  <td className="pl-5 pr-2 py-2 align-top text-slate-700">a. Nama</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{fatherName}</td>
                 </tr>
                 <tr>
-                  <td className="pl-5 pr-1.5 py-1 align-top text-slate-700">b. Tempat, Tanggal Lahir</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{fatherTtl}</td>
+                  <td className="pl-5 pr-2 py-2 align-top text-slate-700">b. Tempat, Tanggal Lahir</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{fatherTtl}</td>
                 </tr>
                 <tr>
-                  <td className="pl-5 pr-1.5 py-1 align-top text-slate-700">c. Pekerjaan Ayah</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{fatherJob}</td>
+                  <td className="pl-5 pr-2 py-2 align-top text-slate-700">c. Pekerjaan Ayah</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{fatherJob}</td>
                 </tr>
                 <tr className="bg-slate-50/70">
-                  <td colSpan={3} className="px-1.5 py-1 font-bold text-slate-800">
+                  <td colSpan={3} className="px-2 py-1.5 font-bold text-slate-800">
                     2. Ibu kandung/tiri/angkat/wali*)
                   </td>
                 </tr>
                 <tr>
-                  <td className="pl-5 pr-1.5 py-1 align-top text-slate-700">a. Nama</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{motherName}</td>
+                  <td className="pl-5 pr-2 py-2 align-top text-slate-700">a. Nama</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{motherName}</td>
                 </tr>
                 <tr>
-                  <td className="pl-5 pr-1.5 py-1 align-top text-slate-700">b. Tempat, Tanggal Lahir</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{motherTtl}</td>
+                  <td className="pl-5 pr-2 py-2 align-top text-slate-700">b. Tempat, Tanggal Lahir</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{motherTtl}</td>
                 </tr>
                 <tr>
-                  <td className="pl-5 pr-1.5 py-1 align-top text-slate-700">c. Pekerjaan Ibu</td>
-                  <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                  <td className="px-1.5 py-1 align-top font-semibold text-slate-900">{motherJob}</td>
+                  <td className="pl-5 pr-2 py-2 align-top text-slate-700">c. Pekerjaan Ibu</td>
+                  <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                  <td className="px-2 py-2 align-top font-semibold text-slate-900">{motherJob}</td>
                 </tr>
 
                 {/* SECTION C */}
                 <tr className="bg-slate-100/90">
                   <th
                     colSpan={3}
-                    className="border-y border-slate-300 px-1.5 py-1 text-left text-[10px] font-extrabold uppercase tracking-wider text-slate-800"
+                    className="border-y border-slate-300 px-2 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-wider text-slate-800"
                   >
                     C. RIWAYAT PENDIDIKAN / DATA TAMBAHAN PKBM
                   </th>
                 </tr>
                 {extraPkbmRows.map((row) => (
                   <tr key={row.label}>
-                    <td className="px-1.5 py-1 align-top text-slate-700">{row.label}</td>
-                    <td className="px-1 py-1 text-center align-top text-slate-700">:</td>
-                    <td className="px-1.5 py-1 align-top font-semibold text-slate-900 break-words">{row.value}</td>
+                    <td className="px-2 py-2 align-top text-slate-700">{row.label}</td>
+                    <td className="px-1 py-2 text-center align-top text-slate-700">:</td>
+                    <td className="px-2 py-2 align-top font-semibold text-slate-900 break-words">{row.value}</td>
                   </tr>
                 ))}
               </tbody>

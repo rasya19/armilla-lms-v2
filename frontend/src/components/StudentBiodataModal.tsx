@@ -434,11 +434,11 @@ export function StudentBiodataModal({
             type="button"
             onClick={() => setTab("preview")}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
-              tab === "preview" ? "bg-sky-700 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              tab === "preview" ? "bg-[#00897B] text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
             }`}
           >
             <Printer size={14} />
-            Pratinjau &amp; Cetak Biodata
+            Lembar Cetak A4
           </button>
         </div>
       </div>
@@ -778,9 +778,10 @@ export function StudentBiodataModal({
             <button
               type="button"
               onClick={() => setTab("preview")}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
             >
-              Lihat Pratinjau Cetak
+              <Printer size={13} />
+              Buka Lembar Cetak A4
             </button>
             {locked ? (
               <button

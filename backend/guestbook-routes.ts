@@ -1,7 +1,8 @@
 import { Router } from "express";
 import type { Request } from "express";
 import { prisma } from "./db.js";
-import { canAccessPlan } from "./plan-access.js";
+import { hasPlanAccess, normalizeTenantPlan } from "./plan-utils.js";
+import { tenantAccessible } from "./tenant-access.js";
 import { readSchoolKopSurat } from "./kop-surat-helper.js";
 import { cleanText, resolveAuthorizedSchool, type SchoolSessionInfo } from "./school-modules-shared.js";
 
@@ -34,23 +35,39 @@ export function publicGuestbookRoutes() {
       const slug = normalizeSlug(req.params.slug);
       if (!slug) return res.status(400).json({ error: "Alamat buku tamu tidak valid." });
 
-      const school = await prisma.sekolah.findUnique({
-        where: { slug },
-        select: {
-          id: true,
-          nama: true,
-          slug: true,
-          npsn: true,
-          alamatSekolah: true,
-          kabupatenKota: true,
-          plan: true,
-          status: true,
-        },
-      });
-      if (!school || school.status !== "ACTIVE") {
+      const school =
+        (await prisma.sekolah.findUnique({
+          where: { slug },
+          select: {
+            id: true,
+            nama: true,
+            slug: true,
+            npsn: true,
+            alamatSekolah: true,
+            kabupatenKota: true,
+            plan: true,
+            status: true,
+            expiresAt: true,
+          },
+        })) ??
+        (await prisma.sekolah.findFirst({
+          where: { slug: { equals: slug, mode: "insensitive" } },
+          select: {
+            id: true,
+            nama: true,
+            slug: true,
+            npsn: true,
+            alamatSekolah: true,
+            kabupatenKota: true,
+            plan: true,
+            status: true,
+            expiresAt: true,
+          },
+        }));
+      if (!school || !tenantAccessible(school)) {
         return res.status(404).json({ error: "Lembaga PKBM tidak ditemukan atau sedang nonaktif." });
       }
-      if (!canAccessPlan(school.plan, "reguler")) {
+      if (!hasPlanAccess(normalizeTenantPlan(school.plan), "reguler")) {
         return res.status(403).json({
           error: "Fitur Buku Tamu Digital QR hanya tersedia untuk lembaga pada Paket Reguler atau Pro.",
         });
@@ -84,14 +101,19 @@ export function publicGuestbookRoutes() {
       const slug = normalizeSlug(req.params.slug);
       if (!slug) return res.status(400).json({ error: "Alamat buku tamu tidak valid." });
 
-      const school = await prisma.sekolah.findUnique({
-        where: { slug },
-        select: { id: true, nama: true, slug: true, plan: true, status: true },
-      });
-      if (!school || school.status !== "ACTIVE") {
+      const school =
+        (await prisma.sekolah.findUnique({
+          where: { slug },
+          select: { id: true, nama: true, slug: true, plan: true, status: true, expiresAt: true },
+        })) ??
+        (await prisma.sekolah.findFirst({
+          where: { slug: { equals: slug, mode: "insensitive" } },
+          select: { id: true, nama: true, slug: true, plan: true, status: true, expiresAt: true },
+        }));
+      if (!school || !tenantAccessible(school)) {
         return res.status(404).json({ error: "Lembaga PKBM tidak ditemukan atau sedang nonaktif." });
       }
-      if (!canAccessPlan(school.plan, "reguler")) {
+      if (!hasPlanAccess(normalizeTenantPlan(school.plan), "reguler")) {
         return res.status(403).json({
           error: "Fitur Buku Tamu Digital QR hanya tersedia untuk lembaga pada Paket Reguler atau Pro.",
         });

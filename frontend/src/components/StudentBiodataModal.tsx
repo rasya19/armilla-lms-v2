@@ -13,7 +13,8 @@ import {
   Upload,
   UserRound,
 } from "lucide-react";
-import { buildKopSuratProfile, KopSurat, renderKopSuratHtml } from "./KopSurat";
+import { buildKopSuratProfile } from "./KopSurat";
+import { BiodataPrint } from "./BiodataPrint";
 import type { SchoolProfile } from "./schoolProfile";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 
@@ -85,21 +86,6 @@ function toDateInput(raw?: string | null): string {
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
   const dt = new Date(trimmed);
   return Number.isNaN(dt.getTime()) ? "" : dt.toISOString().slice(0, 10);
-}
-
-function formatTanggalIndo(raw?: string | null): string {
-  if (!raw || !raw.trim()) return "-";
-  const dt = new Date(raw.trim());
-  if (Number.isNaN(dt.getTime())) return raw.trim();
-  return dt.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
-}
-
-function formatJk(raw?: string | null): string {
-  const val = (raw ?? "").trim().toLowerCase();
-  if (!val) return "-";
-  if (val === "l" || val.startsWith("laki")) return "Laki-laki";
-  if (val === "p" || val.startsWith("perempuan") || val.startsWith("wanita")) return "Perempuan";
-  return raw!.trim();
 }
 
 async function compressImageFile(file: File, maxWidth: number, maxHeight: number, format: "jpeg" | "png"): Promise<string> {
@@ -385,135 +371,31 @@ export function StudentBiodataModal({
     setLocked(true);
   }
 
-  function escapeHtml(text: string): string {
-    return text.replace(
-      /[&<>"']/g,
-      (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? ch),
-    );
-  }
-
-  function handlePrintBiodata() {
-    if (!meta) return;
-    const kopProfile = buildKopSuratProfile(meta.kopSurat, meta.sekolah);
-    const sName = meta.kopSurat?.nama || meta.sekolah.nama || "PKBM";
-    const sNpsn = meta.kopSurat?.npsn || meta.sekolah.npsn || "-";
-    const sAddress = meta.kopSurat?.alamatLengkap || meta.sekolah.alamat || "-";
-    const ttl = [form.tempatLahir.trim(), form.tanggalLahir ? formatTanggalIndo(form.tanggalLahir) : ""].filter(Boolean).join(", ") || "-";
-    const hasTransfer = Boolean(
-      form.isSiswaPindahan || form.asalLembaga.trim() || form.keteranganPindah.trim() || form.semesterMasuk.trim(),
-    );
-    const rows: Array<[string, string, string]> = [
-      ["1.", "Nama Lengkap Peserta Didik", meta.siswa.nama],
-      ["2.", "NISN / Nomor Induk", meta.siswa.nisn || "-"],
-      ["3.", "Kelas / Program Kesetaraan", meta.kelasNama || meta.siswa.jenjang || "-"],
-      ["4.", "Tempat, Tanggal Lahir", ttl],
-      ["5.", "Jenis Kelamin", formatJk(form.jenisKelamin)],
-      ["6.", "Anak ke-berapa", form.anakKe.trim() || "-"],
-      ["7.", "Alamat Peserta Didik", form.alamat.trim() || "-"],
-      ["8.", "Satuan Pendidikan", `${sName} (NPSN: ${sNpsn})`],
-      ["9.", "Alamat Satuan Pendidikan", sAddress],
-      ["10.", "Nama Orang Tua / Wali", form.namaOrangTuaWali.trim() || "-"],
-      ["11.", "Pekerjaan Orang Tua / Wali", form.pekerjaanOrangTuaWali.trim() || "-"],
-      ...(hasTransfer
-        ? ([
-            ["12.", "Asal Satuan Pendidikan / Lembaga", form.asalLembaga.trim() || "-"],
-            [
-              "13.",
-              "Tanggal / Semester Masuk",
-              [form.tanggalMasuk ? formatTanggalIndo(form.tanggalMasuk) : "", form.semesterMasuk.trim()]
-                .filter(Boolean)
-                .join(" · ") || "-",
-            ],
-            ["14.", "Keterangan Mutasi / Pindahan", form.keteranganPindah.trim() || "-"],
-          ] as Array<[string, string, string]>)
-        : []),
-    ];
-
-    const tableRowsHtml = rows
-      .map(
-        ([no, label, value]) => `
-        <tr>
-          <td class="col-no">${escapeHtml(no)}</td>
-          <td class="col-label">${escapeHtml(label)}</td>
-          <td class="col-sep">:</td>
-          <td class="col-val">${escapeHtml(value)}</td>
-        </tr>`,
-      )
-      .join("");
-
-    const photoHtml = form.pasFotoUrl
-      ? `<img src="${escapeHtml(form.pasFotoUrl)}" alt="Pas Foto" style="width:100%;height:100%;object-fit:cover;" />`
-      : `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#64748b;font-size:11px;"><span>Pas Foto</span><span>3 &times; 4</span></div>`;
-
-    const signHtml = form.tandaTanganUrl
-      ? `<img src="${escapeHtml(form.tandaTanganUrl)}" alt="Tanda Tangan" style="max-height:64px;max-width:180px;object-fit:contain;" />`
-      : `<div style="height:56px;"></div>`;
-
-    const html = `<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="UTF-8" />
-<title>Biodata Peserta Didik — ${escapeHtml(meta.siswa.nama)}</title>
-<style>
-  @page { size: A4 portrait; margin: 14mm 16mm; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; background: #fff; font-size: 12px; line-height: 1.5; }
-  .sheet { max-width: 780px; margin: 0 auto; }
-  .title-block { text-align: center; margin: 12px 0 18px; }
-  .title-block h1 { margin: 0; font-size: 14.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
-  .title-block p { margin: 3px 0 0; font-size: 11.5px; color: #475569; font-weight: 600; }
-  table.bio { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  table.bio tr { border-bottom: 1px solid #e2e8f0; }
-  table.bio td { padding: 7px 4px; vertical-align: top; }
-  .col-no { width: 28px; color: #475569; font-weight: 600; }
-  .col-label { width: 230px; color: #334155; }
-  .col-sep { width: 14px; color: #334155; }
-  .col-val { font-weight: 600; color: #0f172a; word-break: break-word; }
-  .footer-sign { margin-top: 32px; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 0 12px; page-break-inside: avoid; }
-  .photo-box { width: 112px; height: 148px; border: 1px solid #64748b; background: #f8fafc; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  .sign-box { min-width: 230px; text-align: center; font-size: 12px; }
-  .sign-box p { margin: 0; }
-  .sign-box .role { font-weight: 700; margin-top: 2px; }
-  .sign-box .sign-img { height: 68px; display: flex; align-items: center; justify-content: center; margin: 6px 0; }
-  .sign-box .name { font-weight: 800; text-decoration: underline; }
-</style>
-</head>
-<body>
-  <div class="sheet">
-    ${renderKopSuratHtml(kopProfile)}
-    <div class="title-block">
-      <h1>Identitas Peserta Didik Pendidikan Kesetaraan</h1>
-      <p>${escapeHtml(sName)} &middot; NPSN ${escapeHtml(sNpsn)}</p>
-    </div>
-    <table class="bio">
-      <tbody>${tableRowsHtml}</tbody>
-    </table>
-    <div class="footer-sign">
-      <div class="photo-box">${photoHtml}</div>
-      <div class="sign-box">
-        <p>${escapeHtml(meta.sekolah.kabupatenKota || "Setempat")}, ${escapeHtml(formatTanggalIndo(form.tandaTanganTanggal))}</p>
-        <p class="role">Kepala ${escapeHtml(sName)}</p>
-        <div class="sign-img">${signHtml}</div>
-        <p class="name">${escapeHtml(meta.sekolah.kepalaSekolah || "Kepala PKBM")}</p>
-      </div>
-    </div>
-  </div>
-  <script>
-    window.addEventListener("load", function () {
-      setTimeout(function () { window.focus(); window.print(); }, 250);
-    });
-  </script>
-</body>
-</html>`;
-
-    const popup = window.open("", "_blank", "width=900,height=1100");
-    if (!popup) {
-      setError("Pop-up browser diblokir. Izinkan pop-up untuk mencetak biodata.");
-      return;
+  async function handleQuickPhotoReplace(file: File) {
+    if (saving) return;
+    setError("");
+    setNotice("");
+    setSaving(true);
+    try {
+      const encoded = await compressImageFile(file, 360, 480, "jpeg");
+      const nextForm: BiodataPayload = { ...form, pasFotoUrl: encoded };
+      const res = await fetchWithTimeout(`/api/sekolah/siswa/${encodeURIComponent(studentId)}/biodata`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ biodata: nextForm }),
+      });
+      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Pas foto belum dapat disimpan.");
+      setForm(nextForm);
+      savedSnapshotRef.current = nextForm;
+      setHasSavedBiodata(true);
+      setNotice("Pas foto 3x4 berhasil diperbarui dan disimpan.");
+      onSaved?.();
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal memperbarui pas foto."));
+    } finally {
+      setSaving(false);
     }
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
   }
 
   if (loading) {
@@ -533,14 +415,6 @@ export function StudentBiodataModal({
       </div>
     );
   }
-
-  const schoolName = meta.kopSurat?.nama || meta.sekolah.nama || "PKBM";
-  const schoolNpsn = meta.kopSurat?.npsn || meta.sekolah.npsn || "-";
-  const schoolAddress = meta.kopSurat?.alamatLengkap || meta.sekolah.alamat || "-";
-  const ttlText = [form.tempatLahir.trim(), form.tanggalLahir ? formatTanggalIndo(form.tanggalLahir) : ""].filter(Boolean).join(", ") || "-";
-  const showTransferSection = Boolean(
-    form.isSiswaPindahan || form.asalLembaga.trim() || form.keteranganPindah.trim() || form.semesterMasuk.trim(),
-  );
 
   return (
     <div className="mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-6 sm:px-7">
@@ -567,16 +441,6 @@ export function StudentBiodataModal({
             Pratinjau &amp; Cetak Biodata
           </button>
         </div>
-        {tab === "preview" && (
-          <button
-            type="button"
-            onClick={handlePrintBiodata}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-500"
-          >
-            <Printer size={14} />
-            Cetak / PDF Biodata
-          </button>
-        )}
       </div>
 
       {error && (
@@ -951,86 +815,43 @@ export function StudentBiodataModal({
           </div>
         </form>
       ) : (
-        <article className="print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900">
-          <KopSurat profile={buildKopSuratProfile(meta.kopSurat, meta.sekolah)} />
-
-          <div className="mt-4 text-center">
-            <h3 className="text-sm font-black uppercase tracking-wide text-slate-950">
-              Identitas Peserta Didik Pendidikan Kesetaraan
-            </h3>
-            <p className="text-xs font-semibold text-slate-600">
-              {schoolName} · NPSN {schoolNpsn}
-            </p>
-          </div>
-
-          <table className="mt-4 w-full border-collapse text-xs">
-            <tbody>
-              {[
-                ["1.", "Nama Lengkap Peserta Didik", meta.siswa.nama],
-                ["2.", "NISN / Nomor Induk", meta.siswa.nisn || "-"],
-                ["3.", "Kelas / Program Kesetaraan", meta.kelasNama || meta.siswa.jenjang || "-"],
-                ["4.", "Tempat, Tanggal Lahir", ttlText],
-                ["5.", "Jenis Kelamin", formatJk(form.jenisKelamin)],
-                ["6.", "Anak ke-berapa", form.anakKe.trim() || "-"],
-                ["7.", "Alamat Peserta Didik", form.alamat.trim() || "-"],
-                ["8.", "Satuan Pendidikan", `${schoolName} (NPSN: ${schoolNpsn})`],
-                ["9.", "Alamat Satuan Pendidikan", schoolAddress],
-                ["10.", "Nama Orang Tua / Wali", form.namaOrangTuaWali.trim() || "-"],
-                ["11.", "Pekerjaan Orang Tua / Wali", form.pekerjaanOrangTuaWali.trim() || "-"],
-                ...(showTransferSection
-                  ? [
-                      ["12.", "Asal Satuan Pendidikan / Lembaga", form.asalLembaga.trim() || "-"],
-                      [
-                        "13.",
-                        "Tanggal / Semester Masuk",
-                        [form.tanggalMasuk ? formatTanggalIndo(form.tanggalMasuk) : "", form.semesterMasuk.trim()]
-                          .filter(Boolean)
-                          .join(" · ") || "-",
-                      ],
-                      ["14.", "Keterangan Mutasi / Pindahan", form.keteranganPindah.trim() || "-"],
-                    ]
-                  : []),
-              ].map(([no, label, value]) => (
-                <tr key={no} className="border-b border-slate-200">
-                  <td className="w-8 py-1.5 align-top font-semibold text-slate-600">{no}</td>
-                  <td className="w-56 py-1.5 align-top text-slate-700">{label}</td>
-                  <td className="w-4 py-1.5 align-top text-slate-700">:</td>
-                  <td className="py-1.5 align-top font-semibold text-slate-950">{value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {/* Pas Foto + Blok Pengesahan Tanda Tangan */}
-          <div className="print-avoid-break mt-6 flex flex-wrap items-end justify-between gap-6 px-2">
-            <div className="flex h-36 w-28 items-center justify-center overflow-hidden border border-slate-400 bg-slate-50 text-center text-[10px] text-slate-500">
-              {form.pasFotoUrl ? (
-                <img src={form.pasFotoUrl} alt={`Pas foto ${meta.siswa.nama}`} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex flex-col items-center gap-1">
-                  <UserRound size={24} className="text-slate-300" />
-                  <span>Pas Foto</span>
-                  <span>3 × 4</span>
-                </div>
-              )}
-            </div>
-
-            <div className="min-w-[220px] text-center text-xs">
-              <p className="text-slate-700">
-                {meta.sekolah.kabupatenKota || "Setempat"}, {formatTanggalIndo(form.tandaTanganTanggal)}
-              </p>
-              <p className="font-bold text-slate-900">Kepala {schoolName}</p>
-              <div className="my-2 flex h-16 items-center justify-center">
-                {form.tandaTanganUrl ? (
-                  <img src={form.tandaTanganUrl} alt="Tanda tangan pengesahan" className="max-h-16 max-w-[180px] object-contain" />
-                ) : (
-                  <div className="h-14" />
-                )}
-              </div>
-              <p className="font-bold underline text-slate-950">{meta.sekolah.kepalaSekolah || "Kepala PKBM"}</p>
-            </div>
-          </div>
-        </article>
+        <BiodataPrint
+          student={{
+            id: meta.siswa.id,
+            nama: meta.siswa.nama,
+            nisn: meta.siswa.nisn,
+            nik: meta.siswa.nik,
+            jenjang: meta.siswa.jenjang,
+            kelasNama: meta.kelasNama,
+            email: meta.siswa.email,
+            telepon: meta.siswa.telepon,
+            tempatLahir: form.tempatLahir,
+            tanggalLahir: form.tanggalLahir,
+            jenisKelamin: form.jenisKelamin,
+            anakKe: form.anakKe,
+            alamat: form.alamat,
+            namaAyah: meta.siswa.namaAyah,
+            pekerjaanAyah: meta.siswa.pekerjaanAyah,
+            namaIbu: meta.siswa.namaIbu || meta.siswa.namaIbuKandung,
+            pekerjaanIbu: meta.siswa.pekerjaanIbu,
+            namaOrangTuaWali: form.namaOrangTuaWali,
+            pekerjaanOrangTuaWali: form.pekerjaanOrangTuaWali,
+            asalLembaga: form.asalLembaga,
+            npsnAsal: meta.siswa.npsnAsal,
+            tanggalMasuk: form.tanggalMasuk,
+            semesterMasuk: form.semesterMasuk,
+            jalurPendaftaran: meta.siswa.jalurPendaftaran,
+            keteranganPindah: form.keteranganPindah,
+            isSiswaPindahan: form.isSiswaPindahan,
+            pasFotoUrl: form.pasFotoUrl,
+            tandaTanganUrl: form.tandaTanganUrl,
+            tandaTanganTanggal: form.tandaTanganTanggal,
+          }}
+          school={buildKopSuratProfile(meta.kopSurat, meta.sekolah)}
+          tenantKey={meta.kopSurat?.npsn || meta.sekolah.npsn || meta.sekolah.nama}
+          onUploadPhoto={handleQuickPhotoReplace}
+          uploadingPhoto={saving}
+        />
       )}
     </div>
   );

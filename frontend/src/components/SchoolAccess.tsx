@@ -1114,7 +1114,9 @@ export function SchoolHome() {
             </div>
           )}
           {view === "mapel" && mapelSkkTab === "skk" && <ModulKesetaraanView />}
-          {view === "cek-raport" && hasPlanAccess(plan, "reguler") && <CekRaportView />}
+          {view === "cek-raport" && hasPlanAccess(plan, "reguler") && (
+            <CekRaportView plan={plan} onRequireUpgrade={openUpgradePrompt} />
+          )}
           {view === "cbt-bank-soal" && hasPlanAccess(plan, "reguler") && (
             <CbtBankSoalView onOpenSettings={() => selectView("cbt-pengaturan", "reguler", "Pengaturan Ujian CBT")} />
           )}

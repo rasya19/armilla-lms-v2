@@ -1548,7 +1548,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
   // POST /api/sekolah/raport/transkrip/publish — Terbitkan / tarik terbitan Transkrip Nilai ke portal siswa
   router.post("/raport/transkrip/publish", async (req, res) => {
     try {
-      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
       if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
       const { sekolahId } = auth.session;
 
@@ -1714,7 +1714,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
   // ==========================================
   router.get("/raport/transkrip", async (req, res) => {
     try {
-      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
       if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
       const { sekolahId, peran, guruId } = auth.session;
 
@@ -2057,7 +2057,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
   // POST /api/sekolah/raport/leger-semester — Batch input nilai Leger Raport Semester 1-6 (+ opsional UPK)
   router.post("/raport/leger-semester", async (req, res) => {
     try {
-      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
       if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
       const { sekolahId, peran, guruId } = auth.session;
 

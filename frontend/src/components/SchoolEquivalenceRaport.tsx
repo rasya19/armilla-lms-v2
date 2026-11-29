@@ -22,6 +22,7 @@ import { buildKopSuratProfile, KopSurat } from "./KopSurat";
 import { RaportLegerPanel, RaportSixSemesterLegerPanel, RaportTranscriptPanel } from "./RaportLegerTranscript";
 import { SchoolModal } from "./SchoolModal";
 import type { SchoolProfile } from "./schoolProfile";
+import { hasPlanAccess, type PlanSlug } from "./subscriptionPlans";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import {
@@ -988,8 +989,17 @@ function buildKurikulumMerdekaDescription(
   });
 }
 
-export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" } = {}) {
+export function CekRaportView({
+  sandboxRole,
+  plan = "pro",
+  onRequireUpgrade,
+}: {
+  sandboxRole?: "GURU" | "SISWA";
+  plan?: PlanSlug;
+  onRequireUpgrade?: (featureName: string, requiredPlan: Exclude<PlanSlug, "basic">) => void;
+} = {}) {
   const isDark = useTenantTheme() === "dark";
+  const canUsePro = hasPlanAccess(plan, "pro");
   const [data, setData] = useState<RaportPayload | null>(null);
   const [raportSubTab, setRaportSubTab] = useState<"input" | "raport" | "leger-6sem" | "leger" | "transkrip">("input");
   const [kelasId, setKelasId] = useState("");
@@ -1776,30 +1786,58 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
         <div className={`flex flex-wrap gap-2 rounded-2xl p-1.5 ${panelClass(isDark)}`}>
           {([
-            { id: "input" as const, label: "Input Nilai" },
-            { id: "raport" as const, label: "Raport Digital" },
-            { id: "leger-6sem" as const, label: "Input Leger 1–6" },
-            { id: "leger" as const, label: "Leger Raport" },
-            { id: "transkrip" as const, label: "Transkrip Nilai" },
-          ]).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-pressed={raportSubTab === tab.id}
-              onClick={() => setRaportSubTab(tab.id)}
-              className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                raportSubTab === tab.id
-                  ? isDark
-                    ? "bg-amber-400 text-slate-950"
-                    : "bg-sky-700 text-white shadow-xs"
-                  : isDark
-                    ? "text-slate-300 hover:bg-slate-800"
-                    : "text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+            { id: "input" as const, label: "Input Nilai", proOnly: false },
+            { id: "raport" as const, label: "Raport Digital", proOnly: false },
+            { id: "leger" as const, label: "Leger Raport", proOnly: false },
+            { id: "leger-6sem" as const, label: "Input Leger 1–6", proOnly: true },
+            { id: "transkrip" as const, label: "Transkrip Nilai", proOnly: true },
+          ]).map((tab) => {
+            const lockedPro = tab.proOnly && !canUsePro;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={raportSubTab === tab.id}
+                onClick={() => {
+                  if (lockedPro) {
+                    onRequireUpgrade?.(
+                      tab.id === "leger-6sem"
+                        ? "Input Leger 1–6 & Konversi Siswa Pindahan"
+                        : "Transkrip Nilai Kelulusan (6 Semester + UPK)",
+                      "pro",
+                    );
+                    return;
+                  }
+                  setRaportSubTab(tab.id);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                  raportSubTab === tab.id
+                    ? isDark
+                      ? "bg-amber-400 text-slate-950"
+                      : "bg-sky-700 text-white shadow-xs"
+                    : isDark
+                      ? "text-slate-300 hover:bg-slate-800"
+                      : "text-slate-600 hover:bg-slate-100"
+                } ${lockedPro ? "opacity-85" : ""}`}
+              >
+                {lockedPro && <Lock size={12} aria-hidden="true" />}
+                <span>{tab.label}</span>
+                {tab.proOnly && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${
+                      raportSubTab === tab.id
+                        ? "bg-white/25 text-current"
+                        : isDark
+                          ? "bg-amber-400/20 text-amber-300"
+                          : "bg-amber-100 text-amber-900"
+                    }`}
+                  >
+                    PRO
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">{error}</p>}

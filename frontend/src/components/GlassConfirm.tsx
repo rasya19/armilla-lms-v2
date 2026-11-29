@@ -35,7 +35,7 @@ export function GlassConfirmProvider({ children }: { children: ReactNode }) {
 
   return <ConfirmContext.Provider value={confirm}>
     {children}
-    <dialog ref={dialog} className="glass-dialog" aria-labelledby="glass-confirm-title" aria-describedby="glass-confirm-message" onCancel={(event) => { event.preventDefault(); finish(false); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); finish(false); } }}>
+    <dialog ref={dialog} className="glass-dialog confirm-dialog" aria-labelledby="glass-confirm-title" aria-describedby="glass-confirm-message" onCancel={(event) => { event.preventDefault(); finish(false); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); finish(false); } }}>
       <h2 id="glass-confirm-title" className="text-lg font-bold text-slate-900">Konfirmasi</h2>
       <p id="glass-confirm-message" className="mt-3 break-words text-sm leading-6 text-slate-700">{message}</p>
       <div className="mt-6 flex justify-end gap-3">

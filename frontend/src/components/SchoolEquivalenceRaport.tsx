@@ -2788,8 +2788,8 @@ export function CekRaportView({
           {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
           <KopSurat profile={buildKopSuratProfile(data.kopSurat, data.sekolah)} />
 
-          <div className="mt-4 text-center">
-            <h3 className="text-sm font-black uppercase tracking-wide text-slate-950 sm:text-base">
+          <div className="mt-6 space-y-1.5 text-center">
+            <h3 className="text-sm font-black uppercase tracking-wide leading-snug text-slate-950 sm:text-base">
               {isAllTransferSemester
                 ? "Rekap Konversi Nilai Leger Pindahan Pendidikan Kesetaraan"
                 : "Laporan Hasil Belajar (Rapor) Pendidikan Kesetaraan"}
@@ -2882,7 +2882,7 @@ export function CekRaportView({
                     <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
                       {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
                     </td>
-                    <td className="break-words border border-slate-400 px-3 py-2 align-top leading-relaxed text-slate-700">
+                    <td className="break-words border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
                       {buildKurikulumMerdekaDescription(row.mapel.nama, row.nilaiAkhir, row.catatan, row.sumberNilai)}
                     </td>
                   </tr>
@@ -2903,7 +2903,7 @@ export function CekRaportView({
                         <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
                           {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
                         </td>
-                        <td className="break-words border border-slate-400 px-3 py-2 align-top leading-relaxed text-slate-700">
+                        <td className="break-words border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
                           {buildKurikulumMerdekaDescription(row.mapel.nama, row.nilaiAkhir, row.catatan, row.sumberNilai)}
                         </td>
                       </tr>
@@ -2975,7 +2975,7 @@ export function CekRaportView({
                         <td className="border border-slate-400 px-2 py-1.5 text-center align-top font-bold text-slate-900">
                           {getP5LevelLabel(item.tingkatCapaian)}
                         </td>
-                        <td className="border border-slate-400 px-3 py-1.5 align-top leading-relaxed text-slate-700">
+                        <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
                           {narrative}
                         </td>
                       </tr>
@@ -2987,7 +2987,7 @@ export function CekRaportView({
             {p5ProcessText && (
               <div className="rounded-lg border border-slate-400 bg-slate-50/70 px-3 py-2 text-xs">
                 <span className="font-extrabold text-slate-900">Catatan Proses Projek: </span>
-                <span className="leading-relaxed text-slate-700">{p5ProcessText}</span>
+                <span className="leading-[1.3] text-slate-700">{p5ProcessText}</span>
               </div>
             )}
           </div>
@@ -3023,7 +3023,7 @@ export function CekRaportView({
                       <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top font-bold text-slate-900">
                         {item.predikat || "Baik"}
                       </td>
-                      <td className="border border-slate-400 px-3 py-1.5 align-top leading-relaxed text-slate-700">
+                      <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
                         {buildEkskulDescription({
                           kegiatan: item.kegiatan,
                           predikat: item.predikat,
@@ -3064,7 +3064,7 @@ export function CekRaportView({
                       <td className="border border-slate-400 px-3 py-1.5 align-top font-semibold text-slate-900">
                         {item.jenis || "-"}
                       </td>
-                      <td className="border border-slate-400 px-3 py-1.5 align-top leading-relaxed text-slate-700">
+                      <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
                         {item.keterangan || "-"}
                       </td>
                     </tr>
@@ -3078,7 +3078,7 @@ export function CekRaportView({
           <div className="print-avoid-break mt-4 grid gap-4 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-400 p-3 text-xs sm:col-span-2">
               <p className="font-extrabold text-slate-900">Catatan Wali Kelas / Tutor Pembimbing</p>
-              <p className="mt-1.5 leading-relaxed text-slate-700">{catatanWali}</p>
+              <p className="mt-1 leading-[1.3] text-slate-700">{catatanWali}</p>
               <p className="mt-3 border-t border-slate-200 pt-2 text-xs">
                 <span className="font-bold text-slate-700">Keputusan Semester:</span>{" "}
                 <strong className="text-slate-950">{STATUS_KENAIKAN_LABELS[statusKenaikan] ?? statusKenaikan}</strong>

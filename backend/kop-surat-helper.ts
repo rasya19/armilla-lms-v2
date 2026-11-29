@@ -7,6 +7,10 @@ export type SchoolKopSuratProfile = {
   npsn: string | null;
   namaYayasan: string | null;
   skIzinOperasional: string | null;
+  aktaNotaris: string | null;
+  skKemenkumham: string | null;
+  kopStyle: "modern" | "klasik";
+  kopVisibleFields: string | null;
   alamatLengkap: string | null;
   kabupatenKota: string | null;
   provinsi: string | null;
@@ -21,6 +25,10 @@ export type SchoolKopSuratProfile = {
 type StoredKopExtra = {
   namaYayasan?: string | null;
   skIzinOperasional?: string | null;
+  aktaNotaris?: string | null;
+  skKemenkumham?: string | null;
+  kopStyle?: string | null;
+  kopVisibleFields?: string | null;
   provinsi?: string | null;
   teleponWa?: string | null;
   emailSekolah?: string | null;
@@ -100,6 +108,10 @@ export async function readSchoolKopSurat(sekolahId: string): Promise<SchoolKopSu
     npsn: school?.npsn ?? null,
     namaYayasan: cleanText(extra.namaYayasan, 200) || null,
     skIzinOperasional: cleanText(extra.skIzinOperasional, 200) || null,
+    aktaNotaris: cleanText(extra.aktaNotaris, 250) || null,
+    skKemenkumham: cleanText(extra.skKemenkumham, 250) || null,
+    kopStyle: extra.kopStyle === "klasik" ? "klasik" : "modern",
+    kopVisibleFields: typeof extra.kopVisibleFields === "string" ? cleanText(extra.kopVisibleFields, 150) : null,
     alamatLengkap: school?.alamatSekolah ?? null,
     kabupatenKota: school?.kabupatenKota ?? null,
     provinsi: cleanText(extra.provinsi, 150) || null,
@@ -118,6 +130,10 @@ export async function saveSchoolKopSurat(
 ): Promise<{ ok: true; kopSurat: SchoolKopSuratProfile } | { ok: false; status: number; error: string }> {
   const namaYayasan = cleanText(body.namaYayasan, 200) || null;
   const skIzinOperasional = cleanText(body.skIzinOperasional, 200) || null;
+  const aktaNotaris = cleanText(body.aktaNotaris, 250) || null;
+  const skKemenkumham = cleanText(body.skKemenkumham, 250) || null;
+  const kopStyle: "modern" | "klasik" = body.kopStyle === "klasik" ? "klasik" : "modern";
+  const kopVisibleFields = typeof body.kopVisibleFields === "string" ? cleanText(body.kopVisibleFields, 150) : null;
   const alamatLengkap = cleanText(body.alamatLengkap, 500) || null;
   const kabupatenKota = cleanText(body.kabupatenKota, 150) || null;
   const provinsi = cleanText(body.provinsi, 150) || null;
@@ -144,6 +160,10 @@ export async function saveSchoolKopSurat(
   const extraPayload: StoredKopExtra = {
     namaYayasan,
     skIzinOperasional,
+    aktaNotaris,
+    skKemenkumham,
+    kopStyle,
+    kopVisibleFields,
     provinsi,
     teleponWa,
     emailSekolah,

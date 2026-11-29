@@ -365,6 +365,7 @@ export const LandingPage: React.FC = () => {
       <a href="#profil" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Tentang</a>
       <a href="#program" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Fitur</a>
       <a href="#paket" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Paket</a>
+      <a href="#ulasan" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Ulasan</a>
       <a href="#registrasi" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Mitra</a>
     </>
   );

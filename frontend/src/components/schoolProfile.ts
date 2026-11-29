@@ -3,6 +3,10 @@ export type SchoolProfile = {
   npsn: string | null;
   namaYayasan: string | null;
   skIzinOperasional: string | null;
+  aktaNotaris?: string | null;
+  skKemenkumham?: string | null;
+  kopStyle?: string | null;
+  kopVisibleFields?: string | null;
   alamatLengkap: string | null;
   kabupatenKota: string | null;
   provinsi: string | null;
@@ -18,6 +22,10 @@ const OPTIONAL_PROFILE_KEYS: Array<Exclude<keyof SchoolProfile, "nama">> = [
   "npsn",
   "namaYayasan",
   "skIzinOperasional",
+  "aktaNotaris",
+  "skKemenkumham",
+  "kopStyle",
+  "kopVisibleFields",
   "alamatLengkap",
   "kabupatenKota",
   "provinsi",

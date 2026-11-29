@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   Palette,
+  Printer,
   RefreshCw,
   Settings2,
   Sparkles,
@@ -22,7 +23,14 @@ import {
 import { BulkClassPlacement } from "./BulkClassPlacement";
 import { ClassPromotion } from "./ClassPromotion";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
-import { buildKopSuratProfile, KopSurat } from "./KopSurat";
+import {
+  buildKopSuratProfile,
+  KOP_FIELD_OPTIONS,
+  KopSurat,
+  parseKopVisibleFields,
+  renderKopSuratHtml,
+  serializeKopVisibleFields,
+} from "./KopSurat";
 import type { SchoolProfile } from "./schoolProfile";
 import { SchoolModal } from "./SchoolModal";
 import { SchoolAttendance } from "./SchoolAttendance";
@@ -1194,6 +1202,62 @@ export function SchoolThemeIdentityView({
                   Satu sumber konfigurasi untuk <strong>Logo PKBM</strong> (portal &amp; kop surat) serta identitas kop surat resmi yang otomatis diterapkan pada dokumen cetak lembaga.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const safeTitle = (kopForm.nama || "Kop_Surat_PKBM").replace(/[<>&"']/g, "");
+                  const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Kop Surat Resmi — ${safeTitle}</title>
+  <style>
+    @page { size: 215mm 330mm; margin: 12mm 14mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: #f1f5f9; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #0f172a; }
+    .toolbar { max-width: 215mm; margin: 0 auto 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 10px 14px; font-size: 12px; }
+    .toolbar button { border: 0; border-radius: 8px; background: #0f766e; color: #fff; font-weight: 700; padding: 8px 14px; cursor: pointer; font-size: 12px; }
+    .sheet { width: 215mm; min-height: 330mm; margin: 0 auto; background: #fff; padding: 12mm 14mm; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.12); }
+    @media print {
+      body { padding: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .toolbar { display: none !important; }
+      .sheet { width: auto; min-height: auto; margin: 0; padding: 0; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span><strong>Lembar Kop Surat Resmi (F4 215×330 mm)</strong> — Pilih <em>Save as PDF</em> pada dialog cetak untuk menyimpan file PDF kop surat.</span>
+    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
+  </div>
+  <div class="sheet">
+    ${renderKopSuratHtml(kopForm)}
+  </div>
+  <script>
+    window.addEventListener("load", function () {
+      setTimeout(function () { window.focus(); window.print(); }, 250);
+    });
+  </script>
+</body>
+</html>`;
+                  const popup = window.open("", "_blank", "width=900,height=1100");
+                  if (!popup) {
+                    setError("Pop-up browser diblokir. Izinkan pop-up untuk mengunduh PDF kop surat.");
+                    return;
+                  }
+                  popup.document.open();
+                  popup.document.write(html);
+                  popup.document.close();
+                }}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition ${
+                  isDark
+                    ? "border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                    : "border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100"
+                }`}
+              >
+                <Printer size={14} aria-hidden="true" />
+                Download Kop (PDF F4)
+              </button>
             </div>
 
             <div className="mt-4 rounded-2xl border border-slate-300 bg-white p-4 text-slate-900">
@@ -1201,6 +1265,83 @@ export function SchoolThemeIdentityView({
                 Pratinjau Kop Surat Resmi
               </p>
               <KopSurat profile={kopForm} />
+            </div>
+
+            <div className="mt-4">
+              <span className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                Gaya Tampilan Kop Surat
+              </span>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {([
+                  ["modern", "Modern (Sans-Serif)"],
+                  ["klasik", "Klasik Resmi (Times New Roman / Yayasan + Akta + SK)"],
+                ] as const).map(([value, label]) => {
+                  const active = (kopForm.kopStyle ?? "modern") === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setKopForm({ ...kopForm, kopStyle: value })}
+                      className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                        active
+                          ? isDark
+                            ? "border-amber-400 bg-amber-400 text-slate-950"
+                            : "border-sky-700 bg-sky-700 text-white shadow-xs"
+                          : isDark
+                            ? "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500"
+                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <span className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                Elemen yang Ditampilkan di Kop Surat
+              </span>
+              <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                Centang informasi yang ingin muncul di kop surat (data tetap tersimpan di profil meskipun tidak dicentang).
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(() => {
+                  const visibleSet = parseKopVisibleFields(kopForm.kopVisibleFields);
+                  return KOP_FIELD_OPTIONS.map((opt) => {
+                    const checked = visibleSet.has(opt.key);
+                    return (
+                      <label
+                        key={opt.key}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition select-none ${
+                          checked
+                            ? isDark
+                              ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                              : "border-sky-300 bg-sky-50 text-sky-900"
+                            : isDark
+                              ? "border-slate-700 bg-slate-900/60 text-slate-400"
+                              : "border-slate-200 bg-slate-50 text-slate-500"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = new Set(visibleSet);
+                            if (e.target.checked) next.add(opt.key);
+                            else next.delete(opt.key);
+                            setKopForm({ ...kopForm, kopVisibleFields: serializeKopVisibleFields(next) });
+                          }}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    );
+                  });
+                })()}
+              </div>
             </div>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1212,7 +1353,7 @@ export function SchoolThemeIdentityView({
                   value={kopForm.namaYayasan ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, namaYayasan: e.target.value })}
                   className={inputClass}
-                  placeholder="Contoh: YAYASAN PENDIDIKAN HARAPAN BANGSA"
+                  placeholder="Contoh: YAYASAN MIFTAHUL JANNAH LEBAKWANGI"
                 />
               </label>
               <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
@@ -1224,6 +1365,28 @@ export function SchoolThemeIdentityView({
                   onChange={(e) => setKopForm({ ...kopForm, skIzinOperasional: e.target.value })}
                   className={inputClass}
                   placeholder="Contoh: 421.9/1234-Disdikbud/2024"
+                />
+              </label>
+              <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                Badan Hukum / Akta Notaris (Opsional)
+                <input
+                  type="text"
+                  maxLength={250}
+                  value={kopForm.aktaNotaris ?? ""}
+                  onChange={(e) => setKopForm({ ...kopForm, aktaNotaris: e.target.value })}
+                  className={inputClass}
+                  placeholder="Contoh: Badan Hukum/Akta Notaris ... No 98 Tahun 2018"
+                />
+              </label>
+              <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                SK Kemenkumham (Opsional)
+                <input
+                  type="text"
+                  maxLength={250}
+                  value={kopForm.skKemenkumham ?? ""}
+                  onChange={(e) => setKopForm({ ...kopForm, skKemenkumham: e.target.value })}
+                  className={inputClass}
+                  placeholder="Contoh: SK Kemenkumham NO. AHU-0000121.AH.01.08.TAHUN 2018"
                 />
               </label>
               <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>

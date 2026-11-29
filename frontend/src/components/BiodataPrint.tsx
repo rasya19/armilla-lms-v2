@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Printer } from "lucide-react";
+import { KopSurat } from "./KopSurat";
 import type { SchoolProfile } from "./schoolProfile";
 
 export type BiodataPrintStudent = {
@@ -136,20 +137,6 @@ export function BiodataPrint({
   }
 
   const schoolName = school.nama?.trim() || "PKBM";
-  const schoolAddress = [school.alamatLengkap, school.kabupatenKota, school.provinsi]
-    .map((v) => (v ?? "").trim())
-    .filter(Boolean)
-    .join(", ");
-  const addressNpsnLine = [schoolAddress, school.npsn?.trim() ? `NPSN: ${school.npsn.trim()}` : ""]
-    .filter(Boolean)
-    .join(" • ");
-  const contactLine = [
-    school.emailSekolah?.trim() ? `Email: ${school.emailSekolah.trim()}` : "",
-    school.teleponWa?.trim() ? `Telp: ${school.teleponWa.trim()}` : "",
-    school.websiteSekolah?.trim() || "",
-  ]
-    .filter(Boolean)
-    .join(" | ");
 
   const identityNumbers = [student.nik?.trim(), student.nisn?.trim(), student.nis?.trim()].filter(Boolean).join(" / ") || "-";
   const ttlText = [
@@ -414,53 +401,8 @@ export function BiodataPrint({
           <div>
             {/* 3. KOP SURAT (gunakan div agar tidak tersembunyi oleh rule @media print header) */}
             {useKopSurat && (
-              <div className="biodata-kop-surat mb-4 border-b-4 border-double border-black pb-3">
-                <div className="grid grid-cols-[75px_1fr_75px] items-center gap-3">
-                  <div className="flex h-[75px] w-[75px] items-center justify-center">
-                    {school.logoUrl ? (
-                      <img
-                        src={school.logoUrl}
-                        alt={`Logo ${schoolName}`}
-                        className="max-h-[75px] max-w-[75px] object-contain"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-slate-800 text-xl font-black text-slate-900">
-                        {schoolName.charAt(0).toUpperCase()}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 text-center leading-snug">
-                    {school.namaYayasan?.trim() && (
-                      <p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-700">
-                        {school.namaYayasan.trim()}
-                      </p>
-                    )}
-                    <h1 className="mt-0.5 text-base font-black uppercase tracking-wide text-black sm:text-lg">
-                      {schoolName}
-                    </h1>
-                    {addressNpsnLine && (
-                      <p className="mt-1 text-[10px] font-medium text-slate-700">{addressNpsnLine}</p>
-                    )}
-                    {contactLine && (
-                      <p className="mt-0.5 text-[9.5px] text-slate-600">{contactLine}</p>
-                    )}
-                  </div>
-
-                  <div className="flex h-[75px] w-[75px] items-center justify-center">
-                    {school.logoYayasanUrl ? (
-                      <img
-                        src={school.logoYayasanUrl}
-                        alt="Logo Yayasan"
-                        className="max-h-[75px] max-w-[75px] object-contain"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <span aria-hidden="true" className="block h-full w-full" />
-                    )}
-                  </div>
-                </div>
+              <div className="biodata-kop-surat mb-4">
+                <KopSurat profile={school} />
               </div>
             )}
 

@@ -18,6 +18,107 @@ export const ANNUAL_PLAN_PRICES: Record<TenantPlan, { label: string; amount: num
   pro: { label: "Paket Pro (12 Bulan)", amount: 2_000_000, days: 365 },
 };
 
+export interface PublicBankAccount {
+  id: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  branch: string;
+  type: string;
+}
+
+const BANK_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedMasterBanks: { fetchedAt: number; items: PublicBankAccount[] } | null = null;
+
+function resolveMasterAdminOrigin(): string | null {
+  const candidates = [process.env.MASTER_ADMIN_URL, process.env.MASTER_ADMIN_REGISTRATION_URL];
+  for (const raw of candidates) {
+    if (!raw?.trim()) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return null;
+}
+
+function sanitizeBankList(raw: unknown): PublicBankAccount[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { banks?: unknown }).banks)
+      ? (raw as { banks: unknown[] }).banks
+      : [];
+  const results: PublicBankAccount[] = [];
+  for (const entry of arr) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    if (row.isActive === false) continue;
+    const bankName = cleanText(row.bankName, 80);
+    const accountNumber = cleanText(row.accountNumber, 60);
+    const accountHolder = cleanText(row.accountHolder, 120);
+    if (!bankName || !accountNumber || !accountHolder) continue;
+    results.push({
+      id: cleanText(row.id, 60) || `${bankName}-${accountNumber}`,
+      bankName,
+      accountNumber,
+      accountHolder,
+      branch: cleanText(row.branch, 80) || "Pusat",
+      type: cleanText(row.type, 60) || "Transfer Manual",
+    });
+  }
+  return results;
+}
+
+async function fetchActiveMasterBankAccounts(): Promise<PublicBankAccount[]> {
+  if (cachedMasterBanks && Date.now() - cachedMasterBanks.fetchedAt < BANK_CACHE_TTL_MS) {
+    return cachedMasterBanks.items;
+  }
+
+  const origin = resolveMasterAdminOrigin();
+  if (origin) {
+    try {
+      const response = await fetch(`${origin}/api/public/banks`, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(3_500),
+      });
+      if (response.ok) {
+        const payload = await response.json().catch(() => null);
+        const parsed = sanitizeBankList(payload);
+        cachedMasterBanks = { fetchedAt: Date.now(), items: parsed };
+        return parsed;
+      }
+    } catch (error) {
+      console.warn(
+        "Gagal menarik rekening bank dari Master Admin:",
+        error instanceof Error ? error.message : "UnknownError",
+      );
+    }
+  }
+
+  // Fallback to local PlatformSetting if configured
+  try {
+    const setting = await prisma.platformSetting.findUnique({
+      where: { key: "platform_bank_accounts" },
+      select: { value: true },
+    });
+    if (setting?.value) {
+      const parsed = sanitizeBankList(JSON.parse(setting.value));
+      if (parsed.length > 0) {
+        cachedMasterBanks = { fetchedAt: Date.now(), items: parsed };
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore malformed local fallback
+  }
+
+  return cachedMasterBanks?.items ?? [];
+}
+
 export function normalizeIndonesianPhone(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const digits = raw.replace(/[^0-9]/g, "");
@@ -94,10 +195,10 @@ export function subscriptionBillingRoutes(
       const ctx = await getAdminSchoolId(req);
       if (!ctx) return res.status(401).json({ error: "Sesi admin sekolah tidak valid." });
 
-      const [school, recentPayments] = await Promise.all([
+      const [school, recentPayments, bankAccounts] = await Promise.all([
         prisma.sekolah.findUnique({
           where: { id: ctx.sekolahId },
-          select: { id: true, nama: true, slug: true, plan: true, status: true, expiresAt: true, adminPhone: true },
+          select: { id: true, nama: true, npsn: true, slug: true, plan: true, status: true, expiresAt: true, adminPhone: true },
         }),
         prisma.pembayaranLangganan.findMany({
           where: { sekolahId: ctx.sekolahId },
@@ -119,6 +220,7 @@ export function subscriptionBillingRoutes(
             createdAt: true,
           },
         }),
+        fetchActiveMasterBankAccounts(),
       ]);
       if (!school) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
 
@@ -144,6 +246,7 @@ export function subscriptionBillingRoutes(
         duitkuMerchantCode: duitku.configured ? duitku.merchantCode : null,
         whatsappReady: Boolean(process.env.WA_GATEWAY_URL?.trim() && process.env.WA_GATEWAY_TOKEN?.trim()),
         plans: ANNUAL_PLAN_PRICES,
+        bankAccounts,
         riwayatPembayaran: recentPayments.map((item) => ({
           ...item,
           plan: normalizeTenantPlan(item.plan),

@@ -19,10 +19,9 @@ import {
 } from "lucide-react";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
 import { buildKopSuratProfile, KopSurat } from "./KopSurat";
-import { RaportLegerPanel, RaportSixSemesterLegerPanel, RaportTranscriptPanel } from "./RaportLegerTranscript";
+import { RaportLegerPanel } from "./RaportLegerTranscript";
 import { SchoolModal } from "./SchoolModal";
 import type { SchoolProfile } from "./schoolProfile";
-import { hasPlanAccess, type PlanSlug } from "./subscriptionPlans";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import {
@@ -989,19 +988,10 @@ function buildKurikulumMerdekaDescription(
   });
 }
 
-export function CekRaportView({
-  sandboxRole,
-  plan = "pro",
-  onRequireUpgrade,
-}: {
-  sandboxRole?: "GURU" | "SISWA";
-  plan?: PlanSlug;
-  onRequireUpgrade?: (featureName: string, requiredPlan: Exclude<PlanSlug, "basic">) => void;
-} = {}) {
+export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" } = {}) {
   const isDark = useTenantTheme() === "dark";
-  const canUsePro = hasPlanAccess(plan, "pro");
   const [data, setData] = useState<RaportPayload | null>(null);
-  const [raportSubTab, setRaportSubTab] = useState<"input" | "raport" | "leger-6sem" | "leger" | "transkrip">("input");
+  const [raportSubTab, setRaportSubTab] = useState<"input" | "raport" | "leger">("input");
   const [kelasId, setKelasId] = useState("");
   const [tahunId, setTahunId] = useState("");
   const [selectedSiswaId, setSelectedSiswaId] = useState("");
@@ -1040,7 +1030,6 @@ export function CekRaportView({
   const requestSeqRef = useRef(0);
   const lastLoadedKeyRef = useRef<string | null>(null);
   const raportCacheRef = useRef<Map<string, { payload: RaportPayload; ts: number }>>(new Map());
-  const prevSubTabRef = useRef<"input" | "raport" | "leger-6sem" | "leger" | "transkrip">(raportSubTab);
 
   const applyRaportPayload = useCallback((body: RaportPayload, requestedKelasId: string, requestedTahunId: string) => {
     const resolvedKey = `${body.selectedKelasId}::${body.selectedTahunId}`;
@@ -1130,18 +1119,6 @@ export function CekRaportView({
       abortControllerRef.current?.abort();
     };
   }, []);
-
-  // Hanya lakukan silent refresh (tanpa skeleton) saat kembali dari tab Leger 1-6 / Transkrip
-  useEffect(() => {
-    const prev = prevSubTabRef.current;
-    prevSubTabRef.current = raportSubTab;
-    if (
-      (prev === "leger-6sem" || prev === "transkrip") &&
-      (raportSubTab === "raport" || raportSubTab === "input" || raportSubTab === "leger")
-    ) {
-      void loadRaport(kelasId, tahunId, { force: true, silent: true });
-    }
-  }, [raportSubTab, kelasId, tahunId, loadRaport]);
 
   const activeSiswa = useMemo(
     () => data?.siswa.find((s) => s.id === selectedSiswaId) ?? data?.siswa[0] ?? null,
@@ -1788,8 +1765,8 @@ export function CekRaportView({
       <div className="no-print space-y-6">
         <DashboardHero
           eyebrow="Evaluasi & Rapor Kesetaraan · Kurikulum Merdeka"
-          title="E-Raport, Leger & Transkrip Nilai Ijazah"
-          description="Kelola laporan hasil belajar E-Raport Kurikulum Merdeka Pendidikan Kesetaraan, leger kelas, hingga cetak transkrip nilai kelulusan siap cetak."
+          title="E-Raport & Leger Semester"
+          description="Kelola input nilai, laporan hasil belajar E-Raport Kurikulum Merdeka Pendidikan Kesetaraan, serta leger nilai per semester siap cetak."
           action={
             raportSubTab === "input" ? (
               <div className="flex flex-wrap gap-2">
@@ -1850,64 +1827,33 @@ export function CekRaportView({
 
         <div className={`flex flex-wrap gap-2 rounded-2xl p-1.5 ${panelClass(isDark)}`}>
           {([
-            { id: "input" as const, label: "Input Nilai", proOnly: false },
-            { id: "raport" as const, label: "Raport Digital", proOnly: false },
-            { id: "leger" as const, label: "Leger Raport", proOnly: false },
-            { id: "leger-6sem" as const, label: "Input Leger 1–6", proOnly: true },
-            { id: "transkrip" as const, label: "Transkrip Nilai", proOnly: true },
-          ]).map((tab) => {
-            const lockedPro = tab.proOnly && !canUsePro;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={raportSubTab === tab.id}
-                onClick={() => {
-                  if (lockedPro) {
-                    onRequireUpgrade?.(
-                      tab.id === "leger-6sem"
-                        ? "Input Leger 1–6 & Konversi Siswa Pindahan"
-                        : "Transkrip Nilai Kelulusan (6 Semester + UPK)",
-                      "pro",
-                    );
-                    return;
-                  }
-                  setRaportSubTab(tab.id);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                  raportSubTab === tab.id
-                    ? isDark
-                      ? "bg-amber-400 text-slate-950"
-                      : "bg-sky-700 text-white shadow-xs"
-                    : isDark
-                      ? "text-slate-300 hover:bg-slate-800"
-                      : "text-slate-600 hover:bg-slate-100"
-                } ${lockedPro ? "opacity-85" : ""}`}
-              >
-                {lockedPro && <Lock size={12} aria-hidden="true" />}
-                <span>{tab.label}</span>
-                {tab.proOnly && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${
-                      raportSubTab === tab.id
-                        ? "bg-white/25 text-current"
-                        : isDark
-                          ? "bg-amber-400/20 text-amber-300"
-                          : "bg-amber-100 text-amber-900"
-                    }`}
-                  >
-                    PRO
-                  </span>
-                )}
-              </button>
-            );
-          })}
+            { id: "input" as const, label: "Input Nilai" },
+            { id: "raport" as const, label: "Raport Digital" },
+            { id: "leger" as const, label: "Leger Raport" },
+          ]).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={raportSubTab === tab.id}
+              onClick={() => setRaportSubTab(tab.id)}
+              className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                raportSubTab === tab.id
+                  ? isDark
+                    ? "bg-amber-400 text-slate-950"
+                    : "bg-sky-700 text-white shadow-xs"
+                  : isDark
+                    ? "text-slate-300 hover:bg-slate-800"
+                    : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">{error}</p>}
         {notice && <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{notice}</p>}
 
-        {raportSubTab !== "transkrip" && raportSubTab !== "leger-6sem" && (
         <div className={`space-y-3 rounded-2xl p-4 ${panelClass(isDark)}`}>
           <div className={`grid gap-4 ${raportSubTab === "input" || raportSubTab === "raport" ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
             <div className="block text-xs font-bold">
@@ -2016,7 +1962,6 @@ export function CekRaportView({
             </button>
           </div>
         </div>
-        )}
 
         {raportSubTab === "raport" && activeSiswa && (
           <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 ${panelClass(isDark)}`}>
@@ -2746,27 +2691,6 @@ export function CekRaportView({
             siswa: data.siswa,
             nilai: data.nilai,
           }}
-        />
-      )}
-
-      {raportSubTab === "leger-6sem" && (
-        <RaportSixSemesterLegerPanel
-          initialKelasId={kelasId}
-          initialSiswaId={selectedSiswaId}
-          sandboxRole={sandboxRole}
-          paketCTrack={paketCTrack}
-          onChangePaketCTrack={handleSelectPaketCTrack}
-          onOpenTranscript={() => setRaportSubTab("transkrip")}
-          onSaved={() => void loadRaport(kelasId, tahunId, { force: true, silent: true, clearAllCache: true })}
-        />
-      )}
-
-      {raportSubTab === "transkrip" && (
-        <RaportTranscriptPanel
-          initialKelasId={kelasId}
-          sandboxRole={sandboxRole}
-          paketCTrack={paketCTrack}
-          onChangePaketCTrack={handleSelectPaketCTrack}
         />
       )}
 

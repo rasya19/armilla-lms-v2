@@ -59,6 +59,7 @@ import { tahap2ProRoutes } from "./pro-admin-routes.js";
 import { tahap2CollabRoutes } from "./collab-asset-routes.js";
 import { masterContentRoutes, moduleBulkImportRoutes, schoolMasterContentRoutes } from "./master-content-routes.js";
 import { moduleBankRoutes } from "./module-bank-routes.js";
+import { pdfPreviewProxyHandler } from "./pdf-preview-proxy.js";
 import { cloneMasterContentToSchool } from "./master-content-shared.js";
 import { resolveTeacherScope, type SchoolSessionInfo } from "./school-modules-shared.js";
 import { createLoginFailureLimiter, createPpdbSubmissionLimiter, resolveSafeClientIp } from "./rate-limit.js";
@@ -3237,6 +3238,15 @@ app.use(
     },
     resolveAdminOrTeacherSession,
   ),
+);
+app.get(
+  "/api/module-bank/preview-pdf",
+  pdfPreviewProxyHandler(async (req) => {
+    if (await resolveAdminOrTeacherSession(req)) return true;
+    if (await getDevSandboxLmsContext(req)) return true;
+    const anySession = await getSession(req);
+    return Boolean(anySession);
+  }),
 );
 app.use("/api/module-bank", moduleBankRoutes(resolveAdminOrTeacherSession));
 app.use("/api/buku-tamu", publicGuestbookRoutes());

@@ -115,7 +115,19 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
     {message && <p role="status" className="text-sm text-green-700">{message}</p>}
     {!data ? (error ? <button type="button" onClick={() => { setError(""); setVersion((v) => v + 1); }} className="text-sm font-bold underline">Muat ulang data akademik</button> : (mode === "mapel" ? <TableSkeleton rows={5} columns={3} /> : <CardGridSkeleton count={4} columns={2} />)) : <>
       {mode === "akademik" && <section><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-bold">Tahun ajaran</h3><button type="button" className="master-primary" onClick={() => { setError(""); setYearId(null); setYear({ nama: "", semester: "Ganjil", mulai: "", selesai: "" }); setAcademicModal("tahun"); }}>+ Tambah tahun ajaran</button></div>
-        {!data.tahun.length ? <EmptyState title="Belum ada tahun ajaran" description="Tambahkan tahun ajaran untuk membuat jadwal." action={<button type="button" className="master-primary" onClick={() => { setYearId(null); setYear({ nama: "", semester: "Ganjil", mulai: "", selesai: "" }); setAcademicModal("tahun"); }}>Tambah tahun ajaran</button>} /> : <ul className="mt-4 space-y-2">{data.tahun.map((item) => <li key={item.id} className="dashboard-glass p-4 text-sm">{item.nama} · {item.semester} · {item.mulai.slice(0, 10)} s.d. {item.selesai.slice(0, 10)} <button type="button" disabled={busy} className="font-bold text-indigo-700 underline" onClick={() => { setError(""); setYearId(item.id); setYear({ nama: item.nama, semester: item.semester, mulai: item.mulai.slice(0, 10), selesai: item.selesai.slice(0, 10) }); setAcademicModal("tahun"); }}>Ubah</button><button type="button" disabled={busy} onClick={() => deleteItem("tahun", item)} className="ml-3 font-bold text-rose-700 underline disabled:opacity-50">Hapus</button></li>)}</ul>}
+        {!data.tahun.length ? <EmptyState title="Belum ada tahun ajaran" description="Tambahkan tahun ajaran untuk membuat jadwal." action={<button type="button" className="master-primary" onClick={() => { setYearId(null); setYear({ nama: "", semester: "Ganjil", mulai: "", selesai: "" }); setAcademicModal("tahun"); }}>Tambah tahun ajaran</button>} /> : <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{data.tahun.map((item) => <li key={item.id} className="dashboard-glass flex flex-col justify-between gap-3 rounded-2xl p-4 text-sm">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-extrabold text-slate-900">{item.nama}</p>
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${item.semester === "Genap" ? "bg-sky-100 text-sky-800" : "bg-indigo-100 text-indigo-800"}`}>{item.semester}</span>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-600">{item.mulai.slice(0, 10)} s.d. {item.selesai.slice(0, 10)}</p>
+          </div>
+          <div className="flex items-center gap-3 border-t border-slate-200/70 pt-2.5 text-xs">
+            <button type="button" disabled={busy} className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50" onClick={() => { setError(""); setYearId(item.id); setYear({ nama: item.nama, semester: item.semester, mulai: item.mulai.slice(0, 10), selesai: item.selesai.slice(0, 10) }); setAcademicModal("tahun"); }}>Ubah</button>
+            <button type="button" disabled={busy} onClick={() => deleteItem("tahun", item)} className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50">Hapus</button>
+          </div>
+        </li>)}</ul>}
         {academicModal === "tahun" && <SchoolModal title={yearId ? "Ubah tahun ajaran" : "Tambah tahun ajaran"} busy={busy} onClose={() => { setAcademicModal(null); setError(""); }}><form onSubmit={saveYear}>
         <label className="mt-3 block text-sm font-semibold">Nama tahun ajaran<input className={field} required maxLength={100} placeholder="2026/2027" value={year.nama} onChange={(e) => setYear({ ...year, nama: e.target.value })} /></label>
         <label className="mt-3 block text-sm font-semibold">Semester<select className={field} value={year.semester} onChange={(e) => setYear({ ...year, semester: e.target.value })}><option>Ganjil</option><option>Genap</option></select></label>
@@ -146,7 +158,22 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
         <p className="mt-2 text-sm">Tambahkan tahun ajaran, kelas, guru aktif, dan mata pelajaran terlebih dahulu.</p>
         {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
       </form></SchoolModal>}
-      <section>{!data.jadwal.length ? <EmptyState title="Belum ada jadwal" description="Buat jadwal setelah tahun ajaran, kelas, guru, dan mata pelajaran tersedia." action={<button type="button" className="master-primary" onClick={() => { setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>Tambah jadwal</button>} /> : <ul className="mt-2 space-y-2">{data.jadwal.map((item) => <li key={item.id} className="dashboard-glass p-4 text-sm"><p className="font-bold">{days[item.hari] ?? `Hari ${item.hari}`} · {item.jamMulai}–{item.jamSelesai}</p><p>{name(data.tahun, item.tahunAjaranId)} · {name(data.kelas, item.kelasId)}</p><p>{name(data.mapel, item.mapelId)} · {name(data.guru, item.guruId)}</p><button disabled={busy} type="button" onClick={() => { setError(""); setScheduleId(item.id); setSchedule({ tahunAjaranId: item.tahunAjaranId, kelasId: item.kelasId, mapelId: item.mapelId, guruId: item.guruId, hari: String(item.hari), jamMulai: item.jamMulai, jamSelesai: item.jamSelesai }); setAcademicModal("jadwal"); }} className="mt-2 font-bold text-indigo-700 underline disabled:opacity-50">Ubah</button><button disabled={busy} type="button" onClick={() => deleteSchedule(item)} className="ml-3 mt-2 font-bold text-rose-700 underline disabled:opacity-50">Hapus jadwal</button></li>)}</ul>}</section></>}
+      <section>{!data.jadwal.length ? <EmptyState title="Belum ada jadwal" description="Buat jadwal setelah tahun ajaran, kelas, guru, dan mata pelajaran tersedia." action={<button type="button" className="master-primary" onClick={() => { setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>Tambah jadwal</button>} /> : <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{data.jadwal.map((item) => <li key={item.id} className="dashboard-glass flex flex-col justify-between gap-3 rounded-2xl p-4 text-sm">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">{days[item.hari] ?? `Hari ${item.hari}`}</span>
+            <span className="font-mono text-xs font-bold text-slate-700">{item.jamMulai}–{item.jamSelesai}</span>
+          </div>
+          <p className="font-extrabold text-slate-900">{name(data.mapel, item.mapelId)}</p>
+          <p className="text-xs font-semibold text-slate-700">{name(data.kelas, item.kelasId)}</p>
+          <p className="text-xs text-slate-600">{name(data.guru, item.guruId)}</p>
+          <p className="text-[11px] text-slate-500">{name(data.tahun, item.tahunAjaranId)}</p>
+        </div>
+        <div className="flex items-center gap-3 border-t border-slate-200/70 pt-2.5 text-xs">
+          <button disabled={busy} type="button" onClick={() => { setError(""); setScheduleId(item.id); setSchedule({ tahunAjaranId: item.tahunAjaranId, kelasId: item.kelasId, mapelId: item.mapelId, guruId: item.guruId, hari: String(item.hari), jamMulai: item.jamMulai, jamSelesai: item.jamSelesai }); setAcademicModal("jadwal"); }} className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">Ubah</button>
+          <button disabled={busy} type="button" onClick={() => deleteSchedule(item)} className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50">Hapus jadwal</button>
+        </div>
+      </li>)}</ul>}</section></>}
     </>}
   </div>;
 }

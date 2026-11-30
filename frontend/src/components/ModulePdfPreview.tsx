@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { ExternalLink, Eye, EyeOff, FileText, Maximize2, Minimize2 } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, FileText, Loader2, Maximize2, Minimize2 } from "lucide-react";
 
 export type ResolvedModuleLink = {
-  kind: "gdrive" | "pdf" | "external";
+  kind: "gdrive" | "pdf" | "data-pdf" | "external";
   originalUrl: string;
   embedUrl: string | null;
 };
@@ -11,13 +11,22 @@ export type ResolvedModuleLink = {
 const SAFE_DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,120}$/;
 
 /**
- * Validates module URLs (https/http only, no embedded credentials or javascript:/data: schemes)
- * and automatically converts Google Drive / Docs links or direct .pdf links into embeddable preview URLs.
+ * Validates module URLs (https/http or data:application/pdf) and converts Google Drive / Docs links
+ * or direct .pdf links into embeddable in-modal preview URLs (proxied same-origin for direct PDFs
+ * so external X-Frame-Options / CSP headers do not block the inline viewer).
  */
 export function resolveModulePreview(rawUrl: string | null | undefined): ResolvedModuleLink | null {
   if (!rawUrl || typeof rawUrl !== "string") return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
+
+  if (/^data:application\/pdf;base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return {
+      kind: "data-pdf",
+      originalUrl: trimmed,
+      embedUrl: trimmed,
+    };
+  }
 
   let parsed: URL;
   try {
@@ -64,12 +73,16 @@ export function resolveModulePreview(rawUrl: string | null | undefined): Resolve
     }
   }
 
-  // Direct PDF links
+  // Direct PDF links -> route through same-origin authenticated PDF preview proxy
+  // so external hosts with X-Frame-Options / frame-ancestors never block the modal viewer
   if (path.toLowerCase().endsWith(".pdf") || parsed.search.toLowerCase().includes(".pdf")) {
+    const isSameOrigin = typeof window !== "undefined" && parsed.origin === window.location.origin;
     return {
       kind: "pdf",
       originalUrl: parsed.href,
-      embedUrl: parsed.href,
+      embedUrl: isSameOrigin
+        ? parsed.href
+        : `/api/module-bank/preview-pdf?url=${encodeURIComponent(parsed.href)}`,
     };
   }
 
@@ -78,6 +91,72 @@ export function resolveModulePreview(rawUrl: string | null | undefined): Resolve
     originalUrl: parsed.href,
     embedUrl: null,
   };
+}
+
+function useInlinePreviewSrc(
+  resolved: ResolvedModuleLink | null,
+  enabled: boolean,
+): { src: string | null; loading: boolean; error: string } {
+  const [blobState, setBlobState] = useState<{ key: string; url: string | null; error: string }>({
+    key: "",
+    url: null,
+    error: "",
+  });
+
+  const needsBlob = Boolean(enabled && resolved && (resolved.kind === "pdf" || resolved.kind === "data-pdf") && resolved.embedUrl);
+  const requestKey = needsBlob && resolved?.embedUrl ? `${resolved.kind}:${resolved.embedUrl}` : "";
+
+  useEffect(() => {
+    if (!needsBlob || !resolved?.embedUrl) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
+
+    async function loadPdfBlob() {
+      try {
+        const res = await fetch(resolved!.embedUrl!, {
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error || `Dokumen PDF gagal dimuat (HTTP ${res.status}).`);
+        }
+        const rawBlob = await res.blob();
+        const pdfBlob =
+          rawBlob.type === "application/pdf" ? rawBlob : new Blob([rawBlob], { type: "application/pdf" });
+        objectUrl = URL.createObjectURL(pdfBlob);
+        if (!active) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        setBlobState({ key: requestKey, url: objectUrl, error: "" });
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        const message = err instanceof Error ? err.message : "Pratinjau PDF belum dapat dimuat.";
+        setBlobState({ key: requestKey, url: null, error: message });
+      }
+    }
+
+    void loadPdfBlob();
+
+    return () => {
+      active = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [needsBlob, requestKey, resolved]);
+
+  if (!enabled || !resolved || !resolved.embedUrl) {
+    return { src: null, loading: false, error: "" };
+  }
+  if (!needsBlob) {
+    return { src: resolved.embedUrl, loading: false, error: "" };
+  }
+  if (blobState.key !== requestKey) {
+    return { src: null, loading: true, error: "" };
+  }
+  return { src: blobState.url, loading: false, error: blobState.error };
 }
 
 export function ModulePdfPreview({
@@ -94,6 +173,7 @@ export function ModulePdfPreview({
   const resolved = resolveModulePreview(url);
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [tall, setTall] = useState(false);
+  const inlinePreview = useInlinePreviewSrc(resolved, expanded);
 
   if (!url || !url.trim()) return null;
 
@@ -119,7 +199,7 @@ export function ModulePdfPreview({
           <span className="truncate text-xs font-bold">
             {resolved.kind === "gdrive"
               ? "Dokumen Google Drive (Pratinjau PDF)"
-              : resolved.kind === "pdf"
+              : resolved.kind === "pdf" || resolved.kind === "data-pdf"
                 ? "Dokumen Modul PDF"
                 : "Tautan Lampiran Modul"}
           </span>
@@ -178,14 +258,25 @@ export function ModulePdfPreview({
             dark ? "border-white/15 bg-slate-900" : "border-slate-200 bg-slate-100"
           }`}
         >
-          <iframe
-            src={resolved.embedUrl}
-            title={`Pratinjau PDF: ${title}`}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            allow="fullscreen"
-            className={`w-full border-0 transition-all ${tall ? "h-[72vh] min-h-[560px]" : "h-[460px] sm:h-[520px]"}`}
-          />
+          {inlinePreview.loading ? (
+            <div className="flex h-[320px] flex-col items-center justify-center gap-2 text-xs font-semibold text-slate-500">
+              <Loader2 size={22} className="animate-spin text-indigo-500" aria-hidden="true" />
+              <span>Memuat pratinjau dokumen PDF...</span>
+            </div>
+          ) : inlinePreview.error ? (
+            <div className="p-6 text-center text-xs font-semibold text-rose-600">
+              {inlinePreview.error}
+            </div>
+          ) : inlinePreview.src ? (
+            <iframe
+              src={inlinePreview.src}
+              title={`Pratinjau PDF: ${title}`}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              allow="fullscreen"
+              className={`w-full border-0 transition-all ${tall ? "h-[72vh] min-h-[560px]" : "h-[460px] sm:h-[520px]"}`}
+            />
+          ) : null}
         </div>
       )}
     </div>
@@ -204,6 +295,7 @@ export function ModulePdfViewerModal({
   onClose: () => void;
 }) {
   const resolved = resolveModulePreview(url);
+  const inlinePreview = useInlinePreviewSrc(resolved, true);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -264,16 +356,31 @@ export function ModulePdfViewerModal({
             </div>
           ) : resolved.embedUrl ? (
             <div className="space-y-2.5">
-              <iframe
-                src={resolved.embedUrl}
-                title={`PDF Viewer: ${title}`}
-                referrerPolicy="no-referrer"
-                allow="fullscreen"
-                className="h-[72vh] min-h-[420px] w-full rounded-2xl border border-slate-200 bg-white shadow-sm"
-              />
+              {inlinePreview.loading ? (
+                <div className="flex h-[72vh] min-h-[420px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-slate-600 shadow-sm">
+                  <Loader2 size={28} className="animate-spin text-indigo-600" aria-hidden="true" />
+                  <span>Memuat dokumen PDF langsung di halaman ini...</span>
+                </div>
+              ) : inlinePreview.error ? (
+                <div className="flex h-[50vh] min-h-[300px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
+                  <p className="text-sm font-bold text-amber-900">{inlinePreview.error}</p>
+                  <p className="max-w-md text-xs text-amber-800">
+                    Anda tetap dapat membuka atau mengunduh berkas langsung melalui tombol{" "}
+                    <strong>Buka di Tab Baru / Unduh</strong> di kanan atas.
+                  </p>
+                </div>
+              ) : inlinePreview.src ? (
+                <iframe
+                  src={inlinePreview.src}
+                  title={`PDF Viewer: ${title}`}
+                  referrerPolicy="no-referrer"
+                  allow="fullscreen"
+                  className="h-[72vh] min-h-[420px] w-full rounded-2xl border border-slate-200 bg-white shadow-sm"
+                />
+              ) : null}
               <p className="text-center text-xs text-slate-500">
-                Jika pratinjau tidak muncul karena pembatasan situs sumber, klik tombol{" "}
-                <span className="font-bold text-slate-700">Buka di Tab Baru / Unduh</span> di kanan atas.
+                Pratinjau tampil langsung di jendela ini. Gunakan tombol{" "}
+                <span className="font-bold text-slate-700">Buka di Tab Baru / Unduh</span> di kanan atas jika ingin mengunduh berkas.
               </p>
             </div>
           ) : (

@@ -4,8 +4,10 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   ExternalLink,
+  Landmark,
   Loader2,
   Printer,
   RefreshCw,
@@ -19,6 +21,7 @@ import { useTenantTheme } from "./TenantThemeProvider";
 import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS, getPlanBySlug, resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { sanitizeHttpUrl } from "../utils/safeUrl";
+import { SubscriptionInvoiceModal, type SubscriptionInvoicePayload } from "./SubscriptionInvoiceModal";
 
 type SubscriptionHistoryItem = {
   id: string;
@@ -36,10 +39,20 @@ type SubscriptionHistoryItem = {
   createdAt: string;
 };
 
+type BankAccountItem = {
+  id: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  branch: string;
+  type: string;
+};
+
 type SubscriptionStatusResponse = {
   sekolah: {
     id: string;
     nama: string;
+    npsn?: string | null;
     slug: string;
     plan: PlanSlug;
     status: string;
@@ -51,6 +64,7 @@ type SubscriptionStatusResponse = {
   duitkuEnv: "sandbox" | "production" | null;
   duitkuMerchantCode: string | null;
   whatsappReady: boolean;
+  bankAccounts?: BankAccountItem[];
   riwayatPembayaran: SubscriptionHistoryItem[];
 };
 
@@ -70,13 +84,6 @@ const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
 
 function formatRupiah(amount: number): string {
   return `Rp ${amount.toLocaleString("id-ID")}`;
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(
-    /[&<>"']/g,
-    (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? ch),
-  );
 }
 
 function statusBadgeMeta(status: string, isDark: boolean): { label: string; className: string } {
@@ -125,6 +132,8 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
   const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
   const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState("");
+  const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
+  const [previewInvoice, setPreviewInvoice] = useState<SubscriptionInvoicePayload | null>(null);
   const [checkoutResult, setCheckoutResult] = useState<{
     orderId: string;
     reference: string | null;
@@ -240,15 +249,51 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
     }
   }
 
-  function handlePrintInvoice(order: { orderId: string; planLabel: string; amount: number }) {
-    const schoolName = data?.sekolah.nama || "Lembaga Pendidikan";
-    const win = window.open("", "_blank", "width=820,height=900");
-    if (!win) return;
-    const todayStr = dateFormat.format(new Date());
-    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Invoice ${escapeHtml(order.orderId)}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#0f172a;padding:32px;max-width:760px;margin:auto}h1{margin:0;font-size:22px}.muted{color:#475569;font-size:12px}.box{border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}th{background:#f1f5f9}.right{text-align:right}.total{font-size:16px;font-weight:800;background:#eef2ff}@media print{button{display:none}}</style></head><body><div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:16px"><div><h1>INVOICE LANGGANAN LMS</h1><p class="muted">Tagihan Resmi Aktivasi / Perpanjangan Layanan Platform Pendidikan</p></div><div class="right"><p style="margin:0;font-weight:700;font-family:monospace">${escapeHtml(order.orderId)}</p><p class="muted" style="margin:4px 0 0">Tanggal: ${escapeHtml(todayStr)}</p></div></div><div class="box"><p style="margin:0;font-size:12px;color:#64748b">Ditagihkan Kepada:</p><p style="margin:4px 0 0;font-size:16px;font-weight:700">${escapeHtml(schoolName)}</p></div><table><thead><tr><th>Deskripsi Layanan</th><th class="right">Durasi</th><th class="right">Nominal</th></tr></thead><tbody><tr><td><strong>${escapeHtml(order.planLabel)}</strong><br><span class="muted">Akses penuh portal LMS multi-tenant, E-Modul, CBT &amp; E-Raport</span></td><td class="right">12 Bulan (365 Hari)</td><td class="right">${escapeHtml(formatRupiah(order.amount))}</td></tr><tr class="total"><td colspan="2" class="right">Total Tagihan</td><td class="right">${escapeHtml(formatRupiah(order.amount))}</td></tr></tbody></table><p class="muted" style="margin-top:20px">Dokumen ini dicetak secara elektronik dan sah digunakan untuk administrasi pembayaran lembaga / dana BOP / BOS.</p><button onclick="window.print()" style="margin-top:16px;padding:10px 18px;border-radius:8px;border:0;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Cetak / Simpan sebagai PDF</button></body></html>`;
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
+  function handleCopyAccountNumber(bank: BankAccountItem) {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(bank.accountNumber).then(() => {
+        setCopiedBankId(bank.id);
+        window.setTimeout(() => {
+          setCopiedBankId((prev) => (prev === bank.id ? null : prev));
+        }, 2000);
+      });
+    }
+  }
+
+  function handleOpenInvoicePreview(order: {
+    orderId: string;
+    reference?: string | null;
+    planLabel: string;
+    amount: number;
+    status?: string;
+    paymentMethod?: string | null;
+    provider?: string;
+    createdAt?: string | null;
+    paidAt?: string | null;
+  }) {
+    const primaryBank = data?.bankAccounts?.[0] ?? null;
+    setPreviewInvoice({
+      orderId: order.orderId,
+      reference: order.reference ?? null,
+      planLabel: order.planLabel,
+      amount: order.amount,
+      status: order.status || "PENDING",
+      paymentMethod: order.paymentMethod ?? null,
+      provider: order.provider || data?.paymentProvider || "duitku",
+      createdAt: order.createdAt ?? new Date().toISOString(),
+      paidAt: order.paidAt ?? null,
+      schoolName: data?.sekolah.nama || "Lembaga Pendidikan",
+      schoolNpsn: data?.sekolah.npsn ?? null,
+      schoolSlug: data?.sekolah.slug ?? null,
+      expiresAt: data?.sekolah.expiresAt ?? null,
+      bankInfo: primaryBank
+        ? {
+            bankName: primaryBank.bankName,
+            accountNumber: primaryBank.accountNumber,
+            accountHolder: primaryBank.accountHolder,
+          }
+        : null,
+    });
   }
 
   const currentPlanInfo = data ? getPlanBySlug(resolvePlanSlug(data.sekolah.plan)) : null;
@@ -476,7 +521,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
               Order ID: <strong>{checkoutResult.orderId}</strong> · {formatRupiah(checkoutResult.amount)}
               {checkoutResult.reference ? ` · Ref Duitku: ${checkoutResult.reference}` : ""}
             </p>
-            <div className="flex flex-wrap gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               {sanitizeHttpUrl(checkoutResult.paymentUrl) && (
                 <a
                   href={sanitizeHttpUrl(checkoutResult.paymentUrl)!}
@@ -487,14 +532,75 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                   Buka Halaman Pembayaran Duitku <ExternalLink size={14} />
                 </a>
               )}
-              <button
-                type="button"
-                onClick={() => handlePrintInvoice(checkoutResult)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-bold text-slate-800 hover:bg-slate-50"
-              >
-                <Printer size={14} />
-                Cetak Invoice PDF
-              </button>
+              <span className="text-[11px] opacity-85">
+                Kwitansi &amp; Invoice Resmi akan otomatis tersedia setelah pembayaran berstatus <strong>LUNAS</strong>.
+              </span>
+            </div>
+          </div>
+        )}
+
+        {data?.bankAccounts && data.bankAccounts.length > 0 && (
+          <div
+            className={`space-y-3 rounded-2xl border p-4 ${
+              isDark ? "border-sky-400/30 bg-sky-500/10" : "border-sky-200 bg-sky-50/60"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Landmark size={16} className={isDark ? "text-sky-300" : "text-sky-700"} />
+                <p className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? "text-sky-200" : "text-sky-900"}`}>
+                  Rekening Tujuan Pembayaran Resmi (Transfer Bank / Manual)
+                </p>
+              </div>
+              <span className={`text-[11px] ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                Setelah transfer, kirim bukti bayar ke Admin ({ADMIN_WA_DISPLAY}) untuk aktivasi.
+              </span>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {data.bankAccounts.map((bank) => (
+                <div
+                  key={bank.id}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${
+                    isDark ? "border-white/10 bg-slate-900/50" : "border-sky-200/80 bg-white"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`text-xs font-extrabold ${isDark ? "text-white" : "text-slate-900"}`}>
+                        {bank.bankName}
+                      </span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          isDark ? "bg-sky-500/20 text-sky-200" : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {bank.type}
+                      </span>
+                    </div>
+                    <p className={`mt-1 font-mono text-sm font-black tracking-wide ${isDark ? "text-sky-200" : "text-sky-800"}`}>
+                      {bank.accountNumber}
+                    </p>
+                    <p className={`mt-0.5 text-[11px] ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                      a.n. <strong className={isDark ? "text-white" : "text-slate-900"}>{bank.accountHolder}</strong>
+                      {bank.branch ? ` · ${bank.branch}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAccountNumber(bank)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      copiedBankId === bank.id
+                        ? "border-emerald-400 bg-emerald-50 text-emerald-800"
+                        : isDark
+                          ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                          : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {copiedBankId === bank.id ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedBankId === bank.id ? "Tersalin" : "Salin"}
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -594,6 +700,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                     normalizedItemStatus === "PENDING" ||
                     normalizedItemStatus === "MENUNGGU BAYAR" ||
                     normalizedItemStatus === "MENUNGGU_BAYAR";
+                  const isPaid = normalizedItemStatus === "PAID" || normalizedItemStatus === "LUNAS";
                   const safeItemPaymentUrl = sanitizeHttpUrl(item.paymentUrl);
                   return (
                     <tr key={item.id}>
@@ -682,24 +789,32 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                                 Batalkan
                               </button>
                             ))}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handlePrintInvoice({
-                                orderId: item.merchantOrderId,
-                                planLabel: item.planLabel,
-                                amount: item.amount,
-                              })
-                            }
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
-                              isDark
-                                ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
-                                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                            }`}
-                          >
-                            <Printer size={12} />
-                            Invoice
-                          </button>
+                          {isPaid && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenInvoicePreview({
+                                  orderId: item.merchantOrderId,
+                                  reference: item.reference,
+                                  planLabel: item.planLabel,
+                                  amount: item.amount,
+                                  status: item.status,
+                                  paymentMethod: item.paymentMethod,
+                                  provider: item.provider,
+                                  createdAt: item.createdAt,
+                                  paidAt: item.paidAt,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                                isDark
+                                  ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              <Printer size={12} />
+                              Invoice
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -710,6 +825,11 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
           </div>
         )}
       </section>
+
+      <SubscriptionInvoiceModal
+        invoice={previewInvoice}
+        onClose={() => setPreviewInvoice(null)}
+      />
     </div>
   );
 }

@@ -309,11 +309,12 @@ type TranscriptSubject = {
   predikat: string;
 };
 
-type TranscriptStudentRow = {
+export type TranscriptStudentRow = {
   siswa: {
     id: string;
     nama: string;
     nisn: string;
+    nik?: string | null;
     jenjang: string | null;
     tempatLahir?: string | null;
     tanggalLahir?: string | null;
@@ -330,7 +331,7 @@ type TranscriptStudentRow = {
   statusKelulusan: "LULUS" | "PERLU_PERBAIKAN" | "BELUM_LENGKAP";
 };
 
-type TranscriptPayload = {
+export type TranscriptPayload = {
   bobot: { raport: number; upk: number };
   sekolah: { nama: string; npsn: string | null; alamat: string | null; kabupatenKota: string | null; kepalaSekolah: string | null; logoUrl: string | null };
   kopSurat?: SchoolProfile;
@@ -345,7 +346,7 @@ type TranscriptPayload = {
 const TRANSCRIPT_CACHE_TTL_MS = 120_000;
 const transcriptSessionCache = new Map<string, { payload: TranscriptPayload; ts: number }>();
 
-function readTranscriptCache(key: string): TranscriptPayload | null {
+export function readTranscriptCache(key: string): TranscriptPayload | null {
   const hit = transcriptSessionCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.ts > TRANSCRIPT_CACHE_TTL_MS) {
@@ -355,7 +356,7 @@ function readTranscriptCache(key: string): TranscriptPayload | null {
   return hit.payload;
 }
 
-function writeTranscriptCache(keys: string[], payload: TranscriptPayload) {
+export function writeTranscriptCache(keys: string[], payload: TranscriptPayload) {
   const ts = Date.now();
   for (const k of keys) {
     transcriptSessionCache.set(k, { payload, ts });
@@ -446,10 +447,14 @@ export function RaportSixSemesterLegerPanel({
         if (graduationYear) params.set("graduationYear", graduationYear);
         const qs = params.toString() ? `?${params.toString()}` : "";
         const headers = buildSandboxHeaders(sandboxRole === "GURU" ? "GURU" : undefined);
-        const res = await fetchWithTimeout(`/api/sekolah/raport/transkrip${qs}`, {
-          signal: controller.signal,
-          ...(headers ? { headers } : {}),
-        });
+        const res = await fetchWithTimeout(
+          `/api/sekolah/raport/transkrip${qs}`,
+          {
+            signal: controller.signal,
+            ...(headers ? { headers } : {}),
+          },
+          25_000,
+        );
         const body = (await res.json().catch(() => null)) as (TranscriptPayload & { error?: string }) | null;
         if (!res.ok || !body) throw new Error(body?.error || "Data leger semester 1–6 belum dapat dimuat.");
         if (seq !== seqRef.current || controller.signal.aborted) return;
@@ -1042,10 +1047,14 @@ export function RaportTranscriptPanel({
     try {
       const qs = targetKelasId ? `?kelasId=${encodeURIComponent(targetKelasId)}` : "";
       const headers = buildSandboxHeaders(sandboxRole === "GURU" ? "GURU" : undefined);
-      const res = await fetchWithTimeout(`/api/sekolah/raport/transkrip${qs}`, {
-        signal: controller.signal,
-        ...(headers ? { headers } : {}),
-      });
+      const res = await fetchWithTimeout(
+        `/api/sekolah/raport/transkrip${qs}`,
+        {
+          signal: controller.signal,
+          ...(headers ? { headers } : {}),
+        },
+        25_000,
+      );
       const body = (await res.json().catch(() => null)) as (TranscriptPayload & { error?: string }) | null;
       if (!res.ok || !body) throw new Error(body?.error || "Transkrip nilai belum dapat dimuat.");
       if (seq !== transcriptSeqRef.current || controller.signal.aborted) return;

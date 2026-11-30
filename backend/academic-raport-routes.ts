@@ -1752,7 +1752,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
       const teacherScope = peran === "GURU" && guruId ? await resolveTeacherScope(sekolahId, guruId) : null;
       const restrictToAssigned = Boolean(teacherScope && !teacherScope.isWaliKelas);
 
-      const [school, settings, kelasList, tahunList, mapelList, modulList] = await Promise.all([
+      const [school, settings, kelasList, tahunList, mapelList, modulList, kopSurat] = await Promise.all([
         prisma.sekolah.findUnique({
           where: { id: sekolahId },
           select: { nama: true, npsn: true, alamatSekolah: true, kabupatenKota: true, namaKepalaSekolah: true },
@@ -1784,41 +1784,46 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           select: { mapelId: true, skkTotal: true },
           take: 500,
         }).catch(() => []),
+        readSchoolKopSurat(sekolahId),
       ]);
 
       // Default to final-grade class (Kelas 6 / 9 / 12) when not specified
       const finalClassFallback = kelasList.find((k) => /\b(kelas\s*)?(6|9|12|vi|ix|xii)\b/i.test(k.nama));
       const activeKelas = kelasList.find((k) => k.id === requestedKelasId) ?? finalClassFallback ?? kelasList[0] ?? null;
 
-      // Keep 6 chronological semesters (Semester 1..6), aligned to requested graduationYear if specified
-      const sixSemesters = requestedGraduationYear
-        ? await ensureSixSemesters(sekolahId, requestedGraduationYear)
-        : tahunList.length >= 6
-          ? tahunList.slice(-6).map((t, idx) => ({
-              id: t.id,
-              label: `Sem ${idx + 1}`,
-              nama: `${t.nama} (${t.semester})`,
-            }))
-          : await ensureSixSemesters(sekolahId);
+      // Paralelkan resolusi 6 semester dan daftar siswa kelas aktif untuk menghemat round-trip DB
+      const [sixSemesters, siswaList] = await Promise.all([
+        requestedGraduationYear
+          ? ensureSixSemesters(sekolahId, requestedGraduationYear)
+          : tahunList.length >= 6
+            ? Promise.resolve(
+                tahunList.slice(-6).map((t, idx) => ({
+                  id: t.id,
+                  label: `Sem ${idx + 1}`,
+                  nama: `${t.nama} (${t.semester})`,
+                })),
+              )
+            : ensureSixSemesters(sekolahId),
+        activeKelas
+          ? prisma.siswa.findMany({
+              where: { sekolahId, kelasId: activeKelas.id, status: "Aktif" },
+              select: {
+                id: true,
+                nama: true,
+                nisn: true,
+                nik: true,
+                jenjang: true,
+                tempatLahir: true,
+                tanggalLahir: true,
+                transkripDiterbitkan: true,
+                transkripDiterbitkanPada: true,
+              },
+              orderBy: { nama: "asc" },
+              take: 500,
+            })
+          : Promise.resolve([]),
+      ]);
       const sixSemesterIds = new Set(sixSemesters.map((s) => s.id));
-
-      const siswaList = activeKelas
-        ? await prisma.siswa.findMany({
-            where: { sekolahId, kelasId: activeKelas.id, status: "Aktif" },
-            select: {
-              id: true,
-              nama: true,
-              nisn: true,
-              jenjang: true,
-              tempatLahir: true,
-              tanggalLahir: true,
-              transkripDiterbitkan: true,
-              transkripDiterbitkanPada: true,
-            },
-            orderBy: { nama: "asc" },
-            take: 500,
-          })
-        : [];
 
       const siswaIds = siswaList.map((s) => s.id);
       const [allNilai, upkAttempts] = siswaIds.length
@@ -1989,8 +1994,6 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           statusKelulusan: completedTranscript.length === 0 ? "BELUM_LENGKAP" : lulus ? "LULUS" : "PERLU_PERBAIKAN",
         };
       });
-
-      const kopSurat = await readSchoolKopSurat(sekolahId);
 
       return res.json({
         bobot: { raport: RAPORT_WEIGHT * 100, upk: UPK_WEIGHT * 100 },

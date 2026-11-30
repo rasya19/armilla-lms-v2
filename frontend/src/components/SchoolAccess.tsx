@@ -78,6 +78,7 @@ import {
 import { SchoolGuestbookView } from "./SchoolGuestbookView";
 import { SchoolMailAgendaView } from "./SchoolMailAgendaView";
 import { SchoolReviewCard } from "./SchoolReviewCard";
+import { SchoolSklView } from "./SchoolSklView";
 import { SchoolTutorAttendanceView } from "./SchoolTutorAttendanceView";
 import {
   CbtBankSoalView,
@@ -152,6 +153,7 @@ type SchoolView =
   | "impor-dapodik"
   | "penempatan-kelas"
   | "verval-dapodik"
+  | "skl"
   | "presensi"
   | "absen-tutor"
   | "rekap-akademik"
@@ -233,7 +235,8 @@ const SIDEBAR_NAV_GROUPS: SchoolNavGroup[] = [
     label: "Administrasi",
     icon: Award,
     items: [
-      { label: "E-Raport", tooltip: "Cek & Cetak E-Raport", icon: ClipboardCheck, target: "cek-raport", requiredPlan: "reguler" },
+      { label: "E-Raport", tooltip: "Cek & Cetak E-Raport Semester", icon: ClipboardCheck, target: "cek-raport", requiredPlan: "reguler" },
+      { label: "SKL", tooltip: "Leger 1-6, Surat Keterangan Kelulusan & Transkrip", icon: Award, target: "skl", requiredPlan: "pro" },
       { label: "Kartu QR", tooltip: "Kartu Pelajar Digital QR", icon: QrCode, target: "kartu-digital-qr", requiredPlan: "reguler" },
       { label: "Buku Tamu", tooltip: "Buku Tamu Digital QR", icon: QrCode, target: "buku-tamu-qr", requiredPlan: "reguler" },
       { label: "Agenda Surat", tooltip: "Agenda Surat (Masuk & Keluar)", icon: FileText, target: "agenda-surat", requiredPlan: "reguler" },
@@ -1013,7 +1016,6 @@ export function SchoolHome() {
       <div className="min-w-0 flex-1 transition-all duration-300">
         <SchoolPortalHeader
           school={school}
-          planStyle={planStyle}
           expiresAt={expiresAt}
           menuOpen={menuOpen}
           desktopSidebarOpen={desktopSidebarOpen}
@@ -1115,9 +1117,8 @@ export function SchoolHome() {
             </div>
           )}
           {view === "mapel" && mapelSkkTab === "skk" && <ModulKesetaraanView />}
-          {view === "cek-raport" && hasPlanAccess(plan, "reguler") && (
-            <CekRaportView plan={plan} onRequireUpgrade={openUpgradePrompt} />
-          )}
+          {view === "cek-raport" && hasPlanAccess(plan, "reguler") && <CekRaportView />}
+          {view === "skl" && hasPlanAccess(plan, "pro") && <SchoolSklView />}
           {view === "cbt-bank-soal" && hasPlanAccess(plan, "reguler") && (
             <CbtBankSoalView onOpenSettings={() => selectView("cbt-pengaturan", "reguler", "Pengaturan Ujian CBT")} />
           )}
@@ -1292,11 +1293,8 @@ function SchoolSidebar({
           <BrandLogo alt={`Logo ${school}`} className="h-9 w-9 rounded-xl border border-white/20" />
           <div className="min-w-0 flex-1">
             <p className={`truncate text-xs font-black uppercase tracking-wide ${palette.schoolName}`}>{school}</p>
-            <div className="mt-1 flex flex-wrap items-center gap-1">
+            <div className="mt-0.5 flex flex-wrap items-center gap-1">
               <span className={`text-[10px] font-bold uppercase ${palette.roleText}`}>ADMIN</span>
-              <span className={`inline-flex rounded border px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider ${badgeClass}`}>
-                {planStyle.label}
-              </span>
             </div>
           </div>
         </div>
@@ -1466,14 +1464,12 @@ function SchoolSidebar({
 
 function SchoolPortalHeader({
   school,
-  planStyle,
   expiresAt,
   menuOpen,
   desktopSidebarOpen,
   onToggleSidebar,
 }: {
   school: string;
-  planStyle: { label: string; sidebarClass: string; headerClass: string };
   expiresAt: string | null;
   menuOpen: boolean;
   desktopSidebarOpen: boolean;
@@ -1482,7 +1478,6 @@ function SchoolPortalHeader({
   const theme = useTenantTheme();
   const isDark = theme === "dark";
   const palette = SIDEBAR_THEMES[theme] ?? SIDEBAR_THEMES.ocean;
-  const headerBadgeClass = isDark ? planStyle.sidebarClass : planStyle.headerClass;
   const countdown = getTrialCountdown(expiresAt);
   return (
     <header className="dashboard-header sticky top-0 z-30 mx-4 mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3 sm:mx-6 sm:mt-6 sm:px-6">
@@ -1513,9 +1508,6 @@ function SchoolPortalHeader({
           >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             Sekolah Aktif
-          </span>
-          <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${headerBadgeClass}`}>
-            {planStyle.label}
           </span>
           {countdown.hasExpiry && (
             <span

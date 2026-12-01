@@ -945,10 +945,11 @@ export function SchoolThemeIdentityView({
     setError("");
     setMessage("");
     try {
+      const { nama: _lockedNama, npsn: _lockedNpsn, ...editableKopPayload } = kopForm;
       const res = await fetchWithTimeout("/api/sekolah/kop-surat", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(kopForm),
+        body: JSON.stringify(editableKopPayload),
       });
       const body = (await res.json().catch(() => null)) as { kopSurat?: SchoolProfile; message?: string; error?: string } | null;
       if (!res.ok) {
@@ -1311,11 +1312,14 @@ export function SchoolThemeIdentityView({
                 {(() => {
                   const visibleSet = parseKopVisibleFields(kopForm.kopVisibleFields);
                   return KOP_FIELD_OPTIONS.map((opt) => {
-                    const checked = visibleSet.has(opt.key);
+                    const isLockedField = opt.key === "npsn";
+                    const checked = isLockedField ? true : visibleSet.has(opt.key);
                     return (
                       <label
                         key={opt.key}
-                        className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition select-none ${
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition select-none ${
+                          isLockedField ? "cursor-not-allowed opacity-90" : "cursor-pointer"
+                        } ${
                           checked
                             ? isDark
                               ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
@@ -1328,15 +1332,23 @@ export function SchoolThemeIdentityView({
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={isLockedField}
                           onChange={(e) => {
+                            if (isLockedField) return;
                             const next = new Set(visibleSet);
                             if (e.target.checked) next.add(opt.key);
                             else next.delete(opt.key);
                             setKopForm({ ...kopForm, kopVisibleFields: serializeKopVisibleFields(next) });
                           }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 disabled:opacity-75"
                         />
                         <span>{opt.label}</span>
+                        {isLockedField && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">
+                            <Lock size={10} aria-hidden="true" />
+                            Wajib
+                          </span>
+                        )}
                       </label>
                     );
                   });
@@ -1345,6 +1357,52 @@ export function SchoolThemeIdentityView({
             </div>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div
+                className={`rounded-2xl border p-3.5 sm:col-span-2 ${
+                  isDark
+                    ? "border-amber-400/30 bg-amber-500/10 text-amber-100"
+                    : "border-amber-200 bg-amber-50/90 text-amber-950"
+                }`}
+              >
+                <div className="flex items-center gap-2 text-xs font-extrabold">
+                  <Lock size={14} className={isDark ? "text-amber-300" : "text-amber-700"} aria-hidden="true" />
+                  Identitas Resmi Terkunci Permanen (Diinput Sekali Saat Pendaftaran)
+                </div>
+                <p className={`mt-1 text-[11px] leading-relaxed ${isDark ? "text-amber-200/85" : "text-amber-900/90"}`}>
+                  Nama Sekolah / PKBM dan NPSN dikunci permanen oleh sistem setelah pendaftaran agar lisensi portal tidak dapat diubah atau dipinjamkan ke lembaga lain.
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className={`block text-xs font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                    Nama Sekolah / PKBM (Terkunci)
+                    <input
+                      type="text"
+                      value={kopForm.nama ?? ""}
+                      readOnly
+                      disabled
+                      className={`mt-1.5 w-full cursor-not-allowed rounded-xl border px-3.5 py-2.5 text-sm font-semibold ${
+                        isDark
+                          ? "border-slate-700 bg-slate-900/80 text-slate-300"
+                          : "border-slate-300 bg-slate-100 text-slate-700"
+                      }`}
+                    />
+                  </label>
+                  <label className={`block text-xs font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                    NPSN Lembaga (Terkunci)
+                    <input
+                      type="text"
+                      value={kopForm.npsn ?? "Belum tercatat"}
+                      readOnly
+                      disabled
+                      className={`mt-1.5 w-full cursor-not-allowed rounded-xl border px-3.5 py-2.5 font-mono text-sm font-semibold ${
+                        isDark
+                          ? "border-slate-700 bg-slate-900/80 text-slate-300"
+                          : "border-slate-300 bg-slate-100 text-slate-700"
+                      }`}
+                    />
+                  </label>
+                </div>
+              </div>
+
               <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
                 Nama Yayasan / Penyelenggara
                 <input
@@ -1644,7 +1702,10 @@ export function SchoolAdvancedSettingsView({
 
             <dl className="mt-4 space-y-2.5 text-sm">
               <div className={`flex justify-between gap-4 border-b pb-2 ${isDark ? "border-slate-800" : "border-slate-100"}`}>
-                <dt className={isDark ? "text-slate-400" : "text-slate-600"}>Nama Lembaga</dt>
+                <dt className={`inline-flex items-center gap-1.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Nama Lembaga
+                  <Lock size={12} className={isDark ? "text-amber-300" : "text-amber-700"} aria-hidden="true" />
+                </dt>
                 <dd className={`text-right font-semibold ${isDark ? "text-white" : "text-slate-900"}`}>{data.sekolah.nama}</dd>
               </div>
               <div className={`flex justify-between gap-4 border-b pb-2 ${isDark ? "border-slate-800" : "border-slate-100"}`}>
@@ -1652,8 +1713,11 @@ export function SchoolAdvancedSettingsView({
                 <dd className={`text-right font-mono font-semibold ${isDark ? "text-amber-300" : "text-indigo-700"}`}>{data.sekolah.slug}</dd>
               </div>
               <div className={`flex justify-between gap-4 border-b pb-2 ${isDark ? "border-slate-800" : "border-slate-100"}`}>
-                <dt className={isDark ? "text-slate-400" : "text-slate-600"}>NPSN</dt>
-                <dd className={`text-right font-semibold ${isDark ? "text-white" : "text-slate-900"}`}>{data.sekolah.npsn ?? "Belum diisi"}</dd>
+                <dt className={`inline-flex items-center gap-1.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  NPSN
+                  <Lock size={12} className={isDark ? "text-amber-300" : "text-amber-700"} aria-hidden="true" />
+                </dt>
+                <dd className={`text-right font-mono font-semibold ${isDark ? "text-white" : "text-slate-900"}`}>{data.sekolah.npsn ?? "Belum tercatat"}</dd>
               </div>
               <div className={`flex justify-between gap-4 border-b pb-2 ${isDark ? "border-slate-800" : "border-slate-100"}`}>
                 <dt className={isDark ? "text-slate-400" : "text-slate-600"}>Status Layanan</dt>

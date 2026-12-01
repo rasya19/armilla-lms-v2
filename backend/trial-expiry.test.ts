@@ -152,6 +152,17 @@ test("14-day free trial signup provisions school and automatically blocks after 
     configurable: true,
     value: async ({ where }: { where: { id?: string; slug?: string; npsn?: string } }) => findSchool(where),
   });
+  Object.defineProperty(prisma.sekolah, "findFirst", {
+    configurable: true,
+    value: async ({ where }: { where?: { nama?: { equals?: string } } }) => {
+      const target = where?.nama?.equals?.toLowerCase();
+      if (!target) return null;
+      for (const s of schools.values()) {
+        if (s.nama.toLowerCase() === target) return s;
+      }
+      return null;
+    },
+  });
 
   Object.defineProperty(prisma.akun, "findUnique", {
     configurable: true,
@@ -292,6 +303,7 @@ test("14-day free trial signup provisions school and automatically blocks after 
       body: JSON.stringify({
         namaSekolah: "PKBM Coba Gratis",
         slug: trialSlug,
+        npsn: "P9988776",
         wilayah: "Kota Yogyakarta",
         namaKontak: "Admin Uji Coba",
         emailKontak: "admin@trial-pkbm.sch.id",
@@ -306,10 +318,11 @@ test("14-day free trial signup provisions school and automatically blocks after 
       startDate: string;
       endDate: string;
       expiresAt: string;
-      sekolah: { id: string; slug: string; expiresAt: string; status: string };
+      sekolah: { id: string; slug: string; npsn: string; expiresAt: string; status: string };
     };
     assert.equal(signupBody.trialDays, 14);
     assert.equal(signupBody.sekolah.slug, trialSlug);
+    assert.equal(signupBody.sekolah.npsn, "P9988776");
     assert.equal(signupBody.sekolah.status, "ACTIVE");
     const deltaMs = new Date(signupBody.endDate).getTime() - new Date(signupBody.startDate).getTime();
     assert.equal(deltaMs, 14 * DAY_MS);
@@ -326,6 +339,7 @@ test("14-day free trial signup provisions school and automatically blocks after 
       body: JSON.stringify({
         namaSekolah: "PKBM Lain",
         slug: trialSlug,
+        npsn: "P9988777",
         namaKontak: "Admin Lain",
         emailKontak: "lain@trial-pkbm.sch.id",
         teleponKontak: "081299998888",

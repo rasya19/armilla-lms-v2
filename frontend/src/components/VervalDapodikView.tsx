@@ -46,6 +46,8 @@ type VervalSummary = {
   terverifikasiPkbm: number;
   lolosDinas: number;
   perluPerbaikanDinas: number;
+  calonPenerimaBospCount?: number;
+  bukanPenerimaBospCount?: number;
 };
 
 type VervalSchoolInfo = {
@@ -55,6 +57,7 @@ type VervalSchoolInfo = {
   slug: string;
   kabupatenKota: string | null;
   izinVervalDinas: boolean;
+  penerimaBosp?: boolean;
   tanggalCutOffDapodik: string | null;
   alamatSekolah: string | null;
   namaKepalaSekolah: string | null;
@@ -498,12 +501,14 @@ type ModalEditState = {
   urlFotoIjazah: string;
   statusVerval: VervalStatus;
   catatanVerval: string;
+  calonPenerimaBosp: boolean;
 };
 
 type SchoolSettingsForm = {
   kabupatenKota: string;
   tanggalCutOffDapodik: string;
   izinVervalDinas: boolean;
+  penerimaBosp: boolean;
   alamatSekolah: string;
   namaKepalaSekolah: string;
   namaOperatorDapodik: string;
@@ -532,6 +537,7 @@ function toModalEditState(s: StudentVervalRecord): ModalEditState {
     urlFotoIjazah: s.urlFotoIjazah ?? "",
     statusVerval: s.statusVerval,
     catatanVerval: s.catatanVerval ?? "",
+    calonPenerimaBosp: s.calonPenerimaBosp !== false,
   };
 }
 
@@ -539,6 +545,7 @@ export function VervalDapodikView() {
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState("");
   const [kelasFilter, setKelasFilter] = useState("");
+  const [bospFilter, setBospFilter] = useState<"" | "CALON" | "BUKAN">("");
   const [tanpaBerkasOnly, setTanpaBerkasOnly] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -549,6 +556,7 @@ export function VervalDapodikView() {
     limit: "25",
     ...(statusFilter ? { statusVerval: statusFilter } : {}),
     ...(kelasFilter ? { kelasId: kelasFilter } : {}),
+    ...(bospFilter ? { bospFilter } : {}),
     ...(tanpaBerkasOnly ? { tanpaBerkas: "true" } : {}),
     ...(searchTerm ? { q: searchTerm } : {}),
   });
@@ -558,12 +566,15 @@ export function VervalDapodikView() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [schoolBospBusy, setSchoolBospBusy] = useState(false);
+  const [bospToggleBusyId, setBospToggleBusyId] = useState<string | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsForm, setSettingsForm] = useState<SchoolSettingsForm>({
     kabupatenKota: "",
     tanggalCutOffDapodik: defaultCutoffIso(),
     izinVervalDinas: true,
+    penerimaBosp: true,
     alamatSekolah: "",
     namaKepalaSekolah: "",
     namaOperatorDapodik: "",
@@ -631,6 +642,7 @@ export function VervalDapodikView() {
         kabupatenKota: data.sekolah.kabupatenKota ?? "",
         tanggalCutOffDapodik: data.sekolah.tanggalCutOffDapodik ?? defaultCutoffIso(),
         izinVervalDinas: data.sekolah.izinVervalDinas,
+        penerimaBosp: data.sekolah.penerimaBosp !== false,
         alamatSekolah: data.sekolah.alamatSekolah ?? "",
         namaKepalaSekolah: data.sekolah.namaKepalaSekolah ?? "",
         namaOperatorDapodik: data.sekolah.namaOperatorDapodik ?? "",
@@ -665,6 +677,69 @@ export function VervalDapodikView() {
       setSettingsError(describeFetchError(failure, "Gagal memperbarui pengaturan sinkronisasi Dinas."));
     } finally {
       setSettingsBusy(false);
+    }
+  }
+
+  async function toggleSchoolPenerimaBosp(nextValue: boolean) {
+    if (!data || schoolBospBusy) return;
+    setSchoolBospBusy(true);
+    setError("");
+    try {
+      const response = await fetchWithTimeout("/api/verval/pengaturan-sekolah", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ penerimaBosp: nextValue }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        sekolah?: VervalSchoolInfo;
+      } | null;
+      if (!response.ok || !body?.sekolah) {
+        throw new Error(body?.error || "Gagal memperbarui status penerima BOSP sekolah.");
+      }
+      invalidateCache(["/api/verval"]);
+      setToast(
+        nextValue
+          ? "Status lembaga diubah menjadi Penerima BOSP. Siswa calon penerima kini tampil di Dashboard Dinas."
+          : "Status lembaga diubah menjadi Bukan Penerima BOSP. Seluruh data siswa disembunyikan dari Dashboard Dinas.",
+      );
+      setReloadTick((v) => v + 1);
+    } catch (failure: unknown) {
+      setError(describeFetchError(failure, "Gagal mengubah status penerima BOSP lembaga."));
+    } finally {
+      setSchoolBospBusy(false);
+    }
+  }
+
+  async function toggleStudentBosp(student: StudentVervalRecord, isBukanPenerima: boolean) {
+    if (bospToggleBusyId) return;
+    setBospToggleBusyId(student.id);
+    setError("");
+    const nextCalon = !isBukanPenerima;
+    try {
+      const response = await fetchWithTimeout(`/api/verval/siswa/${encodeURIComponent(student.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ calonPenerimaBosp: nextCalon }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        siswa?: StudentVervalRecord;
+      } | null;
+      if (!response.ok || !body?.siswa) {
+        throw new Error(body?.error || "Gagal memperbarui status BOSP siswa.");
+      }
+      invalidateCache(["/api/verval"]);
+      setToast(
+        nextCalon
+          ? `${student.nama} ditandai sebagai Calon Penerima BOSP (tampil di Dashboard Dinas).`
+          : `${student.nama} ditandai Bukan Penerima BOSP (tidak tampil di Dashboard Dinas).`,
+      );
+      setReloadTick((v) => v + 1);
+    } catch (failure: unknown) {
+      setError(describeFetchError(failure, "Gagal mengubah status BOSP warga belajar."));
+    } finally {
+      setBospToggleBusyId(null);
     }
   }
 
@@ -793,6 +868,7 @@ export function VervalDapodikView() {
       const params = new URLSearchParams({
         ...(statusFilter ? { statusVerval: statusFilter } : {}),
         ...(kelasFilter ? { kelasId: kelasFilter } : {}),
+        ...(bospFilter ? { bospFilter } : {}),
       });
       const res = await fetchWithTimeout(`/api/verval/export?${params.toString()}`);
       if (!res.ok) {
@@ -876,39 +952,114 @@ export function VervalDapodikView() {
         }
       />
 
-      {/* Panel Pengaturan Sinkronisasi Dinas Mandiri */}
-      <section className="dashboard-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 sm:px-6">
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
-            <Building2 size={17} />
-          </span>
-          <div>
-            <p className="font-extrabold text-slate-900">
-              Pengaturan Sinkronisasi Dinas Pendidikan &amp; Profil SPTJM
-            </p>
-            <p className="mt-0.5 text-slate-600">
-              Wilayah:{" "}
-              <strong className="text-slate-900">{data?.sekolah.kabupatenKota || "Belum ditetapkan"}</strong>
-              {" · "}Cut-Off:{" "}
-              <strong className="text-slate-900">
-                {formatLongIndonesianDate(data?.sekolah.tanggalCutOffDapodik)}
-              </strong>
-              {" · "}Sinkron Dinas:{" "}
-              <strong className={data?.sekolah.izinVervalDinas ? "text-emerald-700" : "text-rose-700"}>
-                {data?.sekolah.izinVervalDinas ? "Aktif" : "Dinonaktifkan"}
-              </strong>
-            </p>
+      {/* Panel Pengaturan Sinkronisasi Dinas & Status Penerima BOSP */}
+      <section className="dashboard-glass space-y-3 rounded-2xl p-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
+              <Building2 size={17} />
+            </span>
+            <div>
+              <p className="font-extrabold text-slate-900">
+                Pengaturan Sinkronisasi Dinas Pendidikan &amp; Status BOSP
+              </p>
+              <p className="mt-0.5 text-slate-600">
+                Wilayah:{" "}
+                <strong className="text-slate-900">{data?.sekolah.kabupatenKota || "Belum ditetapkan"}</strong>
+                {" · "}Cut-Off:{" "}
+                <strong className="text-slate-900">
+                  {formatLongIndonesianDate(data?.sekolah.tanggalCutOffDapodik)}
+                </strong>
+                {" · "}Sinkron Dinas:{" "}
+                <strong className={data?.sekolah.izinVervalDinas ? "text-emerald-700" : "text-rose-700"}>
+                  {data?.sekolah.izinVervalDinas ? "Aktif" : "Dinonaktifkan"}
+                </strong>
+                {" · "}Status BOSP:{" "}
+                <strong className={data?.sekolah.penerimaBosp !== false ? "text-emerald-700" : "text-amber-700"}>
+                  {data?.sekolah.penerimaBosp !== false ? "Penerima BOSP" : "Bukan Penerima BOSP"}
+                </strong>
+              </p>
+              {summary && (
+                <p className="mt-1 text-[11px] font-semibold text-slate-600">
+                  Kelayakan BOSP Siswa:{" "}
+                  <strong className="text-emerald-700">
+                    {summary.calonPenerimaBospCount ?? summary.total} Calon Penerima BOSP
+                  </strong>
+                  {" · "}
+                  <strong className="text-amber-700">
+                    {summary.bukanPenerimaBospCount ?? 0} Bukan Penerima
+                  </strong>
+                  {" "}dari {summary.total} siswa aktif
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Pilihan Status Penerima BOSP Sekolah"
+              className="inline-flex overflow-hidden rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-bold shadow-xs"
+            >
+              <button
+                type="button"
+                disabled={!data || schoolBospBusy}
+                aria-pressed={data?.sekolah.penerimaBosp !== false}
+                onClick={() => {
+                  if (data?.sekolah.penerimaBosp === false) {
+                    void toggleSchoolPenerimaBosp(true);
+                  }
+                }}
+                className={`rounded-lg px-3 py-1.5 transition disabled:opacity-50 ${
+                  data?.sekolah.penerimaBosp !== false
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Penerima BOSP
+              </button>
+              <button
+                type="button"
+                disabled={!data || schoolBospBusy}
+                aria-pressed={data?.sekolah.penerimaBosp === false}
+                onClick={() => {
+                  if (data?.sekolah.penerimaBosp !== false) {
+                    void toggleSchoolPenerimaBosp(false);
+                  }
+                }}
+                className={`rounded-lg px-3 py-1.5 transition disabled:opacity-50 ${
+                  data?.sekolah.penerimaBosp === false
+                    ? "bg-amber-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Bukan Penerima
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={openSettingsModal}
+              disabled={!data}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+            >
+              <Settings2 size={14} aria-hidden="true" />
+              Atur Wilayah &amp; Sinkron Dinas
+            </button>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={openSettingsModal}
-          disabled={!data}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
-        >
-          <Settings2 size={14} aria-hidden="true" />
-          Atur Wilayah &amp; Sinkron Dinas
-        </button>
+
+        {data?.sekolah.penerimaBosp === false && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+          >
+            <AlertCircle size={15} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <p className="leading-relaxed">
+              Lembaga ini berstatus <strong>Bukan Penerima BOSP</strong>. Seluruh data warga belajar sekolah ini{" "}
+              <strong>tidak ditampilkan di Dashboard Dinas Pendidikan</strong>. Klik <strong>Penerima BOSP</strong>{" "}
+              kapan saja apabila lembaga mengikuti verval calon penerima BOSP.
+            </p>
+          </div>
+        )}
       </section>
 
       {toast && (
@@ -1037,6 +1188,20 @@ export function VervalDapodikView() {
             </select>
 
             <select
+              aria-label="Filter Status BOSP"
+              value={bospFilter}
+              onChange={(e) => {
+                setPage(1);
+                setBospFilter(e.target.value as "" | "CALON" | "BUKAN");
+              }}
+              className="glass-input rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800"
+            >
+              <option value="">Semua Status BOSP</option>
+              <option value="CALON">Calon Penerima BOSP (Tampil di Dinas)</option>
+              <option value="BUKAN">Bukan Penerima BOSP (Tidak Tampil di Dinas)</option>
+            </select>
+
+            <select
               aria-label="Filter Kelas"
               value={kelasFilter}
               onChange={(e) => {
@@ -1077,6 +1242,7 @@ export function VervalDapodikView() {
                     <th className="px-4 py-3.5">NIK / No. KK</th>
                     <th className="px-4 py-3.5">Kelengkapan</th>
                     <th className="px-4 py-3.5">Berkas (4 Dokumen)</th>
+                    <th className="px-4 py-3.5">Status BOSP</th>
                     <th className="px-4 py-3.5">Status Verval</th>
                     <th className="px-4 py-3.5 text-right">Aksi</th>
                   </tr>
@@ -1148,14 +1314,43 @@ export function VervalDapodikView() {
                           </div>
                         </td>
                         <td className="px-4 py-3.5">
+                          <div className="flex flex-col items-start gap-1.5">
+                            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                              <input
+                                type="checkbox"
+                                checked={student.calonPenerimaBosp === false}
+                                disabled={bospToggleBusyId === student.id}
+                                onChange={(e) => void toggleStudentBosp(student, e.target.checked)}
+                                className="h-4 w-4 accent-amber-600"
+                              />
+                              <span>Bukan Penerima</span>
+                            </label>
+                            {student.calonPenerimaBosp === false ? (
+                              <span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                Tidak tampil di Dinas
+                              </span>
+                            ) : (
+                              <span className="inline-flex rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                Calon Penerima BOSP
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
                           <div className="flex flex-col items-start gap-1">
                             <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${pkbmMeta.cls}`}>
                               {pkbmMeta.label}
                             </span>
-                            <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${dinasMeta.cls}`}>
-                              Dinas: {dinasMeta.label}
-                            </span>
-                            {student.catatanDinas && (
+                            {data.sekolah.penerimaBosp === false || student.calonPenerimaBosp === false ? (
+                              <span className="inline-flex rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                Tidak Tampil di Dinas
+                              </span>
+                            ) : (
+                              <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${dinasMeta.cls}`}>
+                                Dinas: {dinasMeta.label}
+                              </span>
+                            )}
+                            {student.catatanDinas && data.sekolah.penerimaBosp !== false && student.calonPenerimaBosp !== false && (
                               <span className="max-w-[200px] truncate text-[11px] text-rose-700" title={student.catatanDinas}>
                                 {student.catatanDinas}
                               </span>
@@ -1277,6 +1472,23 @@ export function VervalDapodikView() {
                 checked={settingsForm.izinVervalDinas}
                 onChange={(e) => setSettingsForm({ ...settingsForm, izinVervalDinas: e.target.checked })}
                 className="h-5 w-5 accent-indigo-600"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">
+                  Lembaga Penerima BOSP Kesetaraan
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Jika dinonaktifkan (Bukan Penerima BOSP), seluruh data warga belajar sekolah ini tidak akan tampil di Dashboard Dinas Pendidikan.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settingsForm.penerimaBosp}
+                onChange={(e) => setSettingsForm({ ...settingsForm, penerimaBosp: e.target.checked })}
+                className="h-5 w-5 accent-emerald-600"
               />
             </label>
 
@@ -1754,6 +1966,23 @@ export function VervalDapodikView() {
                 />
               </label>
             </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">
+                  Tandai Bukan Penerima BOSP (Sembunyikan dari Dashboard Dinas)
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Jika dicentang, warga belajar ini tetap aktif di sekolah tetapi tidak tampil pada daftar calon penerima BOSP di Dashboard Dinas Pendidikan.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={!editForm.calonPenerimaBosp}
+                onChange={(e) => setEditForm({ ...editForm, calonPenerimaBosp: !e.target.checked })}
+                className="h-5 w-5 accent-amber-600"
+              />
+            </label>
 
             {modalError && <p role="alert" className="text-sm font-semibold text-rose-700">{modalError}</p>}
           </div>

@@ -54,6 +54,7 @@ export type StudentVervalRecord = {
   catatanVerval: string | null;
   statusVervalDinas: VervalDinasStatus;
   catatanDinas: string | null;
+  calonPenerimaBosp?: boolean;
   kelengkapanPersen: number;
   filledCount: number;
   totalFields: number;

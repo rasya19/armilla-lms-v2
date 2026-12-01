@@ -75,7 +75,27 @@ export function SchoolProfileSettings() {
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {profile && <><div className="rounded-2xl bg-white p-4"><p className="mb-3 text-xs font-bold uppercase text-slate-600">Pratinjau kop surat</p><KopSurat profile={profile} /></div>
       <form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
-        {fields.map(({ key, label, type, max }) => <label key={key} className="text-sm font-semibold">{label}<input required={key === "nama"} type={type || "text"} maxLength={max} value={profile[key] ?? ""} onChange={(event) => setProfile({ ...profile, [key]: event.target.value })} className="glass-input mt-2 w-full rounded-xl px-4 py-3" /></label>)}
+        {fields.map(({ key, label, type, max }) => {
+          const isLocked = key === "nama" || key === "npsn";
+          return (
+            <label key={key} className="text-sm font-semibold">
+              {label}{isLocked ? " (Terkunci Permanen)" : ""}
+              <input
+                required={key === "nama"}
+                type={type || "text"}
+                maxLength={max}
+                readOnly={isLocked}
+                disabled={isLocked}
+                value={profile[key] ?? ""}
+                onChange={(event) => {
+                  if (isLocked) return;
+                  setProfile({ ...profile, [key]: event.target.value });
+                }}
+                className={`glass-input mt-2 w-full rounded-xl px-4 py-3 ${isLocked ? "cursor-not-allowed bg-slate-100 opacity-80" : ""}`}
+              />
+            </label>
+          );
+        })}
         <div className="sm:col-span-2"><label className="block text-sm font-semibold">Upload logo PKBM (PNG/JPG, maksimal 200 KB)<input type="file" accept="image/png,image/jpeg" onChange={(event) => readLogo(event.target.files?.[0])} className="glass-input mt-2 w-full rounded-xl px-4 py-3" /></label>{profile.logoUrl && <button type="button" className="mt-2 text-sm font-bold underline" onClick={() => { logoSequence.current++; setLogoLoading(false); setProfile({ ...profile, logoUrl: null }); }}>Hapus logo</button>}</div>
         <button type="submit" disabled={busy || logoLoading} className="master-primary sm:col-span-2 disabled:opacity-50">{busy ? "Menyimpan..." : logoLoading ? "Membaca logo..." : "Simpan Profil"}</button>
       </form></>}

@@ -166,7 +166,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
       const [allEligibleSchools, schools] = await Promise.all([
         ctx.isSuperAdmin
           ? prisma.sekolah.findMany({
-              where: { status: "ACTIVE", ...activeExpiryFilter, izinVervalDinas: true, kabupatenKota: { not: null } },
+              where: { status: "ACTIVE", ...activeExpiryFilter, izinVervalDinas: true, penerimaBosp: true, kabupatenKota: { not: null } },
               select: { kabupatenKota: true },
               distinct: ["kabupatenKota"],
               orderBy: { kabupatenKota: "asc" },
@@ -177,6 +177,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
             status: "ACTIVE",
             ...activeExpiryFilter,
             izinVervalDinas: true,
+            penerimaBosp: true,
             ...(effectiveWilayah
               ? { kabupatenKota: { equals: effectiveWilayah.trim(), mode: "insensitive" } }
               : {}),
@@ -189,6 +190,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
             plan: true,
             kabupatenKota: true,
             izinVervalDinas: true,
+            penerimaBosp: true,
             tanggalCutOffDapodik: true,
             totalSiswaDapodik: true,
           },
@@ -205,7 +207,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
       const [students, kelasRows] = schoolIds.length
         ? await Promise.all([
             prisma.siswa.findMany({
-              where: { sekolahId: { in: schoolIds }, status: "Aktif" },
+              where: { sekolahId: { in: schoolIds }, status: "Aktif", calonPenerimaBosp: true },
               select: {
                 id: true,
                 sekolahId: true,
@@ -306,7 +308,9 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
         }
 
         const totalSiswa = list.length;
-        const pkbmTotalDapodik = Math.max(school.totalSiswaDapodik ?? 0, sumberDapodikCount);
+        const pkbmTotalDapodik = sumberDapodikCount > 0
+          ? sumberDapodikCount
+          : Math.min(school.totalSiswaDapodik ?? 0, totalSiswa);
         const selisihTanpaBerkas = Math.max(0, pkbmTotalDapodik - berkasLengkap);
 
         totalWargaBelajar += totalSiswa;
@@ -408,10 +412,10 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
     try {
       const school = await prisma.sekolah.findUnique({
         where: { id: sekolahId },
-        select: { id: true, nama: true, npsn: true, slug: true, kabupatenKota: true, izinVervalDinas: true, tanggalCutOffDapodik: true, status: true, expiresAt: true },
+        select: { id: true, nama: true, npsn: true, slug: true, kabupatenKota: true, izinVervalDinas: true, penerimaBosp: true, tanggalCutOffDapodik: true, status: true, expiresAt: true },
       });
-      if (!school || !tenantAccessible(school) || !school.izinVervalDinas) {
-        return res.status(404).json({ error: "PKBM tidak ditemukan, masa aktif berakhir, atau tidak mengaktifkan akses verval Dinas." });
+      if (!school || !tenantAccessible(school) || !school.izinVervalDinas || school.penerimaBosp === false) {
+        return res.status(404).json({ error: "PKBM tidak ditemukan, masa aktif berakhir, bukan penerima BOSP, atau tidak mengaktifkan akses verval Dinas." });
       }
       if (!ctx.isSuperAdmin && !sameRegion(school.kabupatenKota, ctx.wilayahKabupaten)) {
         return res.status(403).json({ error: "PKBM ini berada di luar wilayah tugas Anda." });
@@ -423,6 +427,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
           where: {
             sekolahId: school.id,
             status: "Aktif",
+            calonPenerimaBosp: true,
             ...(statusDinasFilter ? { statusVervalDinas: statusDinasFilter } : {}),
           },
           select: {
@@ -568,6 +573,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
           nama: true,
           nisn: true,
           sekolahId: true,
+          calonPenerimaBosp: true,
           sekolah: {
             select: {
               id: true,
@@ -575,12 +581,20 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
               expiresAt: true,
               kabupatenKota: true,
               izinVervalDinas: true,
+              penerimaBosp: true,
             },
           },
         },
       });
-      if (!target || !target.sekolah || !tenantAccessible(target.sekolah) || !target.sekolah.izinVervalDinas) {
-        return res.status(404).json({ error: "Siswa atau PKBM tidak ditemukan, masa aktif berakhir, atau tidak aktif untuk verval Dinas." });
+      if (
+        !target ||
+        !target.sekolah ||
+        !tenantAccessible(target.sekolah) ||
+        !target.sekolah.izinVervalDinas ||
+        target.sekolah.penerimaBosp === false ||
+        target.calonPenerimaBosp === false
+      ) {
+        return res.status(404).json({ error: "Siswa bukan calon penerima BOSP, atau PKBM tidak aktif / bukan penerima BOSP." });
       }
       if (!ctx.isSuperAdmin && !sameRegion(target.sekolah.kabupatenKota, ctx.wilayahKabupaten)) {
         return res.status(403).json({ error: "Siswa ini berada di PKBM di luar wilayah kabupaten/kota Anda." });

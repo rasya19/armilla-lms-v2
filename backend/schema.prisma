@@ -52,6 +52,7 @@ model Siswa {
   catatanVerval        String?
   statusVervalDinas    String             @default("MENUNGGU_DINAS")
   catatanDinas         String?
+  calonPenerimaBosp    Boolean            @default(true)
   akun                 Akun?
   pendaftaran          PPDB?
   kehadiran            Presensi[]
@@ -61,6 +62,7 @@ model Siswa {
   @@index([sekolahId])
   @@index([sekolahId, statusVerval])
   @@index([sekolahId, statusVervalDinas])
+  @@index([sekolahId, calonPenerimaBosp])
 }
 
 model Guru {
@@ -229,6 +231,7 @@ model Sekolah {
   adminPhone         String?
   kabupatenKota         String?
   izinVervalDinas       Boolean               @default(true)
+  penerimaBosp          Boolean               @default(true)
   tanggalCutOffDapodik  DateTime?             @db.Date
   alamatSekolah         String?
   namaKepalaSekolah     String?
@@ -268,6 +271,7 @@ model Sekolah {
   agendaSurat          AgendaSurat[]
 
   @@index([kabupatenKota, izinVervalDinas])
+  @@index([kabupatenKota, izinVervalDinas, penerimaBosp])
 }
 
 model AgendaSurat {
@@ -925,5 +929,7 @@ model PembayaranLangganan {
   @@index([status, createdAt])
   @@index([reference])
 }
+
+
 
 

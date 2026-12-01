@@ -11,6 +11,7 @@ import {
   resolveStudentLoginUsername,
 } from "./attendance-helpers.js";
 import { extractPaketFromNote, registrationRateLimit, registrationRoutes, saveRegistrationRecord } from "./registration-routes.js";
+import { RegistrationDeliveryError } from "./registration-delivery-error.js";
 import { formatPasswordFromBirthDate, normalizeClassKey, parseDapodikStudentImport, slugifyShortName } from "./student-import.js";
 import { parseApplicant, parseTeacher } from "./school-input.js";
 import { parseClass, parsePlacement } from "./class-input.js";
@@ -390,10 +391,13 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
   const { namaSekolah, slug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
 
   try {
-    const [existingSlug, existingEmail, existingNpsn] = await Promise.all([
+    const [existingSlug, existingEmail, existingNpsn, existingName] = await Promise.all([
       prisma.sekolah.findUnique({ where: { slug }, select: { id: true } }),
       prisma.akun.findUnique({ where: { email: emailKontak }, select: { id: true } }),
-      npsn ? prisma.sekolah.findUnique({ where: { npsn }, select: { id: true } }) : Promise.resolve(null),
+      prisma.sekolah.findUnique({ where: { npsn }, select: { id: true } }),
+      typeof prisma.sekolah.findFirst === "function"
+        ? prisma.sekolah.findFirst({ where: { nama: { equals: namaSekolah, mode: "insensitive" } }, select: { id: true } })
+        : Promise.resolve(null),
     ]);
     if (existingSlug) {
       return res.status(409).json({ error: `Subdomain "${slug}" sudah digunakan oleh lembaga lain.`, code: "TRIAL_SLUG_CONFLICT" });
@@ -402,7 +406,10 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       return res.status(409).json({ error: `Email "${emailKontak}" sudah terdaftar pada sistem.`, code: "TRIAL_EMAIL_CONFLICT" });
     }
     if (existingNpsn) {
-      return res.status(409).json({ error: `NPSN "${npsn}" sudah terdaftar pada sistem.`, code: "TRIAL_NPSN_CONFLICT" });
+      return res.status(409).json({ error: `NPSN "${npsn}" sudah terdaftar dan terkunci pada lembaga lain.`, code: "TRIAL_NPSN_CONFLICT" });
+    }
+    if (existingName) {
+      return res.status(409).json({ error: `Nama sekolah "${namaSekolah}" sudah terdaftar pada sistem.`, code: "TRIAL_NAME_CONFLICT" });
     }
 
     const startDate = new Date();
@@ -525,6 +532,28 @@ app.use("/api/pendaftaran-sekolah", registrationRoutes({
   vercel: !!process.env.VERCEL,
   limit: registrationRateLimit(loginPool, limitSecret, !!process.env.VERCEL && process.env.VERCEL_ENV === "preview"),
   save: async (data, registrationId) => {
+    const [existingNpsn, existingName] = await Promise.all([
+      typeof prisma.sekolah.findUnique === "function"
+        ? prisma.sekolah.findUnique({ where: { npsn: data.npsn }, select: { id: true } }).catch(() => null)
+        : Promise.resolve(null),
+      typeof prisma.sekolah.findFirst === "function"
+        ? prisma.sekolah.findFirst({ where: { nama: { equals: data.namaSekolah, mode: "insensitive" } }, select: { id: true } }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (existingNpsn) {
+      throw new RegistrationDeliveryError(
+        409,
+        "MASTER_ADMIN_REGISTRATION_CONFLICT",
+        `NPSN "${data.npsn}" sudah terdaftar dan terkunci pada lembaga lain.`,
+      );
+    }
+    if (existingName) {
+      throw new RegistrationDeliveryError(
+        409,
+        "MASTER_ADMIN_REGISTRATION_CONFLICT",
+        `Nama sekolah "${data.namaSekolah}" sudah terdaftar pada sistem.`,
+      );
+    }
     await forwardRegistrationToMaster(registrationId, data);
     await saveRegistrationRecord(prisma.pendaftaranSekolah, registrationId, data);
   },

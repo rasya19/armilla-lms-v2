@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { CalendarClock, Check, CheckCircle2, Eye, EyeOff, Loader2, ShieldAlert, Sparkles } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, Eye, EyeOff, Loader2, Lock, ShieldAlert, Sparkles } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { getPlanBySlug, resolvePlanSlug, SUBSCRIPTION_PLANS, type PlanSlug } from "./subscriptionPlans";
 import { describeFetchError, fetchWithTimeout } from "./fetchWithTimeout";
@@ -21,6 +21,7 @@ type TrialActivationResult = {
     id: string;
     nama: string;
     slug: string;
+    npsn?: string | null;
     plan: string;
     expiresAt: string;
   };
@@ -110,7 +111,7 @@ export function SchoolRegistration() {
           body: JSON.stringify({
             namaSekolah: form.namaSekolah,
             slug: cleanSlug,
-            npsn: form.npsn.trim() || undefined,
+            npsn: form.npsn.trim().toUpperCase(),
             wilayah: form.wilayah,
             namaKontak: form.namaKontak,
             emailKontak: form.emailKontak,
@@ -263,8 +264,12 @@ export function SchoolRegistration() {
             </div>
             <dl className="grid gap-2.5 rounded-xl border border-emerald-200/80 bg-white/90 p-4 text-xs sm:grid-cols-2">
               <div>
-                <dt className="font-semibold text-slate-500">Nama Lembaga</dt>
+                <dt className="font-semibold text-slate-500">Nama Lembaga (Terkunci)</dt>
                 <dd className="mt-0.5 font-bold text-slate-900">{trialResult.sekolah.nama}</dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-slate-500">NPSN (Terkunci)</dt>
+                <dd className="mt-0.5 font-mono font-bold text-slate-900">{trialResult.sekolah.npsn ?? "—"}</dd>
               </div>
               <div>
                 <dt className="font-semibold text-slate-500">Subdomain Portal</dt>
@@ -274,7 +279,7 @@ export function SchoolRegistration() {
                 <dt className="font-semibold text-slate-500">Email Login Admin</dt>
                 <dd className="mt-0.5 font-bold text-slate-900">{trialResult.adminEmail}</dd>
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <dt className="font-semibold text-slate-500">End Date / Berakhir Otomatis</dt>
                 <dd className="mt-0.5 font-extrabold text-amber-800">
                   {formatEndDateId(trialResult.endDate, true)}
@@ -382,8 +387,15 @@ export function SchoolRegistration() {
             </fieldset>
             )}
 
+            <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50/90 p-3.5 text-xs leading-5 text-amber-950">
+              <Lock size={15} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+              <p>
+                <strong>Identitas Lembaga Dikunci Permanen:</strong> Pastikan <strong>Nama Sekolah / PKBM</strong> dan <strong>NPSN</strong> diisi dengan benar. Kedua data ini hanya dapat diinput <strong>satu kali saat pendaftaran</strong> dan otomatis terkunci permanen setelah akun dibuat agar tidak dapat diubah atau dipinjamkan ke sekolah lain.
+              </p>
+            </div>
+
             <label className="block text-sm font-semibold">
-              Nama sekolah / PKBM
+              Nama sekolah / PKBM <span className="text-xs font-bold text-amber-700">(Diinput sekali · Dikunci permanen)</span>
               <input
                 className={inputClass}
                 required
@@ -421,10 +433,10 @@ export function SchoolRegistration() {
             )}
 
             <label className="block text-sm font-semibold">
-              {mode === "trial" ? "NPSN (opsional saat uji coba)" : "NPSN"}
+              NPSN <span className="text-xs font-bold text-amber-700">(Wajib · Dikunci permanen)</span>
               <input
                 className={inputClass}
-                required={mode !== "trial"}
+                required
                 autoCapitalize="characters"
                 pattern="([0-9]{8}|[PpKk][0-9]{7})"
                 title="Masukkan 8 angka atau huruf P/K diikuti 7 angka."
@@ -435,9 +447,7 @@ export function SchoolRegistration() {
                 onChange={(e) => setForm({ ...form, npsn: e.target.value.toUpperCase() })}
               />
               <span id="npsn-help" className="mt-2 block text-xs font-normal text-slate-600">
-                {mode === "trial"
-                  ? "Boleh dikosongkan selama masa uji coba 14 hari. Jika diisi, gunakan 8 angka atau P/K diikuti 7 angka."
-                  : "Wajib untuk pencocokan pendaftaran dan provisioning. Gunakan 8 angka, atau huruf P/K diikuti 7 angka."}
+                Wajib diisi satu kali saat pendaftaran (8 angka, atau huruf P/K diikuti 7 angka). Setelah terdaftar, NPSN terkunci permanen untuk lembaga ini.
               </span>
             </label>
 

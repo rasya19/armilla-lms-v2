@@ -52,7 +52,7 @@ export function formatIndonesianDateTime(value: Date | string | null | undefined
 export type ParsedTrialSignup = {
   namaSekolah: string;
   slug: string;
-  npsn: string | null;
+  npsn: string;
   wilayah: string | null;
   namaKontak: string;
   emailKontak: string;
@@ -79,7 +79,7 @@ export function parseTrialSignup(
     return { ok: false, error: "Payload pendaftaran uji coba tidak valid." };
   }
   const body = input as Record<string, unknown>;
-  const namaSekolah = typeof body.namaSekolah === "string" ? body.namaSekolah.trim() : "";
+  const namaSekolah = typeof body.namaSekolah === "string" ? body.namaSekolah.replace(/\s+/g, " ").trim() : "";
   const rawSlug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
   const rawNpsn = typeof body.npsn === "string" ? body.npsn.trim().toUpperCase() : "";
   const wilayah = typeof body.wilayah === "string" ? body.wilayah.trim() : "";
@@ -97,8 +97,11 @@ export function parseTrialSignup(
       error: "Subdomain portal harus 3–48 karakter huruf kecil, angka, atau tanda hubung, dan bukan kata tercadang sistem.",
     };
   }
-  if (rawNpsn && !/^(?:\d{8}|[PK]\d{7})$/.test(rawNpsn)) {
-    return { ok: false, error: "Format NPSN tidak valid (8 digit atau huruf P/K diikuti 7 digit)." };
+  if (!rawNpsn || !/^(?:\d{8}|[PK]\d{7})$/.test(rawNpsn)) {
+    return {
+      ok: false,
+      error: "NPSN wajib diisi saat pendaftaran (8 angka atau huruf P/K diikuti 7 angka) dan akan dikunci permanen setelah akun aktif.",
+    };
   }
   if (wilayah.length > 200) {
     return { ok: false, error: "Nama wilayah maksimal 200 karakter." };
@@ -129,7 +132,7 @@ export function parseTrialSignup(
     data: {
       namaSekolah,
       slug: rawSlug,
-      npsn: rawNpsn || null,
+      npsn: rawNpsn,
       wilayah: wilayah || null,
       namaKontak,
       emailKontak,

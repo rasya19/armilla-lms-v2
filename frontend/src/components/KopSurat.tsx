@@ -18,17 +18,21 @@ export function parseKopVisibleFields(raw?: string | null): Set<KopVisibleFieldK
     return new Set(DEFAULT_KOP_VISIBLE_FIELDS);
   }
   const trimmed = raw.trim();
-  if (!trimmed) return new Set();
+  if (!trimmed) return new Set(["npsn"]);
   const validKeys = new Set<string>(DEFAULT_KOP_VISIBLE_FIELDS);
   const selected = trimmed
     .split(",")
     .map((s) => s.trim())
     .filter((s): s is KopVisibleFieldKey => validKeys.has(s));
-  return new Set(selected);
+  const result = new Set<KopVisibleFieldKey>(selected);
+  result.add("npsn");
+  return result;
 }
 
 export function serializeKopVisibleFields(keys: Set<KopVisibleFieldKey>): string {
-  return DEFAULT_KOP_VISIBLE_FIELDS.filter((k) => keys.has(k)).join(",");
+  const locked = new Set(keys);
+  locked.add("npsn");
+  return DEFAULT_KOP_VISIBLE_FIELDS.filter((k) => locked.has(k)).join(",");
 }
 
 export function buildKopSuratProfile(

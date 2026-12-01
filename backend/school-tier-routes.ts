@@ -6,6 +6,7 @@ import { hasPlanAccess, normalizeTenantPlan, type TenantPlan } from "./plan-util
 import { getGlobalTheme } from "./global-theme.js";
 import { readSchoolKopSurat, saveSchoolKopSurat } from "./kop-surat-helper.js";
 import { getSchoolAiQuotaSummary, saveSchoolFallbackGeminiKey } from "./ai-quota.js";
+import { detectLockedSchoolIdentityTampering } from "./school-identity-lock.js";
 
 import { MAX_IMAGE_BYTES, validateImageAttachment } from "./upload-validation.js";
 
@@ -284,6 +285,17 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return res.status(400).json({ error: "Payload identitas tidak valid." });
+      }
+      const existingSchool = await prisma.sekolah.findUnique({
+        where: { id: gate.sekolahId },
+        select: { nama: true, npsn: true },
+      });
+      if (!existingSchool) {
+        return res.status(404).json({ error: "Sekolah tidak ditemukan." });
+      }
+      const lockError = detectLockedSchoolIdentityTampering(existingSchool, body as Record<string, unknown>);
+      if (lockError) {
+        return res.status(403).json({ error: lockError });
       }
       const primaryColor = typeof body.primary_color === "string" ? body.primary_color.trim() : "#4f46e5";
       const hasLogoField = Object.prototype.hasOwnProperty.call(body, "logo_url");

@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { Request } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
+import { detectLockedSchoolIdentityTampering } from "./school-identity-lock.js";
 import { offloadDataUrlToSupabaseStorage } from "./storage-upload.js";
 import { validateDocumentAttachment } from "./upload-validation.js";
 
@@ -170,6 +171,7 @@ function serializeVervalSchool(school: {
   slug: string;
   kabupatenKota: string | null;
   izinVervalDinas: boolean;
+  penerimaBosp?: boolean;
   totalSiswaDapodik?: number;
   tanggalCutOffDapodik?: Date | string | null;
   alamatSekolah?: string | null;
@@ -183,6 +185,7 @@ function serializeVervalSchool(school: {
     slug: school.slug,
     kabupatenKota: school.kabupatenKota ?? null,
     izinVervalDinas: Boolean(school.izinVervalDinas),
+    penerimaBosp: school.penerimaBosp !== false,
     totalSiswaDapodik: school.totalSiswaDapodik ?? 0,
     tanggalCutOffDapodik: formatIsoDate(school.tanggalCutOffDapodik) ?? defaultCutoffIso(),
     alamatSekolah: school.alamatSekolah ?? null,
@@ -287,6 +290,7 @@ const SISWA_VERVAL_SELECT = {
   catatanVerval: true,
   statusVervalDinas: true,
   catatanDinas: true,
+  calonPenerimaBosp: true,
 } as const;
 
 type SelectedSiswaVerval = Prisma.SiswaGetPayload<{ select: typeof SISWA_VERVAL_SELECT }>;
@@ -335,6 +339,7 @@ function serializeVervalStudent(student: SelectedSiswaVerval, kelasNamaMap: Map<
     catatanVerval: student.catatanVerval ?? null,
     statusVervalDinas,
     catatanDinas: student.catatanDinas ?? null,
+    calonPenerimaBosp: student.calonPenerimaBosp !== false,
     ...completeness,
   };
 }
@@ -514,6 +519,17 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
       return res.status(400).json({ error: "Payload pengaturan sekolah tidak valid." });
     }
     const payload = body as Record<string, unknown>;
+    const existingSchool = await prisma.sekolah.findUnique({
+      where: { id: ctx.sekolahId },
+      select: { nama: true, npsn: true },
+    });
+    if (!existingSchool) {
+      return res.status(404).json({ error: "Sekolah tidak ditemukan." });
+    }
+    const lockError = detectLockedSchoolIdentityTampering(existingSchool, payload);
+    if (lockError) {
+      return res.status(403).json({ error: lockError });
+    }
     const updateData: Prisma.SekolahUpdateInput = {};
 
     if (Object.prototype.hasOwnProperty.call(payload, "kabupatenKota")) {
@@ -527,6 +543,13 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
         return res.status(400).json({ error: "Status izin sinkronisasi Dinas harus bernilai boolean." });
       }
       updateData.izinVervalDinas = payload.izinVervalDinas;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(payload, "penerimaBosp")) {
+      if (typeof payload.penerimaBosp !== "boolean") {
+        return res.status(400).json({ error: "Status penerima BOSP lembaga harus bernilai boolean." });
+      }
+      updateData.penerimaBosp = payload.penerimaBosp;
     }
 
     if (Object.prototype.hasOwnProperty.call(payload, "tanggalCutOffDapodik")) {
@@ -566,6 +589,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
           slug: true,
           kabupatenKota: true,
           izinVervalDinas: true,
+          penerimaBosp: true,
           tanggalCutOffDapodik: true,
           alamatSekolah: true,
           namaKepalaSekolah: true,
@@ -781,6 +805,11 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
     const page = pageValue ? Number(pageValue) : 1;
     const pageSize = limitValue ? Number(limitValue) : 25;
 
+    const bospFilterRaw = typeof req.query.bospFilter === "string" ? req.query.bospFilter.trim().toUpperCase() : "";
+    if (bospFilterRaw && bospFilterRaw !== "CALON" && bospFilterRaw !== "BUKAN") {
+      return res.status(400).json({ error: "Filter status BOSP tidak valid." });
+    }
+
     try {
       const term = searchRaw.replace(/[\\%_]/g, "\\$&");
       const where: Prisma.SiswaWhereInput = {
@@ -788,6 +817,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
         status: "Aktif",
         ...(statusFilter ? { statusVerval: { in: vervalStatusFilterValues(statusFilter) } } : {}),
         ...(statusDinasFilter ? { statusVervalDinas: statusDinasFilter } : {}),
+        ...(bospFilterRaw === "CALON" ? { calonPenerimaBosp: true } : bospFilterRaw === "BUKAN" ? { calonPenerimaBosp: false } : {}),
         ...(kelasIdFilter === "belum" ? { kelasId: null } : kelasIdFilter ? { kelasId: kelasIdFilter } : {}),
         ...(tanpaBerkasOnly
           ? {
@@ -820,6 +850,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
             slug: true,
             kabupatenKota: true,
             izinVervalDinas: true,
+            penerimaBosp: true,
             tanggalCutOffDapodik: true,
             alamatSekolah: true,
             namaKepalaSekolah: true,
@@ -838,6 +869,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
           select: {
             statusVerval: true,
             statusVervalDinas: true,
+            calonPenerimaBosp: true,
             sumberDapodik: true,
             urlKk: true,
             urlAktaKtp: true,
@@ -863,8 +895,13 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
       let sumberDapodikCount = 0;
       let berkasLengkap = 0;
       let belumAdaBerkas = 0;
+      let calonPenerimaBospCount = 0;
+      let bukanPenerimaBospCount = 0;
 
       for (const item of allStatusRows) {
+        if (item.calonPenerimaBosp === false) bukanPenerimaBospCount += 1;
+        else calonPenerimaBospCount += 1;
+
         const normalized = normalizeVervalStatus(item.statusVerval);
         if (normalized === "SIAP_VERVAL") siapVerval += 1;
         else if (normalized === "TERVERIFIKASI_PKBM") terverifikasiPkbm += 1;
@@ -902,6 +939,8 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
         terverifikasiPkbm,
         lolosDinas,
         perluPerbaikanDinas,
+        calonPenerimaBospCount,
+        bukanPenerimaBospCount,
       };
 
       const kelasMap = new Map(kelasList.map((k) => [k.id, k.nama]));
@@ -1087,6 +1126,16 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
       updateData.catatanVerval = parsed.value;
     }
 
+    if (Object.prototype.hasOwnProperty.call(payload, "calonPenerimaBosp")) {
+      if (ctx.role !== "ADMIN") {
+        return res.status(403).json({ error: "Hanya admin/operator PKBM yang dapat menentukan status calon penerima BOSP siswa." });
+      }
+      if (typeof payload.calonPenerimaBosp !== "boolean") {
+        return res.status(400).json({ error: "Status calon penerima BOSP harus bernilai boolean." });
+      }
+      updateData.calonPenerimaBosp = payload.calonPenerimaBosp;
+    }
+
     try {
       const updatedCount = await prisma.siswa.updateMany({
         where: { id: studentId, sekolahId: ctx.sekolahId },
@@ -1124,8 +1173,12 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
     }
     const statusFilterRaw = typeof req.query.statusVerval === "string" ? req.query.statusVerval.trim() : "";
     const kelasIdFilter = typeof req.query.kelasId === "string" ? req.query.kelasId.trim() : "";
+    const bospFilterRaw = typeof req.query.bospFilter === "string" ? req.query.bospFilter.trim().toUpperCase() : "";
     if (statusFilterRaw && !isAcceptedStatusVervalInput(statusFilterRaw)) {
       return res.status(400).json({ error: "Filter status verval tidak valid." });
+    }
+    if (bospFilterRaw && bospFilterRaw !== "CALON" && bospFilterRaw !== "BUKAN") {
+      return res.status(400).json({ error: "Filter status BOSP tidak valid." });
     }
     const statusFilter = statusFilterRaw ? normalizeVervalStatus(statusFilterRaw) : null;
 
@@ -1133,7 +1186,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
       const [school, kelasList, students] = await Promise.all([
         prisma.sekolah.findUnique({
           where: { id: ctx.sekolahId },
-          select: { id: true, nama: true, npsn: true, slug: true, kabupatenKota: true },
+          select: { id: true, nama: true, npsn: true, slug: true, kabupatenKota: true, penerimaBosp: true },
         }),
         prisma.kelas.findMany({
           where: { sekolahId: ctx.sekolahId },
@@ -1145,6 +1198,11 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
             status: "Aktif",
             ...(statusFilter ? { statusVerval: { in: vervalStatusFilterValues(statusFilter) } } : {}),
             ...(kelasIdFilter === "belum" ? { kelasId: null } : kelasIdFilter ? { kelasId: kelasIdFilter } : {}),
+            ...(bospFilterRaw === "CALON"
+              ? { calonPenerimaBosp: true }
+              : bospFilterRaw === "BUKAN"
+                ? { calonPenerimaBosp: false }
+                : {}),
           },
           select: SISWA_VERVAL_SELECT,
           orderBy: [{ nama: "asc" }, { id: "asc" }],
@@ -1167,6 +1225,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
         "Sekolah Asal",
         "No Ijazah",
         "Tanggal Masuk",
+        "Status BOSP",
         "Status Verval",
       ];
 
@@ -1187,6 +1246,7 @@ export function vervalRoutes(resolveContext: (req: Request) => Promise<VervalCon
           "Sekolah Asal": student.sekolahAsal ?? "",
           "No Ijazah": student.nomorIjazahTerakhir ?? "",
           "Tanggal Masuk": formatDmyDate(student.tanggalMasuk),
+          "Status BOSP": student.calonPenerimaBosp === false ? "Bukan Penerima BOSP" : "Calon Penerima BOSP",
           "Status Verval": normalizeVervalStatus(student.statusVerval),
         };
       });

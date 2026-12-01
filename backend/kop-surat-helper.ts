@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { cleanText } from "./school-modules-shared.js";
+import { detectLockedSchoolIdentityTampering, enforceNpsnInKopVisibleFields } from "./school-identity-lock.js";
 
 export type SchoolKopSuratProfile = {
   nama: string;
@@ -128,12 +129,26 @@ export async function saveSchoolKopSurat(
   sekolahId: string,
   body: Record<string, unknown>,
 ): Promise<{ ok: true; kopSurat: SchoolKopSuratProfile } | { ok: false; status: number; error: string }> {
+  const existingSchool = await prisma.sekolah.findUnique({
+    where: { id: sekolahId },
+    select: { nama: true, npsn: true },
+  });
+  if (!existingSchool) {
+    return { ok: false, status: 404, error: "Sekolah tidak ditemukan." };
+  }
+
+  const lockError = detectLockedSchoolIdentityTampering(existingSchool, body);
+  if (lockError) {
+    return { ok: false, status: 403, error: lockError };
+  }
+
   const namaYayasan = cleanText(body.namaYayasan, 200) || null;
   const skIzinOperasional = cleanText(body.skIzinOperasional, 200) || null;
   const aktaNotaris = cleanText(body.aktaNotaris, 250) || null;
   const skKemenkumham = cleanText(body.skKemenkumham, 250) || null;
   const kopStyle: "modern" | "klasik" = body.kopStyle === "klasik" ? "klasik" : "modern";
-  const kopVisibleFields = typeof body.kopVisibleFields === "string" ? cleanText(body.kopVisibleFields, 150) : null;
+  const rawKopVisibleFields = typeof body.kopVisibleFields === "string" ? cleanText(body.kopVisibleFields, 150) : null;
+  const kopVisibleFields = enforceNpsnInKopVisibleFields(rawKopVisibleFields);
   const alamatLengkap = cleanText(body.alamatLengkap, 500) || null;
   const kabupatenKota = cleanText(body.kabupatenKota, 150) || null;
   const provinsi = cleanText(body.provinsi, 150) || null;

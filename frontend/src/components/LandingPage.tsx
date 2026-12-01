@@ -611,19 +611,19 @@ export const LandingPage: React.FC = () => {
           </div>
         </section>
 
-        <section id="profil" className="scroll-mt-24 px-5 py-20 sm:px-8 sm:py-28">
-          <div className="glass-panel mx-auto grid max-w-7xl gap-10 rounded-3xl p-6 sm:p-10 md:grid-cols-[.8fr_1.2fr] md:gap-20">
+        <section id="profil" className="scroll-mt-24 px-5 py-8 sm:px-8 md:py-10">
+          <div className="glass-panel mx-auto grid max-w-7xl gap-6 rounded-3xl p-6 sm:p-10 md:grid-cols-[.8fr_1.2fr] md:gap-8">
             <div>
               <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>Tentang kami</p>
-              <h2 className={`mt-5 max-w-md text-3xl font-semibold leading-tight tracking-tight sm:text-5xl ${palette.heading}`}>
+              <h2 className={`mt-3 max-w-md text-3xl font-semibold leading-tight tracking-tight sm:text-5xl ${palette.heading}`}>
                 Setiap orang berhak punya kesempatan belajar.
               </h2>
             </div>
-            <div className="md:pt-8">
+            <div className="md:pt-2">
               <p className={`max-w-2xl text-base leading-8 ${palette.bodyText}`}>
                 Rasyatech Digital Zenith mengembangkan platform untuk membantu lembaga pendidikan mengelola kegiatan akademik dan mendukung perjalanan belajar di berbagai lingkungan.
               </p>
-              <div className={`mt-8 grid gap-5 border-t pt-7 sm:grid-cols-2 ${palette.divider}`}>
+              <div className={`mt-6 grid gap-5 border-t pt-5 sm:grid-cols-2 ${palette.divider}`}>
                 <div className="flex gap-3">
                   <BookOpen className={`shrink-0 ${palette.featureIcon}`} size={21} />
                   <div>
@@ -647,12 +647,12 @@ export const LandingPage: React.FC = () => {
           </div>
         </section>
 
-        <section id="program" className="scroll-mt-24 px-5 py-20 sm:px-8 sm:py-24">
+        <section id="program" className="scroll-mt-24 px-5 py-8 sm:px-8 md:py-10">
           <div className="mx-auto max-w-7xl">
             <div className="glass-panel flex flex-col justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-end sm:p-10">
               <div>
                 <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>Fitur platform</p>
-                <h2 className={`mt-4 text-3xl font-semibold tracking-tight sm:text-4xl ${palette.heading}`}>
+                <h2 className={`mt-3 text-3xl font-semibold tracking-tight sm:text-4xl ${palette.heading}`}>
                   Dukungan untuk setiap langkah belajar.
                 </h2>
               </div>
@@ -660,7 +660,7 @@ export const LandingPage: React.FC = () => {
                 Layanan administrasi dan pembelajaran tersedia melalui subdomain masing-masing sekolah.
               </p>
             </div>
-            <div className="mt-10 grid gap-4 md:grid-cols-3">
+            <div className="mt-5 grid gap-5 md:grid-cols-3">
               {programs.map((program) => (
                 <article key={program.name} className="glass-panel group rounded-2xl p-7 transition hover:-translate-y-1 hover:shadow-lg">
                   <div className="flex items-center justify-between">
@@ -671,25 +671,25 @@ export const LandingPage: React.FC = () => {
                       {program.number}
                     </span>
                   </div>
-                  <p className={`mt-8 text-xs font-bold uppercase tracking-[0.15em] ${palette.eyebrow}`}>
+                  <p className={`mt-5 text-xs font-bold uppercase tracking-[0.15em] ${palette.eyebrow}`}>
                     {program.level}
                   </p>
                   <h3 className={`mt-2 text-2xl font-semibold ${palette.heading}`}>{program.name}</h3>
-                  <p className={`mt-3 min-h-[72px] text-sm leading-6 ${palette.bodyText}`}>{program.description}</p>
+                  <p className={`mt-2 min-h-[48px] text-sm leading-6 ${palette.bodyText}`}>{program.description}</p>
                 </article>
               ))}
             </div>
           </div>
         </section>
 
-        <section id="paket" className="scroll-mt-24 px-5 py-20 sm:px-8 sm:py-24">
+        <section id="paket" className="scroll-mt-24 px-5 py-8 sm:px-8 md:py-10">
           <div className="mx-auto max-w-7xl">
             <div className="glass-panel flex flex-col justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-end sm:p-10">
               <div>
                 <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>
                   Pilihan paket langganan
                 </p>
-                <h2 className={`mt-4 text-3xl font-semibold tracking-tight sm:text-4xl ${palette.heading}`}>
+                <h2 className={`mt-3 text-3xl font-semibold tracking-tight sm:text-4xl ${palette.heading}`}>
                   Paket sesuai kebutuhan lembaga Anda.
                 </h2>
               </div>
@@ -697,7 +697,7 @@ export const LandingPage: React.FC = () => {
                 Pilih paket langganan untuk memulai pendaftaran lembaga dan aktivasi subdomain sekolah.
               </p>
             </div>
-            <div className="mt-10 grid gap-6 md:grid-cols-3">
+            <div className="mt-5 grid gap-5 md:grid-cols-3">
               {SUBSCRIPTION_PLANS.map((plan) => (
                 <article
                   key={plan.slug}
@@ -720,7 +720,7 @@ export const LandingPage: React.FC = () => {
                     </div>
                     <h3 className={`mt-4 text-2xl font-bold ${palette.heading}`}>{plan.name}</h3>
                     <p className={`mt-2 min-h-[48px] text-sm leading-6 ${palette.bodyText}`}>{plan.tagline}</p>
-                    <div className={`mt-6 border-y py-5 ${palette.divider}`}>
+                    <div className={`mt-4 border-y py-4 ${palette.divider}`}>
                       <div className="flex flex-wrap items-baseline gap-1.5">
                         <span className={`text-3xl font-extrabold tracking-tight tabular-nums sm:text-[2rem] ${palette.heading}`}>
                           {plan.price}
@@ -729,7 +729,7 @@ export const LandingPage: React.FC = () => {
                       </div>
                       <p className={`mt-2 text-xs font-semibold ${palette.planNote}`}>{plan.billingNote}</p>
                     </div>
-                    <ul className={`mt-6 space-y-3 text-sm ${palette.bodyText}`}>
+                    <ul className={`mt-5 space-y-2.5 text-sm ${palette.bodyText}`}>
                       {plan.features.map((feature) => (
                         <li key={feature} className="flex items-start gap-2.5">
                           <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${palette.planCheckWrap}`}>
@@ -740,7 +740,7 @@ export const LandingPage: React.FC = () => {
                       ))}
                     </ul>
                   </div>
-                  <div className="mt-8 space-y-2.5">
+                  <div className="mt-6 space-y-2.5">
                     <Link
                       to={`/daftar?paket=${plan.slug}`}
                       className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-3.5 text-sm font-bold transition ${
@@ -768,7 +768,7 @@ export const LandingPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="glass-panel mt-8 flex flex-col items-start justify-between gap-4 rounded-2xl px-6 py-5 sm:flex-row sm:items-center">
+            <div className="glass-panel mt-5 flex flex-col items-start justify-between gap-4 rounded-2xl px-6 py-5 sm:flex-row sm:items-center">
               <div>
                 <p className={`text-sm font-extrabold ${palette.heading}`}>
                   Butuh konsultasi, demo langsung, atau pemesanan paket lembaga?
@@ -796,16 +796,16 @@ export const LandingPage: React.FC = () => {
           isDark={theme === 'dark'}
         />
 
-        <section id="registrasi" className="scroll-mt-24 px-5 py-20 sm:px-8 sm:py-24">
+        <section id="registrasi" className="scroll-mt-24 px-5 py-8 sm:px-8 md:py-10">
           <div className="glass-panel mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 rounded-3xl p-7 sm:flex-row sm:items-center sm:p-10">
             <div>
               <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>
                 Untuk pengelola lembaga
               </p>
-              <h2 className={`mt-5 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl ${palette.heading}`}>
+              <h2 className={`mt-3 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl ${palette.heading}`}>
                 Bertumbuh bersama dalam pendidikan.
               </h2>
-              <p className={`mt-5 max-w-xl text-sm leading-7 ${palette.bodyText}`}>
+              <p className={`mt-3 max-w-xl text-sm leading-7 ${palette.bodyText}`}>
                 Aktifkan uji coba gratis 14 hari sekarang untuk langsung mencoba portal sekolah, atau daftarkan langganan resmi lembaga Anda.
               </p>
             </div>
@@ -822,7 +822,7 @@ export const LandingPage: React.FC = () => {
         </section>
       </main>
 
-      <footer className="landing-footer px-5 py-10 sm:px-8">
+      <footer className="landing-footer px-5 py-8 sm:px-8">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-5 text-xs sm:flex-row sm:items-center">
           <div className="flex items-center gap-3">
             <BrandLogo alt="Logo SIPUT PKBM" className="h-10 w-10 rounded-xl" />

@@ -527,8 +527,8 @@ function MasterLogin() {
                       type={showRecoveryKey ? "text" : "password"}
                       autoComplete="off"
                       required
-                      minLength={16}
-                      placeholder="Minimal 16 karakter"
+                      minLength={6}
+                      placeholder="Minimal 6 karakter"
                       value={recoveryKey}
                       onChange={(event) => setRecoveryKey(event.target.value)}
                     />

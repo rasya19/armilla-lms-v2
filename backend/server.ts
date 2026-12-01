@@ -822,13 +822,13 @@ app.post("/api/auth/master/reset-password", async (req, res) => {
 
   try {
     if (resetMethod === "recovery_key") {
-      if (typeof recoveryKey !== "string" || recoveryKey.trim().length < 16) {
-        return res.status(400).json({ error: "Kunci pemulihan server tidak valid." });
+      if (typeof recoveryKey !== "string" || recoveryKey.trim().length < 6) {
+        return res.status(400).json({ error: "Kunci pemulihan server tidak valid (minimal 6 karakter)." });
       }
       const { recoveryKeyEnabled } = getMasterRecoveryCapabilities();
       if (!recoveryKeyEnabled) {
         return res.status(503).json({
-          error: "Kunci pemulihan server belum dikonfigurasi (atur MASTER_RECOVERY_KEY atau MASTER_PROVISION_SECRET minimal 16 karakter di environment server).",
+          error: "Kunci pemulihan server belum dikonfigurasi (atur MASTER_RECOVERY_KEY atau MASTER_PROVISION_SECRET minimal 6 karakter di environment server).",
         });
       }
       if (!verifyMasterRecoveryKey(recoveryKey)) {

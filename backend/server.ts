@@ -111,6 +111,84 @@ app.use(
   }),
 );
 app.use("/api/webhooks/payment", express.json({ limit: "64kb" }), paymentWebhookRoutes());
+
+let fallbackVisitors = 0;
+
+function applyPublicStatHeaders(res: express.Response) {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+}
+
+async function readOrIncrementVisitors(increment: boolean): Promise<number> {
+  try {
+    const result = increment
+      ? await pool.query<{ visitors: number | string }>(
+          `INSERT INTO "SiteStat" ("id", "visitors", "updatedAt")
+           VALUES ($1, 1, now())
+           ON CONFLICT ("id") DO UPDATE
+           SET "visitors" = "SiteStat"."visitors" + 1, "updatedAt" = now()
+           RETURNING "visitors"`,
+          ["landing"],
+        )
+      : await pool.query<{ visitors: number | string }>(
+          `SELECT "visitors" FROM "SiteStat" WHERE "id" = $1`,
+          ["landing"],
+        );
+    const rawCount = result.rows[0]?.visitors;
+    const dbCount = typeof rawCount === "number" ? rawCount : typeof rawCount === "string" ? Number(rawCount) : NaN;
+    if (Number.isFinite(dbCount)) {
+      fallbackVisitors = dbCount;
+      return dbCount;
+    }
+    if (!increment && result.rows.length === 0) {
+      return fallbackVisitors;
+    }
+  } catch (error) {
+    console.warn("Statistik pengunjung menggunakan fallback memori:", error instanceof Error ? error.message : "UnknownError");
+  }
+  if (increment) fallbackVisitors += 1;
+  return fallbackVisitors;
+}
+
+async function readTotalSchools(): Promise<number> {
+  try {
+    const schools = await prisma.sekolah.findMany({
+      where: { status: "ACTIVE" },
+      select: { status: true, plan: true, expiresAt: true },
+    });
+    const now = new Date();
+    return schools.filter((school) => tenantAccessible(school, now)).length;
+  } catch (error) {
+    console.warn("Jumlah sekolah menggunakan fallback:", error instanceof Error ? error.message : "UnknownError");
+    return 0;
+  }
+}
+
+app.get("/api/public/stats", async (_req, res) => {
+  applyPublicStatHeaders(res);
+  const [totalVisitors, totalSchools] = await Promise.all([readOrIncrementVisitors(false), readTotalSchools()]);
+  return res.json({ totalVisitors, totalSchools });
+});
+
+app.post("/api/public/stats", async (req, res) => {
+  applyPublicStatHeaders(res);
+  const decision = await checkActionLimit({
+    namespace: "public-stats",
+    subject: `main:${extractRequestIp(req)}`,
+    maxRequests: 30,
+    windowSeconds: 900,
+  });
+  const shouldIncrement = !("retryAfter" in decision);
+  const [totalVisitors, totalSchools] = await Promise.all([
+    readOrIncrementVisitors(shouldIncrement),
+    readTotalSchools(),
+  ]);
+  return res.json({ totalVisitors, totalSchools });
+});
+
 app.use("/api", httpSecurity({ production, origin: production ? productionOrigin(process.env.APP_ORIGIN) : undefined }));
 app.use("/api/verval", express.json({ limit: "20mb" }));
 app.use("/api/sekolah/siswa/import", express.json({ limit: "2mb" }));
@@ -343,54 +421,6 @@ function cookieOptions() {
 }
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
-
-let fallbackVisitors = 0;
-
-async function readOrIncrementVisitors(increment: boolean): Promise<number> {
-  try {
-    const result = increment
-      ? await pool.query<{ visitors: number }>(
-          `INSERT INTO "SiteStat" ("id", "visitors", "updatedAt")
-           VALUES ($1, 1, now())
-           ON CONFLICT ("id") DO UPDATE
-           SET "visitors" = "SiteStat"."visitors" + 1, "updatedAt" = now()
-           RETURNING "visitors"`,
-          ["landing"],
-        )
-      : await pool.query<{ visitors: number }>(
-          `SELECT "visitors" FROM "SiteStat" WHERE "id" = $1`,
-          ["landing"],
-        );
-    const dbCount = result.rows[0]?.visitors;
-    if (typeof dbCount === "number" && Number.isFinite(dbCount)) {
-      fallbackVisitors = dbCount;
-      return dbCount;
-    }
-  } catch (error) {
-    console.warn("Statistik pengunjung menggunakan fallback memori:", error instanceof Error ? error.message : "UnknownError");
-  }
-  if (increment) fallbackVisitors += 1;
-  return fallbackVisitors;
-}
-
-async function readTotalSchools(): Promise<number> {
-  try {
-    return await prisma.sekolah.count();
-  } catch (error) {
-    console.warn("Jumlah sekolah menggunakan fallback:", error instanceof Error ? error.message : "UnknownError");
-    return 0;
-  }
-}
-
-app.get("/api/public/stats", async (_req, res) => {
-  const [totalVisitors, totalSchools] = await Promise.all([readOrIncrementVisitors(false), readTotalSchools()]);
-  return res.json({ totalVisitors, totalSchools });
-});
-
-app.post("/api/public/stats", actionRateLimitMiddleware("public-stats", 30, 900), async (_req, res) => {
-  const [totalVisitors, totalSchools] = await Promise.all([readOrIncrementVisitors(true), readTotalSchools()]);
-  return res.json({ totalVisitors, totalSchools });
-});
 
 app.get("/api/public/tema", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");

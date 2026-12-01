@@ -21,7 +21,15 @@ import {
   saveCachedTenantProfile,
   type LmsAuthCache,
 } from "./authSessionCache";
-import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import {
+  describeFetchError,
+  fetchWithTimeout,
+  isCallerAborted,
+  isTenantBlockedPayload,
+  readApiErrorMessage,
+  TENANT_BLOCKED_EVENT,
+  type TenantBlockedDetail,
+} from "./fetchWithTimeout";
 import { resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { TeacherPortal } from "./TeacherPortal";
 import { StudentPortal } from "./StudentPortal";
@@ -63,8 +71,11 @@ async function post<T = unknown>(url: string, body?: object): Promise<T | null> 
   if (!response.ok) {
     let message = `Permintaan gagal (status ${response.status}).`;
     if (response.headers.get("content-type")?.includes("application/json")) {
-      const data: unknown = await response.json();
-      if (typeof data === "object" && data !== null && "error" in data && typeof data.error === "string") message = data.error;
+      const data: unknown = await response.json().catch(() => null);
+      if (isTenantBlockedPayload(data)) {
+        clearAuthCache("lms");
+      }
+      message = readApiErrorMessage(data, message);
     }
     throw new Error(message);
   }
@@ -103,7 +114,16 @@ export function LmsLogin() {
     const endpoint = hostSlug ? `/api/public/sekolah/${encodeURIComponent(hostSlug)}` : "/api/public/sekolah";
     fetchWithTimeout(endpoint, { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
-        if (!response.ok) return;
+        if (!response.ok) {
+          if (response.headers.get("content-type")?.includes("application/json")) {
+            const errData: unknown = await response.json().catch(() => null);
+            if (isTenantBlockedPayload(errData)) {
+              clearAuthCache("lms");
+              setError(readApiErrorMessage(errData, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."));
+            }
+          }
+          return;
+        }
         const raw: unknown = await response.json();
         const data = unwrapSchoolPayload(raw);
         if (!data) return;
@@ -247,7 +267,10 @@ export function LmsHome() {
       ? { nama: initialCache.nama, peran: initialCache.peran, wajibGantiPassword: Boolean(initialCache.wajibGantiPassword) }
       : null,
   );
-  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">(() => (initialCache ? "ready" : "loading"));
+  // Never render LMS portal optimistically from localStorage when tenant has an expiry date (e.g. trial); always verify against server time first.
+  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">(() =>
+    initialCache && !initialCache.expiresAt ? "ready" : "loading",
+  );
   const [blockedMessage, setBlockedMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -262,96 +285,142 @@ export function LmsHome() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchWithTimeout("/api/auth/lms/session", { signal: controller.signal })
-      .then(async (response) => {
-        if (response.status === 401) {
-          clearAuthCache("lms");
-          setStatus("unauthorized");
-          return;
-        }
-        if (response.status === 403) {
-          const blockedBody = (await response.json().catch(() => null)) as { code?: string; error?: string } | null;
-          if (blockedBody?.code === "TENANT_EXPIRED" || blockedBody?.code === "TENANT_SUSPENDED") {
+    let lastCheckedAt = Date.now();
+
+    const checkSession = () => {
+      void fetchWithTimeout("/api/auth/lms/session", { signal: controller.signal, cache: "no-store" })
+        .then(async (response) => {
+          if (response.status === 401) {
             clearAuthCache("lms");
-            setBlockedMessage(
-              blockedBody.error ||
-                "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses otomatis diblokir.",
-            );
-            setStatus("blocked");
+            setStatus("unauthorized");
             return;
           }
-        }
-        if (!response.ok) throw new Error("Sesi LMS tidak tersedia.");
-        const data: unknown = await response.json();
-        if (
-          typeof data !== "object" ||
-          data === null ||
-          !("nama" in data) ||
-          typeof data.nama !== "string" ||
-          !("peran" in data) ||
-          (data.peran !== "SISWA" && data.peran !== "GURU") ||
-          !("wajibGantiPassword" in data) ||
-          typeof data.wajibGantiPassword !== "boolean"
-        ) {
-          throw new Error("Respons sesi tidak valid.");
-        }
-        const raw = data as Record<string, unknown>;
-        const rawAttendance = raw.presensiHariIni;
-        const presensiHariIni: StudentTodayAttendance | null =
-          rawAttendance && typeof rawAttendance === "object" && !Array.isArray(rawAttendance) && typeof (rawAttendance as Record<string, unknown>).tanggal === "string"
-            ? {
-                tanggal: (rawAttendance as Record<string, unknown>).tanggal as string,
-                status:
-                  (rawAttendance as Record<string, unknown>).status === "HADIR" ||
-                  (rawAttendance as Record<string, unknown>).status === "IZIN" ||
-                  (rawAttendance as Record<string, unknown>).status === "SAKIT" ||
-                  (rawAttendance as Record<string, unknown>).status === "ALPA"
-                    ? ((rawAttendance as Record<string, unknown>).status as StudentTodayAttendance["status"])
-                    : null,
-                keterangan: typeof (rawAttendance as Record<string, unknown>).keterangan === "string" ? ((rawAttendance as Record<string, unknown>).keterangan as string) : null,
-                waktuHadir: typeof (rawAttendance as Record<string, unknown>).waktuHadir === "string" ? ((rawAttendance as Record<string, unknown>).waktuHadir as string) : null,
-              }
-            : null;
-        const nextSession: Session = {
-          nama: data.nama,
-          peran: data.peran,
-          wajibGantiPassword: data.wajibGantiPassword,
-          sekolah: typeof raw.sekolah === "string" ? raw.sekolah : undefined,
-          slug: typeof raw.slug === "string" ? raw.slug : undefined,
-          plan: resolvePlanSlug(typeof raw.plan === "string" ? raw.plan : undefined),
-          expiresAt: typeof raw.expiresAt === "string" ? raw.expiresAt : null,
-          email: typeof raw.email === "string" ? raw.email : null,
-          nuptk: typeof raw.nuptk === "string" ? raw.nuptk : null,
-          telepon: typeof raw.telepon === "string" ? raw.telepon : null,
-          mapelUtama: typeof raw.mapelUtama === "string" ? raw.mapelUtama : null,
-          nisn: typeof raw.nisn === "string" ? raw.nisn : null,
-          kelasId: typeof raw.kelasId === "string" ? raw.kelasId : null,
-          kelasNama: typeof raw.kelasNama === "string" ? raw.kelasNama : null,
-          fotoUrl: typeof raw.fotoUrl === "string" ? raw.fotoUrl : null,
-          presensiHariIni,
-        };
-        setSession(nextSession);
-        saveAuthCache<LmsAuthCache>("lms", {
-          token: initialCache?.token,
-          nama: nextSession.nama,
-          peran: nextSession.peran,
-          wajibGantiPassword: nextSession.wajibGantiPassword,
-          expiresAt: nextSession.expiresAt ?? null,
-          updatedAt: Date.now(),
-        });
-        setStatus("ready");
-      })
-      .catch((failure: unknown) => {
-        if (!isCallerAborted(failure, controller.signal)) {
-          if (!initialCache) {
-            setError(describeFetchError(failure, "Layanan sesi LMS tidak tersedia."));
-            setStatus("error");
-          } else {
-            setError(describeFetchError(failure, "Koneksi ke server LMS lambat."));
+          if (response.status === 403) {
+            const blockedBody = (await response.json().catch(() => null)) as {
+              code?: string;
+              error?: string;
+              message?: string;
+            } | null;
+            if (isTenantBlockedPayload(blockedBody)) {
+              clearAuthCache("lms");
+              setBlockedMessage(
+                readApiErrorMessage(
+                  blockedBody,
+                  "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses otomatis diblokir.",
+                ),
+              );
+              setStatus("blocked");
+              return;
+            }
           }
-        }
-      });
-    return () => controller.abort();
+          if (!response.ok) throw new Error("Sesi LMS tidak tersedia.");
+          const data: unknown = await response.json();
+          if (
+            typeof data !== "object" ||
+            data === null ||
+            !("nama" in data) ||
+            typeof data.nama !== "string" ||
+            !("peran" in data) ||
+            (data.peran !== "SISWA" && data.peran !== "GURU") ||
+            !("wajibGantiPassword" in data) ||
+            typeof data.wajibGantiPassword !== "boolean"
+          ) {
+            throw new Error("Respons sesi tidak valid.");
+          }
+          const raw = data as Record<string, unknown>;
+          const rawAttendance = raw.presensiHariIni;
+          const presensiHariIni: StudentTodayAttendance | null =
+            rawAttendance && typeof rawAttendance === "object" && !Array.isArray(rawAttendance) && typeof (rawAttendance as Record<string, unknown>).tanggal === "string"
+              ? {
+                  tanggal: (rawAttendance as Record<string, unknown>).tanggal as string,
+                  status:
+                    (rawAttendance as Record<string, unknown>).status === "HADIR" ||
+                    (rawAttendance as Record<string, unknown>).status === "IZIN" ||
+                    (rawAttendance as Record<string, unknown>).status === "SAKIT" ||
+                    (rawAttendance as Record<string, unknown>).status === "ALPA"
+                      ? ((rawAttendance as Record<string, unknown>).status as StudentTodayAttendance["status"])
+                      : null,
+                  keterangan: typeof (rawAttendance as Record<string, unknown>).keterangan === "string" ? ((rawAttendance as Record<string, unknown>).keterangan as string) : null,
+                  waktuHadir: typeof (rawAttendance as Record<string, unknown>).waktuHadir === "string" ? ((rawAttendance as Record<string, unknown>).waktuHadir as string) : null,
+                }
+              : null;
+          const nextSession: Session = {
+            nama: data.nama,
+            peran: data.peran,
+            wajibGantiPassword: data.wajibGantiPassword,
+            sekolah: typeof raw.sekolah === "string" ? raw.sekolah : undefined,
+            slug: typeof raw.slug === "string" ? raw.slug : undefined,
+            plan: resolvePlanSlug(typeof raw.plan === "string" ? raw.plan : undefined),
+            expiresAt: typeof raw.expiresAt === "string" ? raw.expiresAt : null,
+            email: typeof raw.email === "string" ? raw.email : null,
+            nuptk: typeof raw.nuptk === "string" ? raw.nuptk : null,
+            telepon: typeof raw.telepon === "string" ? raw.telepon : null,
+            mapelUtama: typeof raw.mapelUtama === "string" ? raw.mapelUtama : null,
+            nisn: typeof raw.nisn === "string" ? raw.nisn : null,
+            kelasId: typeof raw.kelasId === "string" ? raw.kelasId : null,
+            kelasNama: typeof raw.kelasNama === "string" ? raw.kelasNama : null,
+            fotoUrl: typeof raw.fotoUrl === "string" ? raw.fotoUrl : null,
+            presensiHariIni,
+          };
+          setSession(nextSession);
+          saveAuthCache<LmsAuthCache>("lms", {
+            token: initialCache?.token,
+            nama: nextSession.nama,
+            peran: nextSession.peran,
+            wajibGantiPassword: nextSession.wajibGantiPassword,
+            expiresAt: nextSession.expiresAt ?? null,
+            updatedAt: Date.now(),
+          });
+          setStatus("ready");
+        })
+        .catch((failure: unknown) => {
+          if (!isCallerAborted(failure, controller.signal)) {
+            if (!initialCache || initialCache.expiresAt) {
+              setError(describeFetchError(failure, "Layanan sesi LMS tidak tersedia."));
+              setStatus("error");
+            } else {
+              setError(describeFetchError(failure, "Koneksi ke server LMS lambat."));
+            }
+          }
+        });
+    };
+
+    checkSession();
+
+    const maybeRevalidate = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 10_000) return;
+      lastCheckedAt = now;
+      checkSession();
+    };
+
+    const handleTenantBlocked = (event: Event) => {
+      const detail = (event as CustomEvent<TenantBlockedDetail>).detail;
+      clearAuthCache("lms");
+      setBlockedMessage(
+        detail?.message ||
+          "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi.",
+      );
+      setStatus("blocked");
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      lastCheckedAt = Date.now();
+      checkSession();
+    }, 60_000);
+
+    window.addEventListener("focus", maybeRevalidate);
+    document.addEventListener("visibilitychange", maybeRevalidate);
+    window.addEventListener(TENANT_BLOCKED_EVENT, handleTenantBlocked);
+    return () => {
+      controller.abort();
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", maybeRevalidate);
+      document.removeEventListener("visibilitychange", maybeRevalidate);
+      window.removeEventListener(TENANT_BLOCKED_EVENT, handleTenantBlocked);
+    };
   }, []);
 
   async function logout() {

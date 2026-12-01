@@ -29,12 +29,121 @@ export const RESERVED_TRIAL_SLUGS = new Set([
   "static",
 ]);
 
+export const TRIAL_EXPIRED_CODE = "TRIAL_EXPIRED" as const;
+export const TENANT_EXPIRED_CODE = "TENANT_EXPIRED" as const;
+export const TENANT_SUSPENDED_CODE = "TENANT_SUSPENDED" as const;
+
+export type TrialCheckTenant = {
+  status: "ACTIVE" | "SUSPENDED";
+  plan?: string | null;
+  expiresAt?: Date | string | null;
+};
+
+export type TenantTrialBlockReason = "NOT_FOUND" | "SUSPENDED" | "EXPIRED" | null;
+
+export type TenantTrialEvaluation = {
+  accessible: boolean;
+  reason: TenantTrialBlockReason;
+  isTrial: boolean;
+  expiresAt: Date | null;
+};
+
+export type TrialExpiredPayload = {
+  error: typeof TRIAL_EXPIRED_CODE;
+  code: typeof TENANT_EXPIRED_CODE;
+  message: string;
+  expiresAt: string | null;
+};
+
+export type TenantSuspendedPayload = {
+  error: typeof TENANT_SUSPENDED_CODE;
+  code: typeof TENANT_SUSPENDED_CODE;
+  message: string;
+  expiresAt: string | null;
+};
+
+export function isTrialPlan(plan: string | null | undefined): boolean {
+  if (typeof plan !== "string") return false;
+  const normalized = plan.trim().toLowerCase().replace(/[_-]+/g, " ");
+  return /\b(trial|uji\s*coba|coba\s*gratis)\b/.test(normalized);
+}
+
+function parseServerDate(value: Date | string | null | undefined): { valid: boolean; date: Date | null } {
+  if (value == null || value === "") return { valid: true, date: null };
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) return { valid: false, date: null };
+  return { valid: true, date: parsed };
+}
+
 export function calculateTrialEndDate(startDate = new Date(), days = TRIAL_DURATION_DAYS): Date {
   return new Date(startDate.getTime() + days * DAY_MS);
 }
 
-export function isTrialExpired(expiresAt: Date | null | undefined, now = new Date()): boolean {
-  return expiresAt instanceof Date && !Number.isNaN(expiresAt.getTime()) && expiresAt <= now;
+/**
+ * Evaluates tenant access strictly against server time (`now = new Date()`).
+ * - Suspended tenants are always blocked (`SUSPENDED`).
+ * - Any `TRIAL` plan without a valid `expiresAt` date fails closed (`EXPIRED`).
+ * - Any tenant with `expiresAt` <= server `now` (or malformed `expiresAt`) is `EXPIRED`.
+ * - Active paid plans (`ACTIVE`, `basic`, `reguler`, `pro`, `tahunan`) with `expiresAt === null` or future `expiresAt` remain accessible.
+ */
+export function evaluateTenantTrialAccess(
+  tenant: TrialCheckTenant | null | undefined,
+  now: Date = new Date(),
+): TenantTrialEvaluation {
+  if (!tenant) {
+    return { accessible: false, reason: "NOT_FOUND", isTrial: false, expiresAt: null };
+  }
+  const trial = isTrialPlan(tenant.plan);
+  const parsedExpiry = parseServerDate(tenant.expiresAt);
+  if (tenant.status !== "ACTIVE") {
+    return { accessible: false, reason: "SUSPENDED", isTrial: trial, expiresAt: parsedExpiry.date };
+  }
+  if (!parsedExpiry.valid) {
+    return { accessible: false, reason: "EXPIRED", isTrial: trial, expiresAt: null };
+  }
+  if (trial && parsedExpiry.date === null) {
+    return { accessible: false, reason: "EXPIRED", isTrial: true, expiresAt: null };
+  }
+  if (parsedExpiry.date !== null && now.getTime() >= parsedExpiry.date.getTime()) {
+    return { accessible: false, reason: "EXPIRED", isTrial: trial, expiresAt: parsedExpiry.date };
+  }
+  return { accessible: true, reason: null, isTrial: trial, expiresAt: parsedExpiry.date };
+}
+
+export function isTrialExpired(
+  expiresAt: Date | string | null | undefined,
+  now: Date = new Date(),
+  plan?: string | null,
+): boolean {
+  const parsed = parseServerDate(expiresAt);
+  if (!parsed.valid) return true;
+  if (parsed.date === null) return isTrialPlan(plan);
+  return now.getTime() >= parsed.date.getTime();
+}
+
+export function buildTrialExpiredPayload(expiresAt?: Date | string | null): TrialExpiredPayload {
+  const parsed = parseServerDate(expiresAt);
+  const iso = parsed.valid && parsed.date ? parsed.date.toISOString() : null;
+  const message = iso
+    ? `Masa uji coba lembaga telah berakhir pada ${formatIndonesianDateTime(iso)}. Silakan hubungi admin untuk aktivasi.`
+    : "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi.";
+  return {
+    error: TRIAL_EXPIRED_CODE,
+    code: TENANT_EXPIRED_CODE,
+    message,
+    expiresAt: iso,
+  };
+}
+
+export function buildTenantSuspendedPayload(expiresAt?: Date | string | null): TenantSuspendedPayload {
+  const parsed = parseServerDate(expiresAt);
+  const iso = parsed.valid && parsed.date ? parsed.date.toISOString() : null;
+  return {
+    error: TENANT_SUSPENDED_CODE,
+    code: TENANT_SUSPENDED_CODE,
+    message: "Akses lembaga sedang dinonaktifkan oleh pengelola.",
+    expiresAt: iso,
+  };
 }
 
 export function formatIndonesianDateTime(value: Date | string | null | undefined): string {

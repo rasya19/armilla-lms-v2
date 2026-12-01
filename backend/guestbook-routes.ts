@@ -2,7 +2,8 @@ import { Router } from "express";
 import type { Request } from "express";
 import { prisma } from "./db.js";
 import { hasPlanAccess, normalizeTenantPlan } from "./plan-utils.js";
-import { tenantAccessible } from "./tenant-access.js";
+import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
+import { buildTenantSuspendedPayload, buildTrialExpiredPayload } from "./trial-utils.js";
 import { readSchoolKopSurat } from "./kop-surat-helper.js";
 import { cleanText, resolveAuthorizedSchool, type SchoolSessionInfo } from "./school-modules-shared.js";
 
@@ -65,6 +66,13 @@ export function publicGuestbookRoutes() {
           },
         }));
       if (!school || !tenantAccessible(school)) {
+        const reason = tenantBlockReason(school);
+        if (reason === "EXPIRED") {
+          return res.status(403).json(buildTrialExpiredPayload(school?.expiresAt));
+        }
+        if (reason === "SUSPENDED") {
+          return res.status(403).json(buildTenantSuspendedPayload(school?.expiresAt));
+        }
         return res.status(404).json({ error: "Lembaga PKBM tidak ditemukan atau sedang nonaktif." });
       }
       if (!hasPlanAccess(normalizeTenantPlan(school.plan), "reguler")) {
@@ -111,6 +119,13 @@ export function publicGuestbookRoutes() {
           select: { id: true, nama: true, slug: true, plan: true, status: true, expiresAt: true },
         }));
       if (!school || !tenantAccessible(school)) {
+        const reason = tenantBlockReason(school);
+        if (reason === "EXPIRED") {
+          return res.status(403).json(buildTrialExpiredPayload(school?.expiresAt));
+        }
+        if (reason === "SUSPENDED") {
+          return res.status(403).json(buildTenantSuspendedPayload(school?.expiresAt));
+        }
         return res.status(404).json({ error: "Lembaga PKBM tidak ditemukan atau sedang nonaktif." });
       }
       if (!hasPlanAccess(normalizeTenantPlan(school.plan), "reguler")) {

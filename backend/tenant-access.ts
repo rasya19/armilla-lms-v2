@@ -1,17 +1,17 @@
+import { evaluateTenantTrialAccess } from "./trial-utils.js";
+
 export type TenantAccessStatus = {
   status: "ACTIVE" | "SUSPENDED";
-  expiresAt?: Date | null;
+  plan?: string | null;
+  expiresAt?: Date | string | null;
 };
 
 export type TenantBlockReason = "NOT_FOUND" | "SUSPENDED" | "EXPIRED" | null;
 
 export function tenantAccessible(tenant: TenantAccessStatus | null, now = new Date()): boolean {
-  return tenant !== null && tenant.status === "ACTIVE" && (tenant.expiresAt == null || tenant.expiresAt > now);
+  return evaluateTenantTrialAccess(tenant, now).accessible;
 }
 
 export function tenantBlockReason(tenant: TenantAccessStatus | null, now = new Date()): TenantBlockReason {
-  if (!tenant) return "NOT_FOUND";
-  if (tenant.status !== "ACTIVE") return "SUSPENDED";
-  if (tenant.expiresAt != null && tenant.expiresAt <= now) return "EXPIRED";
-  return null;
+  return evaluateTenantTrialAccess(tenant, now).reason;
 }

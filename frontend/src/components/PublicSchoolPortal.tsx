@@ -33,6 +33,7 @@ import { parseSchoolProfile, unwrapSchoolPayload, type SchoolProfile } from "./s
 import { canAccessFeature, type PlanTier } from "../utils/planAccess";
 import { resolvePlanSlug } from "./subscriptionPlans";
 import { normalizeThemeKey, type ThemeKey } from "./TenantThemeProvider";
+import { isTenantBlockedPayload, readApiErrorMessage } from "./fetchWithTimeout";
 
 export const RESERVED_SLUGS = new Set([
   "login",
@@ -503,15 +504,17 @@ function parsePublicProfile(data: unknown): PublicProfile | null {
 
 async function loadProfile(slug: string, signal: AbortSignal): Promise<PublicProfile> {
   if (!slugValid(slug)) throw new Error("Sekolah tidak ditemukan.");
-  const response = await fetch(`/api/public/sekolah/${encodeURIComponent(slug)}`, { signal });
+  const response = await fetch(`/api/public/sekolah/${encodeURIComponent(slug)}`, { signal, cache: "no-store" });
   if (!response.ok) {
-    const errPayload = (await response.json().catch(() => null)) as { code?: string; error?: string } | null;
-    if (errPayload?.code === "TENANT_EXPIRED" && errPayload.error) {
-      throw new Error(errPayload.error);
+    const errPayload = (await response.json().catch(() => null)) as { code?: string; error?: string; message?: string } | null;
+    if (isTenantBlockedPayload(errPayload)) {
+      throw new Error(
+        readApiErrorMessage(errPayload, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."),
+      );
     }
     throw new Error(
-      response.status === 404
-        ? errPayload?.error || "Sekolah tidak ditemukan atau tidak aktif."
+      response.status === 404 || response.status === 403
+        ? readApiErrorMessage(errPayload, "Sekolah tidak ditemukan atau tidak aktif.")
         : "Portal sekolah belum dapat dimuat.",
     );
   }
@@ -847,11 +850,7 @@ function SchoolPortal({ slug }: { slug: string }) {
       });
       const body: unknown = await response.json();
       if (!response.ok) {
-        throw new Error(
-          typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-            ? body.error
-            : "Pendaftaran belum dapat dikirim.",
-        );
+        throw new Error(readApiErrorMessage(body, "Pendaftaran belum dapat dikirim."));
       }
       if (typeof body !== "object" || body === null || !("noDaftar" in body) || typeof body.noDaftar !== "string") {
         throw new Error("Respons tidak valid. Hubungi admin sebelum mengirim ulang.");

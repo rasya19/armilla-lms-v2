@@ -8,7 +8,15 @@ import {
   saveAuthCache,
   type MasterAuthCache,
 } from "./components/authSessionCache";
-import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./components/fetchWithTimeout";
+import {
+  describeFetchError,
+  fetchWithTimeout,
+  isCallerAborted,
+  isTenantBlockedPayload,
+  readApiErrorMessage,
+  TENANT_BLOCKED_EVENT,
+  type TenantBlockedDetail,
+} from "./components/fetchWithTimeout";
 import { formatEndDateId } from "./components/trialDates";
 
 const LandingPage = lazy(() => import("./components/LandingPage").then((m) => ({ default: m.LandingPage })));
@@ -166,18 +174,19 @@ export default function App() {
   const schoolDomain = !!matchedBase && !mainDomain;
   const subdomainSlug = schoolDomain && matchedBase ? hostname.slice(0, -(matchedBase.length + 1)) : "";
   const [status, setStatus] = useState<"ready" | "missing">("ready");
-  const [missingInfo, setMissingInfo] = useState<{ code?: string; error?: string; expiresAt?: string | null } | null>(null);
+  const [missingInfo, setMissingInfo] = useState<{ code?: string; error?: string; message?: string; expiresAt?: string | null } | null>(null);
   const [contextWarning, setContextWarning] = useState("");
 
   useEffect(() => {
     if (!schoolDomain) return;
     const controller = new AbortController();
-    fetchWithTimeout("/api/tenant/context", { signal: controller.signal })
+    fetchWithTimeout("/api/tenant/context", { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
-        if (response.status === 404) {
+        if (response.status === 404 || response.status === 403) {
           const errBody = (await response.json().catch(() => null)) as {
             code?: string;
             error?: string;
+            message?: string;
             expiresAt?: string | null;
           } | null;
           setMissingInfo(errBody);
@@ -209,23 +218,45 @@ export default function App() {
           setContextWarning(describeFetchError(failure, "Koneksi ke server sekolah sedang lambat."));
         }
       });
-    return () => controller.abort();
+
+    const handleTenantBlocked = (event: Event) => {
+      const detail = (event as CustomEvent<TenantBlockedDetail>).detail;
+      if (!detail) return;
+      setMissingInfo({
+        code: detail.code,
+        error: detail.error,
+        message: detail.message,
+        expiresAt: detail.expiresAt,
+      });
+      setStatus("missing");
+    };
+
+    window.addEventListener(TENANT_BLOCKED_EVENT, handleTenantBlocked);
+    return () => {
+      controller.abort();
+      window.removeEventListener(TENANT_BLOCKED_EVENT, handleTenantBlocked);
+    };
   }, [schoolDomain]);
 
   if (status === "missing") {
-    const isExpired = missingInfo?.code === "TENANT_EXPIRED";
+    const isExpired = missingInfo?.code === "TENANT_EXPIRED" || missingInfo?.error === "TRIAL_EXPIRED";
+    const isBlocked = isTenantBlockedPayload(missingInfo);
     return (
       <main className="glass-shell flex min-h-screen items-center justify-center p-6">
         <div className="glass-panel max-w-md rounded-3xl p-7">
           <h1 className="text-2xl font-bold text-slate-900">
-            {isExpired ? "Masa Uji Coba 14 Hari Berakhir" : "Sekolah / Lembaga Tidak Terdaftar (404)"}
+            {isExpired
+              ? "Masa Uji Coba Berakhir"
+              : isBlocked
+                ? "Akses Lembaga Dinonaktifkan"
+                : "Sekolah / Lembaga Tidak Terdaftar (404)"}
           </h1>
           <p className="mt-4 text-sm leading-6 text-slate-700">
             {isExpired
               ? `Akses portal sekolah (${subdomainSlug}.${matchedBase ?? "pkbm.siput.id"}) otomatis diblokir karena masa uji coba / masa aktif telah berakhir${
                   missingInfo?.expiresAt ? ` pada ${formatEndDateId(missingInfo.expiresAt, true)}` : ""
-                }. Hubungi admin Rasyatech untuk mengaktifkan atau memperpanjang paket langganan.`
-              : missingInfo?.error || "Sekolah tidak ditemukan atau tidak aktif."}
+                }. Hubungi admin untuk mengaktifkan atau memperpanjang paket langganan.`
+              : readApiErrorMessage(missingInfo, "Sekolah tidak ditemukan atau tidak aktif.")}
           </p>
           <a className="master-primary mt-5 inline-block rounded-xl px-5 py-2.5 text-sm font-bold" href={`https://${matchedBase ?? "pkbm.siput.id"}`}>
             Kembali ke domain utama

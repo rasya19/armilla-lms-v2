@@ -68,7 +68,15 @@ import {
   saveCachedTenantProfile,
   type SchoolAuthCache,
 } from "./authSessionCache";
-import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import {
+  describeFetchError,
+  fetchWithTimeout,
+  isCallerAborted,
+  isTenantBlockedPayload,
+  readApiErrorMessage,
+  TENANT_BLOCKED_EVENT,
+  type TenantBlockedDetail,
+} from "./fetchWithTimeout";
 import { getPlanBySlug, hasPlanAccess, resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { formatEndDateId, getTrialCountdown } from "./trialDates";
 import {
@@ -538,7 +546,17 @@ export function SchoolLogin() {
     const endpoint = hostSlug ? `/api/public/sekolah/${encodeURIComponent(hostSlug)}` : "/api/public/sekolah";
     fetchWithTimeout(endpoint, { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
-        if (!response.ok) return;
+        if (!response.ok) {
+          if (response.headers.get("content-type")?.includes("application/json")) {
+            const errData: unknown = await response.json().catch(() => null);
+            if (isTenantBlockedPayload(errData)) {
+              clearAuthCache("sekolah");
+              invalidateCache();
+              setError(readApiErrorMessage(errData, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."));
+            }
+          }
+          return;
+        }
         const raw: unknown = await response.json();
         const data = unwrapSchoolPayload(raw);
         if (!data) return;
@@ -586,8 +604,12 @@ export function SchoolLogin() {
       if (!response.ok) {
         let message = "Layanan login sekolah tidak tersedia.";
         if (response.headers.get("content-type")?.includes("application/json")) {
-          const data: unknown = await response.json();
-          if (typeof data === "object" && data !== null && "error" in data && typeof data.error === "string") message = data.error;
+          const data: unknown = await response.json().catch(() => null);
+          if (isTenantBlockedPayload(data)) {
+            clearAuthCache("sekolah");
+            invalidateCache();
+          }
+          message = readApiErrorMessage(data, message);
         }
         throw new Error(message);
       }
@@ -683,7 +705,10 @@ export function SchoolHome() {
   if (fallbackSlug) {
     setCacheScope(fallbackSlug);
   }
-  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">(() => (initialAuth ? "ready" : "loading"));
+  // Never render operational dashboard optimistically from localStorage when tenant has an expiry date (e.g. trial); always verify against server time first.
+  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">(() =>
+    initialAuth && !initialAuth.expiresAt ? "ready" : "loading",
+  );
   const [school, setSchool] = useState(() => initialAuth?.sekolah || formatSlugDisplayName(fallbackSlug));
   const [slug, setSlug] = useState(() => fallbackSlug);
   const [plan, setPlan] = useState<PlanSlug>(() => (initialAuth ? resolvePlanSlug(initialAuth.plan ?? initialAuth.rawPlan ?? null) : "basic"));
@@ -744,15 +769,17 @@ export function SchoolHome() {
         const blockedBody = (await response.json().catch(() => null)) as {
           code?: string;
           error?: string;
+          message?: string;
           expiresAt?: string | null;
         } | null;
-        if (blockedBody?.code === "TENANT_EXPIRED" || blockedBody?.code === "TENANT_SUSPENDED") {
+        if (isTenantBlockedPayload(blockedBody)) {
           clearAuthCache("sekolah");
           invalidateCache();
           setBlockedDetail({
-            error:
-              blockedBody.error ||
+            error: readApiErrorMessage(
+              blockedBody,
               "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses portal diblokir otomatis.",
+            ),
             expiresAt: blockedBody.expiresAt ?? null,
           });
           setStatus("blocked");
@@ -862,12 +889,34 @@ export function SchoolHome() {
       void refreshSessionProfile({ signal: controller.signal });
     };
 
+    const handleTenantBlocked = (event: Event) => {
+      const detail = (event as CustomEvent<TenantBlockedDetail>).detail;
+      clearAuthCache("sekolah");
+      invalidateCache();
+      setBlockedDetail({
+        error:
+          detail?.message ||
+          "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi.",
+        expiresAt: detail?.expiresAt ?? null,
+      });
+      setStatus("blocked");
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      lastCheckedAt = Date.now();
+      void refreshSessionProfile({ signal: controller.signal });
+    }, 60_000);
+
     window.addEventListener("focus", maybeRevalidate);
     document.addEventListener("visibilitychange", maybeRevalidate);
+    window.addEventListener(TENANT_BLOCKED_EVENT, handleTenantBlocked);
     return () => {
       controller.abort();
+      window.clearInterval(intervalId);
       window.removeEventListener("focus", maybeRevalidate);
       document.removeEventListener("visibilitychange", maybeRevalidate);
+      window.removeEventListener(TENANT_BLOCKED_EVENT, handleTenantBlocked);
     };
   }, []);
 

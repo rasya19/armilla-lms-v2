@@ -39,7 +39,13 @@ import { useTenantTheme } from "./TenantThemeProvider";
 import { getCached, invalidateCache, setCached } from "./schoolCache";
 import { getPlanBySlug, SUBSCRIPTION_PLANS, type PlanSlug } from "./subscriptionPlans";
 import { deriveTenantSlugFromHost, saveCachedTenantProfile } from "./authSessionCache";
-import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import {
+  describeFetchError,
+  fetchWithTimeout,
+  isCallerAborted,
+  isTenantBlockedPayload,
+  readApiErrorMessage,
+} from "./fetchWithTimeout";
 
 export function UpgradePlanModal({
   featureName,
@@ -97,7 +103,7 @@ export function UpgradePlanModal({
         message?: string;
       } | null;
       if (!res.ok || !body?.orderId) {
-        throw new Error(body?.error || "Tagihan pembayaran belum dapat dibuat saat ini.");
+        throw new Error(readApiErrorMessage(body, "Tagihan pembayaran belum dapat dibuat saat ini."));
       }
       setCheckoutInfo({
         orderId: body.orderId,
@@ -369,11 +375,15 @@ export function SchoolBulkPlacementView() {
       .then(async (res) => {
         const body: unknown = await res.json();
         if (!res.ok) {
-          throw new Error(
-            typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-              ? body.error
-              : "Data kelas belum dapat dimuat."
-          );
+          if (res.status === 403 && isTenantBlockedPayload(body)) {
+            invalidateCache();
+            if (!controller.signal.aborted) {
+              setData(null);
+              setError(readApiErrorMessage(body, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."));
+            }
+            return;
+          }
+          throw new Error(readApiErrorMessage(body, "Data kelas belum dapat dimuat."));
         }
         if (!isClassData(body)) throw new Error("Respons kelas tidak valid.");
         setCached("/api/sekolah/kelas", body);
@@ -515,11 +525,15 @@ export function SchoolAcademicRecap({
       .then(async (res) => {
         const body: unknown = await res.json();
         if (!res.ok) {
-          throw new Error(
-            typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-              ? body.error
-              : "Rekap akademik belum dapat dimuat."
-          );
+          if (res.status === 403 && isTenantBlockedPayload(body)) {
+            invalidateCache();
+            if (!controller.signal.aborted) {
+              setData(null);
+              setError(readApiErrorMessage(body, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."));
+            }
+            return;
+          }
+          throw new Error(readApiErrorMessage(body, "Rekap akademik belum dapat dimuat."));
         }
         setCached(endpoint, body as RecapData);
         setData(body as RecapData);
@@ -798,7 +812,7 @@ export function SchoolThemeIdentityView({
         message?: string;
         error?: string;
       } | null;
-      if (!res.ok) throw new Error(body?.error || "Gagal memperbarui API Key Gemini lembaga.");
+      if (!res.ok) throw new Error(readApiErrorMessage(body, "Gagal memperbarui API Key Gemini lembaga."));
       if (body?.quota) setAiQuota(body.quota);
       setFallbackKeyInput("");
       setMessage(body?.message || (clear ? "API Key Gemini cadangan dihapus." : "API Key Gemini cadangan disimpan."));
@@ -837,11 +851,14 @@ export function SchoolThemeIdentityView({
       .then(async (res) => {
         const body: unknown = await res.json();
         if (!res.ok) {
-          throw new Error(
-            typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-              ? body.error
-              : "Profil dan identitas sekolah belum dapat dimuat."
-          );
+          if (res.status === 403 && isTenantBlockedPayload(body)) {
+            invalidateCache();
+            if (!controller.signal.aborted) {
+              setError(readApiErrorMessage(body, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."));
+            }
+            return;
+          }
+          throw new Error(readApiErrorMessage(body, "Profil dan identitas sekolah belum dapat dimuat."));
         }
         const data = body as IdentityPayload;
         setCached("/api/sekolah/identitas", data);
@@ -891,11 +908,7 @@ export function SchoolThemeIdentityView({
       });
       const body: unknown = await res.json();
       if (!res.ok) {
-        throw new Error(
-          typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-            ? body.error
-            : "Identitas portal lembaga gagal disimpan."
-        );
+        throw new Error(readApiErrorMessage(body, "Identitas portal lembaga gagal disimpan."));
       }
       invalidateCache(["/api/sekolah/identitas", "/api/sekolah/pengaturan"]);
       setMessage("Identitas portal lembaga berhasil disimpan.");
@@ -953,7 +966,7 @@ export function SchoolThemeIdentityView({
       });
       const body = (await res.json().catch(() => null)) as { kopSurat?: SchoolProfile; message?: string; error?: string } | null;
       if (!res.ok) {
-        throw new Error(body?.error || "Konfigurasi kop surat gagal disimpan.");
+        throw new Error(readApiErrorMessage(body, "Konfigurasi kop surat gagal disimpan."));
       }
       if (body?.kopSurat) {
         setKopForm(body.kopSurat);
@@ -1585,6 +1598,13 @@ export function SchoolThemeIdentityView({
 }
 
 type AdvancedSettingsData = {
+  serverTime?: string;
+  trialStatus?: {
+    isTrial: boolean;
+    expired: boolean;
+    reason: string | null;
+    expiresAt: string | null;
+  };
   sekolah: {
     id: string;
     nama: string;
@@ -1629,15 +1649,19 @@ export function SchoolAdvancedSettingsView({
     const cached = getCached<AdvancedSettingsData>("/api/sekolah/pengaturan");
     if (cached) setData(cached);
     setError("");
-    fetchWithTimeout("/api/sekolah/pengaturan", { signal: controller.signal })
+    fetchWithTimeout("/api/sekolah/pengaturan", { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
-        const body: unknown = await res.json();
+        const body: unknown = await res.json().catch(() => null);
         if (!res.ok) {
-          throw new Error(
-            typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-              ? body.error
-              : "Pengaturan lanjutan belum dapat dimuat."
-          );
+          if (res.status === 403 && isTenantBlockedPayload(body)) {
+            invalidateCache();
+            if (!controller.signal.aborted) {
+              setData(null);
+              setError(readApiErrorMessage(body, "Masa uji coba lembaga telah berakhir. Silakan hubungi admin untuk aktivasi."));
+            }
+            return;
+          }
+          throw new Error(readApiErrorMessage(body, "Pengaturan lanjutan belum dapat dimuat."));
         }
         setCached("/api/sekolah/pengaturan", body as AdvancedSettingsData);
         setData(body as AdvancedSettingsData);
@@ -1721,7 +1745,9 @@ export function SchoolAdvancedSettingsView({
               </div>
               <div className={`flex justify-between gap-4 border-b pb-2 ${isDark ? "border-slate-800" : "border-slate-100"}`}>
                 <dt className={isDark ? "text-slate-400" : "text-slate-600"}>Status Layanan</dt>
-                <dd className={`text-right font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>{data.sekolah.status}</dd>
+                <dd className={`text-right font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                  {data.trialStatus?.isTrial ? `${data.sekolah.status} (Uji Coba)` : data.sekolah.status}
+                </dd>
               </div>
               <div className={`flex justify-between gap-4 border-b pb-2 ${isDark ? "border-slate-800" : "border-slate-100"}`}>
                 <dt className={isDark ? "text-slate-400" : "text-slate-600"}>Masa Aktif Hingga</dt>

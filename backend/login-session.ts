@@ -13,8 +13,8 @@ export async function createLoginSession(account: LoginAccount, expiresAt: Date)
     if (!isLoginAccountUnchanged(account, locked[0])) return false;
     if (account.peran !== "MASTER_ADMIN" && account.peran !== "DINAS") {
       if (!account.sekolahId) return false;
-      const schools = await tx.$queryRaw<{ status: "ACTIVE" | "SUSPENDED"; expiresAt: Date | null }[]>`
-        SELECT "status", "expiresAt" FROM "Sekolah" WHERE "id" = ${account.sekolahId} FOR UPDATE
+      const schools = await tx.$queryRaw<{ status: "ACTIVE" | "SUSPENDED"; plan?: string | null; expiresAt: Date | null }[]>`
+        SELECT "status", "plan", "expiresAt" FROM "Sekolah" WHERE "id" = ${account.sekolahId} FOR UPDATE
       `;
       if (!tenantAccessible(schools[0] ?? null)) return false;
     }

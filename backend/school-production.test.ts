@@ -80,9 +80,9 @@ test("production routes work without an opt-in while enforcing authentication an
   Object.defineProperty(prisma.sesiAkun, "findUnique", {
     configurable: true,
     value: async ({ include }: { include: { akun: { include: { sekolah: { select: object }; siswa?: { select: object } } } } }) => {
-      assert.deepEqual(include.akun.include.sekolah.select, { status: true, expiresAt: true });
+      assert.deepEqual(include.akun.include.sekolah.select, { status: true, plan: true, expiresAt: true });
       if (include.akun.include.siswa) assert.deepEqual(include.akun.include.siswa.select, { sekolahId: true, status: true, kelasId: true });
-      return { revokedAt: null, expiresAt: new Date(Date.now() + 60_000), akun: { ...loginAccount, sekolah: { status: "ACTIVE", expiresAt: null } } };
+      return { revokedAt: null, expiresAt: new Date(Date.now() + 60_000), akun: { ...loginAccount, sekolah: { status: "ACTIVE", plan: "pro", expiresAt: null } } };
     },
   });
   Object.defineProperty(prisma.siswa, "findMany", {
@@ -451,7 +451,7 @@ test("production routes work without an opt-in while enforcing authentication an
     assert.match((await wrongSchool.json()).error, /instansi/);
     assert.equal(sessions, 1);
     schoolStatus = "SUSPENDED";
-    assert.equal((await login()).status, 404);
+    assert.equal((await login()).status, 403);
     assert.equal(sessions, 1);
     schoolStatus = "ACTIVE";
     loginAccount = { ...account, peran: "GURU", guruId: "teacher-id", siswaId: null, guru: { sekolahId: "school-id", status: "Aktif" }, siswa: null, wajibGantiPassword: true };

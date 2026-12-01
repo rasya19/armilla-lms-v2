@@ -31,6 +31,8 @@ import { forwardRegistrationToMaster } from "./master-admin-registration.js";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
 import { tenantHostMiddleware } from "./tenant-host.js";
 import {
+  buildTenantSuspendedPayload,
+  buildTrialExpiredPayload,
   calculateTrialEndDate,
   formatIndonesianDateTime,
   parseTrialSignup,
@@ -126,6 +128,94 @@ app.use("/api", (req, res, next) => {
   }
   if (tenant.kind === "school" && /^\/(?:auth\/(?:master|dinas)|master|dinas|pendaftaran-sekolah)(?:\/|$)/.test(req.path)) {
     return res.status(404).json({ error: "Fitur ini tersedia melalui domain utama." });
+  }
+  return next();
+});
+app.use("/api", async (req, res, next) => {
+  const path = req.path || "/";
+  // Public, platform, Master Admin, Dinas, login, and logout routes are exempt from tenant trial session blocking.
+  if (
+    path === "/health" ||
+    path === "/tenant/context" ||
+    path === "/auth/me" ||
+    path === "/public" ||
+    path.startsWith("/public/") ||
+    path === "/pendaftaran-sekolah" ||
+    path.startsWith("/pendaftaran-sekolah/") ||
+    path === "/internal" ||
+    path.startsWith("/internal/") ||
+    path === "/webhooks" ||
+    path.startsWith("/webhooks/") ||
+    path === "/payment/duitku" ||
+    path.startsWith("/payment/duitku/") ||
+    path === "/buku-tamu/public" ||
+    path.startsWith("/buku-tamu/public/") ||
+    path === "/ppdb" ||
+    path.startsWith("/ppdb/") ||
+    path === "/master" ||
+    path.startsWith("/master/") ||
+    path === "/dinas" ||
+    path.startsWith("/dinas/") ||
+    path === "/auth/master" ||
+    path.startsWith("/auth/master/") ||
+    path === "/auth/dinas" ||
+    path.startsWith("/auth/dinas/") ||
+    path === "/auth/sekolah/login" ||
+    path === "/auth/sekolah/logout" ||
+    path === "/auth/lms/login" ||
+    path === "/auth/lms/logout"
+  ) {
+    return next();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return next();
+
+  const hasSchoolCookie = Boolean(sessionToken(cookieHeader, schoolCookieName));
+  const hasLmsCookie = Boolean(sessionToken(cookieHeader, lmsCookieName));
+  if (!hasSchoolCookie && !hasLmsCookie) return next();
+
+  // Never block Master Admin or Dinas users even if a browser holds an old tenant cookie.
+  if (sessionToken(cookieHeader, cookieName)) {
+    const master = await getSession(req, "MASTER_ADMIN").catch(() => null);
+    if (master) return next();
+  }
+  if (sessionToken(cookieHeader, dinasCookieName)) {
+    const dinas = await getDinasSession(req).catch(() => null);
+    if (dinas) return next();
+  }
+
+  const isLmsRoute = path === "/lms" || path.startsWith("/lms/") || path.startsWith("/auth/lms/");
+  const isSchoolRoute = path === "/sekolah" || path.startsWith("/sekolah/") || path === "/school" || path.startsWith("/school/") || path.startsWith("/auth/sekolah/");
+
+  const checkOrder: Array<"ADMIN" | "LMS"> = isLmsRoute
+    ? (hasLmsCookie ? ["LMS"] : ["ADMIN"])
+    : isSchoolRoute
+      ? (hasSchoolCookie ? ["ADMIN"] : ["LMS"])
+      : [
+          ...(hasSchoolCookie ? (["ADMIN"] as const) : []),
+          ...(hasLmsCookie ? (["LMS"] as const) : []),
+        ];
+
+  let blocked: { reason: "EXPIRED" | "SUSPENDED"; expiresAt: string | null } | null = null;
+  for (const role of checkOrder) {
+    const active = role === "ADMIN"
+      ? await getSession(req, "ADMIN").catch(() => null)
+      : await getLmsSession(req).catch(() => null);
+    if (active) {
+      return next();
+    }
+    const candidate = await inspectExpiredSessionBlock(req, role);
+    if (candidate) {
+      blocked = candidate;
+    }
+  }
+
+  if (blocked) {
+    res.setHeader("Cache-Control", "no-store");
+    if (blocked.reason === "EXPIRED") {
+      return res.status(403).json(buildTrialExpiredPayload(blocked.expiresAt));
+    }
+    return res.status(403).json(buildTenantSuspendedPayload(blocked.expiresAt));
   }
   return next();
 });
@@ -311,18 +401,20 @@ async function handlePublicSchoolLookup(req: express.Request, res: express.Respo
     const school = await resolveSchoolWithSandboxSeed(prisma, slug);
     if (!school || !tenantAccessible(school)) {
       const reason = tenantBlockReason(school);
-      if (reason === "EXPIRED" && school?.expiresAt) {
+      if (reason === "EXPIRED") {
+        const payload = buildTrialExpiredPayload(school?.expiresAt);
         return res.status(404).json({
-          error: `Masa uji coba 14 hari / masa aktif ${school.nama} telah berakhir pada ${formatIndonesianDateTime(school.expiresAt)}. Akses otomatis diblokir.`,
-          code: "TENANT_EXPIRED",
-          nama: school.nama,
-          slug: school.slug,
-          expiresAt: school.expiresAt.toISOString(),
+          ...payload,
+          nama: school?.nama ?? null,
+          slug: school?.slug ?? slug,
         });
+      }
+      if (reason === "SUSPENDED") {
+        return res.status(404).json(buildTenantSuspendedPayload(school?.expiresAt));
       }
       return res.status(404).json({
         error: "Sekolah / Lembaga tidak terdaftar atau tidak aktif.",
-        code: reason === "SUSPENDED" ? "TENANT_SUSPENDED" : "TENANT_NOT_FOUND",
+        code: "TENANT_NOT_FOUND",
       });
     }
     let logoUrl: string | null = null;
@@ -617,7 +709,7 @@ async function getSession(req: express.Request, role: "MASTER_ADMIN" | "ADMIN" =
   const token = sessionToken(req.headers.cookie, role === "ADMIN" ? schoolCookieName : cookieName);
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const tokenHash = createHash("sha256").update(token).digest("hex");
-  const session = await prisma.sesiAkun.findUnique({ where: { tokenHash }, include: { akun: { include: { sekolah: { select: { status: true, expiresAt: true } } } } } });
+  const session = await prisma.sesiAkun.findUnique({ where: { tokenHash }, include: { akun: { include: { sekolah: { select: { status: true, plan: true, expiresAt: true } } } } } });
   if (!session || session.revokedAt || session.expiresAt <= new Date() || !session.akun.aktif || session.akun.peran !== role || (role === "ADMIN" && !session.akun.sekolahId)) return null;
   if (role === "ADMIN" && !tenantAccessible(session.akun.sekolah)) return null;
   if (role === "ADMIN" && req.tenant?.kind === "school" && session.akun.sekolahId !== req.tenant.id) return null;
@@ -776,9 +868,18 @@ async function inspectExpiredSessionBlock(req: express.Request, role: "ADMIN" | 
     const tokenHash = createHash("sha256").update(token).digest("hex");
     const session = await prisma.sesiAkun.findUnique({
       where: { tokenHash },
-      include: { akun: { include: { sekolah: { select: { id: true, status: true, expiresAt: true } } } } },
+      include: { akun: { include: { sekolah: { select: { id: true, status: true, plan: true, expiresAt: true } } } } },
     });
     if (!session || session.revokedAt || session.expiresAt <= new Date() || !session.akun.aktif || !session.akun.sekolahId) {
+      return null;
+    }
+    if (session.akun.peran === "MASTER_ADMIN" || session.akun.peran === "DINAS") {
+      return null;
+    }
+    if (role === "ADMIN" && session.akun.peran !== "ADMIN") {
+      return null;
+    }
+    if (role === "LMS" && session.akun.peran !== "GURU" && session.akun.peran !== "SISWA") {
       return null;
     }
     if (req.tenant?.kind === "school" && session.akun.sekolahId !== req.tenant.id) {
@@ -877,18 +978,11 @@ app.post("/api/auth/sekolah/login", async (req, res) => {
     }
     const loginVal = result.value;
     if (!("token" in loginVal)) {
+      res.setHeader("Cache-Control", "no-store");
       if (loginVal.blockedReason === "EXPIRED") {
-        return res.status(403).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(loginVal.expiresAt)}. Akses otomatis diblokir.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: loginVal.expiresAt,
-        });
+        return res.status(403).json(buildTrialExpiredPayload(loginVal.expiresAt));
       }
-      return res.status(403).json({
-        error: "Akses lembaga sedang dinonaktifkan oleh pengelola.",
-        code: "TENANT_SUSPENDED",
-        expiresAt: loginVal.expiresAt,
-      });
+      return res.status(403).json(buildTenantSuspendedPayload(loginVal.expiresAt));
     }
     loginFailureLimiter.recordSuccess(clientIp, email);
     res.cookie(schoolCookieName, loginVal.token, { ...cookieOptions(), maxAge: sessionDurationMs });
@@ -945,11 +1039,10 @@ app.get("/api/auth/sekolah/session", async (req, res) => {
     if (!profile) {
       const blocked = await inspectExpiredSessionBlock(req, "ADMIN");
       if (blocked?.reason === "EXPIRED") {
-        return res.status(403).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(blocked.expiresAt)}. Akses otomatis diblokir.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: blocked.expiresAt,
-        });
+        return res.status(403).json(buildTrialExpiredPayload(blocked.expiresAt));
+      }
+      if (blocked?.reason === "SUSPENDED") {
+        return res.status(403).json(buildTenantSuspendedPayload(blocked.expiresAt));
       }
       return res.status(401).json({ error: "Sesi tidak valid." });
     }
@@ -967,11 +1060,10 @@ app.get("/api/sekolah/me", async (req, res) => {
     if (!profile) {
       const blocked = await inspectExpiredSessionBlock(req, "ADMIN");
       if (blocked?.reason === "EXPIRED") {
-        return res.status(403).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(blocked.expiresAt)}. Akses otomatis diblokir.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: blocked.expiresAt,
-        });
+        return res.status(403).json(buildTrialExpiredPayload(blocked.expiresAt));
+      }
+      if (blocked?.reason === "SUSPENDED") {
+        return res.status(403).json(buildTenantSuspendedPayload(blocked.expiresAt));
       }
       return res.status(401).json({ error: "Sesi tidak valid." });
     }
@@ -983,6 +1075,7 @@ app.get("/api/sekolah/me", async (req, res) => {
 });
 
 app.get("/api/auth/me", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const adminSession = await getSession(req, "ADMIN");
     if (adminSession) {
@@ -1025,6 +1118,13 @@ app.get("/api/auth/me", async (req, res) => {
         isDeveloper: isDeveloperAccount(dinasSession.email),
       });
     }
+    const blocked = (await inspectExpiredSessionBlock(req, "ADMIN")) ?? (await inspectExpiredSessionBlock(req, "LMS"));
+    if (blocked?.reason === "EXPIRED") {
+      return res.status(403).json(buildTrialExpiredPayload(blocked.expiresAt));
+    }
+    if (blocked?.reason === "SUSPENDED") {
+      return res.status(403).json(buildTenantSuspendedPayload(blocked.expiresAt));
+    }
     return res.status(401).json({ error: "Sesi tidak valid." });
   } catch (error) {
     console.error("Gagal memeriksa profil akun:", error);
@@ -1066,8 +1166,11 @@ app.get("/api/sekolah/dev-sandbox/samples", async (req, res) => {
 
 app.post("/api/auth/sekolah/logout", async (req, res) => {
   try {
-    const session = await getSession(req, "ADMIN");
-    if (session) await prisma.sesiAkun.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+    const token = sessionToken(req.headers.cookie, schoolCookieName);
+    if (token && /^[a-f0-9]{64}$/.test(token)) {
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      await prisma.sesiAkun.updateMany({ where: { tokenHash, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
     res.clearCookie(schoolCookieName, cookieOptions());
     return res.status(204).end();
   } catch (error) {
@@ -1221,7 +1324,7 @@ async function getLmsSession(req: express.Request) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const session = await prisma.sesiAkun.findUnique({
     where: { tokenHash: createHash("sha256").update(token).digest("hex") },
-    include: { akun: { include: { siswa: { select: { sekolahId: true, status: true, kelasId: true } }, guru: { select: { sekolahId: true, status: true } }, sekolah: { select: { status: true, expiresAt: true } } } } },
+    include: { akun: { include: { siswa: { select: { sekolahId: true, status: true, kelasId: true } }, guru: { select: { sekolahId: true, status: true } }, sekolah: { select: { status: true, plan: true, expiresAt: true } } } } },
   });
   if (!session || session.revokedAt || session.expiresAt <= new Date() || !session.akun.aktif || !session.akun.sekolahId) return null;
   if (!tenantAccessible(session.akun.sekolah)) return null;
@@ -1303,7 +1406,7 @@ app.post("/api/auth/lms/login", async (req, res) => {
         const schoolInfo = await prisma.sekolah
           .findUnique({
             where: { id: account.sekolahId },
-            select: { status: true, expiresAt: true },
+            select: { status: true, plan: true, expiresAt: true },
           })
           .catch(() => null);
         const reason = tenantBlockReason(schoolInfo);
@@ -1341,18 +1444,11 @@ app.post("/api/auth/lms/login", async (req, res) => {
     }
     const lmsVal = result.value;
     if (!("token" in lmsVal)) {
+      res.setHeader("Cache-Control", "no-store");
       if (lmsVal.blockedReason === "EXPIRED") {
-        return res.status(403).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(lmsVal.expiresAt)}. Akses otomatis diblokir.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: lmsVal.expiresAt,
-        });
+        return res.status(403).json(buildTrialExpiredPayload(lmsVal.expiresAt));
       }
-      return res.status(403).json({
-        error: "Akses lembaga sedang dinonaktifkan.",
-        code: "TENANT_SUSPENDED",
-        expiresAt: lmsVal.expiresAt,
-      });
+      return res.status(403).json(buildTenantSuspendedPayload(lmsVal.expiresAt));
     }
     loginFailureLimiter.recordSuccess(clientIp, identitas);
 
@@ -1388,16 +1484,16 @@ app.post("/api/auth/lms/login", async (req, res) => {
 });
 
 app.get("/api/auth/lms/session", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const session = await getLmsSession(req);
     if (!session) {
       const blocked = await inspectExpiredSessionBlock(req, "LMS");
       if (blocked?.reason === "EXPIRED") {
-        return res.status(403).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(blocked.expiresAt)}. Akses otomatis diblokir.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: blocked.expiresAt,
-        });
+        return res.status(403).json(buildTrialExpiredPayload(blocked.expiresAt));
+      }
+      if (blocked?.reason === "SUSPENDED") {
+        return res.status(403).json(buildTenantSuspendedPayload(blocked.expiresAt));
       }
       return res.status(401).json({ error: "Sesi tidak valid." });
     }
@@ -1531,8 +1627,11 @@ app.post("/api/auth/lms/ganti-password", async (req, res) => {
 
 app.post("/api/auth/lms/logout", async (req, res) => {
   try {
-    const session = await getLmsSession(req);
-    if (session) await prisma.sesiAkun.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+    const token = sessionToken(req.headers.cookie, lmsCookieName);
+    if (token && /^[a-f0-9]{64}$/.test(token)) {
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      await prisma.sesiAkun.updateMany({ where: { tokenHash, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
     res.clearCookie(lmsCookieName, cookieOptions());
     return res.status(204).end();
   } catch (error) {
@@ -3949,15 +4048,14 @@ app.get("/api/ppdb/:slug", async (req, res) => {
   try {
     const sekolah = req.params.slug === SANDBOX_SLUG
       ? await resolveSchoolWithSandboxSeed(prisma, req.params.slug)
-      : await prisma.sekolah.findUnique({ where: { slug: req.params.slug }, select: { nama: true, status: true, expiresAt: true } });
+      : await prisma.sekolah.findUnique({ where: { slug: req.params.slug }, select: { nama: true, status: true, plan: true, expiresAt: true } });
     if (!sekolah || !tenantAccessible(sekolah)) {
       const reason = tenantBlockReason(sekolah);
-      if (reason === "EXPIRED" && sekolah?.expiresAt) {
-        return res.status(404).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(sekolah.expiresAt)}.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: sekolah.expiresAt.toISOString(),
-        });
+      if (reason === "EXPIRED") {
+        return res.status(404).json(buildTrialExpiredPayload(sekolah?.expiresAt));
+      }
+      if (reason === "SUSPENDED") {
+        return res.status(404).json(buildTenantSuspendedPayload(sekolah?.expiresAt));
       }
       return res.status(404).json({ error: "Sekolah tidak ditemukan atau tidak aktif." });
     }
@@ -3999,15 +4097,14 @@ async function handlePublicPpdbSubmission(req: express.Request, res: express.Res
   try {
     const school = slug === SANDBOX_SLUG
       ? await resolveSchoolWithSandboxSeed(prisma, slug)
-      : await prisma.sekolah.findUnique({ where: { slug }, select: { id: true, status: true, expiresAt: true } });
+      : await prisma.sekolah.findUnique({ where: { slug }, select: { id: true, status: true, plan: true, expiresAt: true } });
     if (!school || !tenantAccessible(school)) {
       const reason = tenantBlockReason(school);
-      if (reason === "EXPIRED" && school?.expiresAt) {
-        return res.status(404).json({
-          error: `Masa uji coba 14 hari / masa aktif lembaga telah berakhir pada ${formatIndonesianDateTime(school.expiresAt)}.`,
-          code: "TENANT_EXPIRED",
-          expiresAt: school.expiresAt.toISOString(),
-        });
+      if (reason === "EXPIRED") {
+        return res.status(404).json(buildTrialExpiredPayload(school?.expiresAt));
+      }
+      if (reason === "SUSPENDED") {
+        return res.status(404).json(buildTenantSuspendedPayload(school?.expiresAt));
       }
       return res.status(404).json({ error: "Sekolah tidak ditemukan atau tidak aktif." });
     }

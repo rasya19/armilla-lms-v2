@@ -1,7 +1,14 @@
 import type { RequestHandler } from "express";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
+import { buildTenantSuspendedPayload, buildTrialExpiredPayload } from "./trial-utils.js";
 
-type Tenant = { id: string; slug: string; status: "ACTIVE" | "SUSPENDED"; expiresAt: Date | null };
+type Tenant = {
+  id: string;
+  slug: string;
+  status: "ACTIVE" | "SUSPENDED";
+  plan?: string | null;
+  expiresAt: Date | null;
+};
 export type HostTenant = { kind: "main" | "local" } | { kind: "school"; id: string; slug: string };
 
 declare global {
@@ -42,6 +49,19 @@ export function tenantHost(host: string | undefined, production: boolean, appOri
   return { kind: "invalid" };
 }
 
+function isPublicLookupPath(path: string): boolean {
+  return (
+    path === "/tenant/context" ||
+    path === "/public/sekolah" ||
+    path.startsWith("/public/sekolah/") ||
+    path.startsWith("/ppdb/")
+  );
+}
+
+function isLogoutBypassPath(path: string): boolean {
+  return path === "/auth/sekolah/logout" || path === "/auth/lms/logout";
+}
+
 export function tenantHostMiddleware(production: boolean, findSchool: (slug: string) => Promise<Tenant | null>, appOrigin?: string): RequestHandler {
   return async (req, res, next) => {
     const host = tenantHost(req.get("host"), production, appOrigin);
@@ -50,17 +70,26 @@ export function tenantHostMiddleware(production: boolean, findSchool: (slug: str
       try {
         const school = await findSchool(host.slug);
         if (!school || !tenantAccessible(school)) {
+          // Allow logout on expired/suspended subdomain so users can cleanly revoke cookies/sessions
+          if (school && isLogoutBypassPath(req.path || "/")) {
+            req.tenant = { kind: "school", id: school.id, slug: school.slug };
+            return next();
+          }
           const reason = tenantBlockReason(school);
-          if (reason === "EXPIRED" && school?.expiresAt) {
-            return res.status(404).json({
-              error: "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses otomatis diblokir.",
-              code: "TENANT_EXPIRED",
-              expiresAt: school.expiresAt.toISOString(),
-            });
+          res.setHeader("Cache-Control", "no-store");
+          if (reason === "EXPIRED") {
+            const payload = buildTrialExpiredPayload(school?.expiresAt ?? null);
+            const statusCode = isPublicLookupPath(req.path || "/") ? 404 : 403;
+            return res.status(statusCode).json(payload);
+          }
+          if (reason === "SUSPENDED") {
+            const payload = buildTenantSuspendedPayload(school?.expiresAt ?? null);
+            const statusCode = isPublicLookupPath(req.path || "/") ? 404 : 403;
+            return res.status(statusCode).json(payload);
           }
           return res.status(404).json({
             error: "Sekolah / Lembaga tidak terdaftar atau tidak aktif.",
-            code: reason === "SUSPENDED" ? "TENANT_SUSPENDED" : "TENANT_NOT_FOUND",
+            code: "TENANT_NOT_FOUND",
           });
         }
         req.tenant = { kind: "school", id: school.id, slug: school.slug };

@@ -7,6 +7,13 @@ import { getGlobalTheme } from "./global-theme.js";
 import { readSchoolKopSurat, saveSchoolKopSurat } from "./kop-surat-helper.js";
 import { getSchoolAiQuotaSummary, saveSchoolFallbackGeminiKey } from "./ai-quota.js";
 import { detectLockedSchoolIdentityTampering } from "./school-identity-lock.js";
+import {
+  buildTenantSuspendedPayload,
+  buildTrialExpiredPayload,
+  evaluateTenantTrialAccess,
+  type TenantSuspendedPayload,
+  type TrialExpiredPayload,
+} from "./trial-utils.js";
 
 import { MAX_IMAGE_BYTES, validateImageAttachment } from "./upload-validation.js";
 
@@ -18,40 +25,62 @@ function isSafeLogoUrl(value: string): boolean {
 export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<string | null>) {
   const router = Router();
 
-  async function resolveSchoolContext(req: Request): Promise<{ sekolahId: string; plan: TenantPlan } | null> {
+  type SchoolGateError = {
+    ok: false;
+    status: number;
+    body: { error: string } | TrialExpiredPayload | TenantSuspendedPayload;
+  };
+
+  type SchoolGateResult =
+    | { ok: true; sekolahId: string; plan: TenantPlan }
+    | SchoolGateError;
+
+  async function resolveSchoolContext(req: Request): Promise<SchoolGateResult> {
     const sekolahId = await schoolForRequest(req);
-    if (!sekolahId) return null;
+    if (!sekolahId) return { ok: false, status: 401, body: { error: "Sesi tidak valid." } };
     const school = await prisma.sekolah.findUnique({
       where: { id: sekolahId },
-      select: { plan: true },
+      select: { plan: true, status: true, expiresAt: true },
     });
+    const access = evaluateTenantTrialAccess(school, new Date());
+    if (!access.accessible) {
+      if (access.reason === "EXPIRED") {
+        return { ok: false, status: 403, body: buildTrialExpiredPayload(access.expiresAt) };
+      }
+      if (access.reason === "SUSPENDED") {
+        return { ok: false, status: 403, body: buildTenantSuspendedPayload(access.expiresAt) };
+      }
+      return { ok: false, status: 401, body: { error: "Sesi tidak valid." } };
+    }
     return {
+      ok: true,
       sekolahId,
       plan: normalizeTenantPlan(school?.plan),
     };
   }
 
-  async function requireSchoolSession(req: Request): Promise<{ ok: true; sekolahId: string; plan: TenantPlan } | { ok: false; status: number; error: string }> {
-    const ctx = await resolveSchoolContext(req);
-    if (!ctx) return { ok: false, status: 401, error: "Sesi tidak valid." };
-    return { ok: true, ...ctx };
+  async function requireSchoolSession(req: Request): Promise<SchoolGateResult> {
+    return resolveSchoolContext(req);
   }
 
-  async function requirePlan(req: Request, required: TenantPlan): Promise<{ ok: true; sekolahId: string; plan: TenantPlan } | { ok: false; status: number; error: string }> {
+  async function requirePlan(req: Request, required: TenantPlan): Promise<SchoolGateResult> {
     const ctx = await resolveSchoolContext(req);
-    if (!ctx) return { ok: false, status: 401, error: "Sesi tidak valid." };
+    if (!ctx.ok) return ctx;
     if (!hasPlanAccess(ctx.plan, required)) {
       const label = required === "pro" ? "Paket Pro" : "Paket Reguler";
-      return { ok: false, status: 403, error: `Fitur ini membutuhkan ${label}. Hubungi pengelola untuk upgrade paket.` };
+      return { ok: false, status: 403, body: { error: `Fitur ini membutuhkan ${label}. Hubungi pengelola untuk upgrade paket.` } };
     }
-    return { ok: true, ...ctx };
+    return ctx;
   }
 
   router.get("/rekap-akademik", async (req, res) => {
     try {
       const scope = typeof req.query.scope === "string" ? req.query.scope.trim().toLowerCase() : "";
       const gate = await requirePlan(req, scope === "presensi" ? "basic" : "reguler");
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
       const { sekolahId } = gate;
 
       const [kelasList, siswaCounts, presensiGroups, tugasAgg, nilaiEntries, totalTugas, totalUjian, totalMateri] = await Promise.all([
@@ -149,7 +178,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
 
   router.patch("/tema", async (req, res) => {
     const auth = await requireSchoolSession(req);
-    if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+    if ("body" in auth) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(auth.status).json(auth.body);
+    }
     return res.status(403).json({
       error: "Tema tampilan platform dikelola secara terpusat oleh Master Admin agar seragam di seluruh paket.",
     });
@@ -158,7 +190,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
   router.get("/identitas", async (req, res) => {
     try {
       const gate = await requireSchoolSession(req);
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
       const school = await prisma.sekolah.findUnique({
         where: { id: gate.sekolahId },
         select: { nama: true, slug: true, npsn: true, themeKey: true },
@@ -221,7 +256,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
   router.get("/kop-surat", async (req, res) => {
     try {
       const gate = await requireSchoolSession(req);
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
       const kopSurat = await readSchoolKopSurat(gate.sekolahId);
       return res.json({ kopSurat });
     } catch (error) {
@@ -233,7 +271,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
   router.put("/kop-surat", async (req, res) => {
     try {
       const gate = await requireSchoolSession(req);
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return res.status(400).json({ error: "Payload kop surat tidak valid." });
@@ -256,7 +297,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
   router.put("/ai-fallback-key", async (req, res) => {
     try {
       const gate = await requireSchoolSession(req);
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
       const rawKey = typeof req.body?.geminiApiKey === "string" ? req.body.geminiApiKey : "";
       const saved = await saveSchoolFallbackGeminiKey(gate.sekolahId, rawKey);
       if (saved.ok === false) {
@@ -280,7 +324,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
   router.patch("/identitas", async (req, res) => {
     try {
       const gate = await requireSchoolSession(req);
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
 
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -359,9 +406,10 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
   });
 
   router.get("/pengaturan", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
       const gate = await requirePlan(req, "pro");
-      if ("error" in gate) return res.status(gate.status).json({ error: gate.error });
+      if ("body" in gate) return res.status(gate.status).json(gate.body);
       const { sekolahId } = gate;
 
       const [school, siswaAktif, siswaDenganAkun, guruAktif, guruDenganAkun, kelasTotal, mapelTotal, tahunAjaranTotal] = await Promise.all([
@@ -390,9 +438,24 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
         prisma.tahunAjaran.count({ where: { sekolahId } }),
       ]);
       if (!school) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
+      const now = new Date();
+      const access = evaluateTenantTrialAccess(school, now);
+      if (!access.accessible) {
+        if (access.reason === "EXPIRED") {
+          return res.status(403).json(buildTrialExpiredPayload(access.expiresAt));
+        }
+        return res.status(403).json(buildTenantSuspendedPayload(access.expiresAt));
+      }
       const resolvedTheme = await getGlobalTheme(prisma, school.themeKey);
 
       return res.json({
+        serverTime: now.toISOString(),
+        trialStatus: {
+          isTrial: access.isTrial,
+          expired: false,
+          reason: access.reason,
+          expiresAt: school.expiresAt ? school.expiresAt.toISOString() : null,
+        },
         sekolah: {
           ...school,
           themeKey: resolvedTheme,

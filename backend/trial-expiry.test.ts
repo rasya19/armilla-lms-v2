@@ -2,10 +2,20 @@ import { strict as assert } from "node:assert";
 import { once } from "node:events";
 import { test } from "node:test";
 import express from "express";
-import { calculateTrialEndDate, DAY_MS, parseTrialSignup, TRIAL_DURATION_DAYS } from "./trial-utils.js";
+import {
+  buildTrialExpiredPayload,
+  calculateTrialEndDate,
+  DAY_MS,
+  evaluateTenantTrialAccess,
+  isTrialExpired,
+  isTrialPlan,
+  parseTrialSignup,
+  TRIAL_DURATION_DAYS,
+  TRIAL_EXPIRED_CODE,
+} from "./trial-utils.js";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
 
-test("trial utilities compute exact 14-day end date, expiry status, and validate trial signups", () => {
+test("trial utilities compute exact 14-day end date, strict server-time expiry status, and fail closed on missing trial expiry", () => {
   const start = new Date("2026-01-01T00:00:00.000Z");
   const end = calculateTrialEndDate(start);
   assert.equal(end.getTime() - start.getTime(), TRIAL_DURATION_DAYS * DAY_MS);
@@ -18,6 +28,25 @@ test("trial utilities compute exact 14-day end date, expiry status, and validate
   assert.equal(tenantBlockReason({ status: "ACTIVE", expiresAt: end }, end), "EXPIRED");
   assert.equal(tenantBlockReason({ status: "SUSPENDED", expiresAt: end }, start), "SUSPENDED");
   assert.equal(tenantBlockReason(null, start), "NOT_FOUND");
+
+  // Strict TRIAL rules: trial plan with null or invalid expiresAt MUST fail closed as EXPIRED
+  assert.equal(isTrialPlan("TRIAL"), true);
+  assert.equal(isTrialPlan("uji_coba"), true);
+  assert.equal(isTrialPlan("pro"), false);
+  assert.equal(evaluateTenantTrialAccess({ status: "ACTIVE", plan: "TRIAL", expiresAt: null }, start).reason, "EXPIRED");
+  assert.equal(evaluateTenantTrialAccess({ status: "ACTIVE", plan: "TRIAL", expiresAt: "invalid-date" }, start).reason, "EXPIRED");
+  assert.equal(isTrialExpired(null, start, "TRIAL"), true);
+  assert.equal(isTrialExpired(null, start, "pro"), false);
+
+  // Active paid plans with null or future expiresAt must remain accessible
+  assert.equal(evaluateTenantTrialAccess({ status: "ACTIVE", plan: "pro", expiresAt: null }, start).accessible, true);
+  assert.equal(evaluateTenantTrialAccess({ status: "ACTIVE", plan: "reguler", expiresAt: end }, start).accessible, true);
+
+  const payload = buildTrialExpiredPayload(end);
+  assert.equal(payload.error, TRIAL_EXPIRED_CODE);
+  assert.equal(payload.code, "TENANT_EXPIRED");
+  assert.ok(payload.message.includes("Masa uji coba"));
+  assert.equal(payload.expiresAt, end.toISOString());
 
   const valid = parseTrialSignup({
     namaSekolah: "PKBM Harapan Baru",
@@ -81,15 +110,16 @@ test("14-day free trial signup provisions school and automatically blocks after 
   };
   type AccountRec = {
     id: string;
-    sekolahId: string;
+    sekolahId: string | null;
     nama: string;
     email: string;
     passwordHash: string;
-    peran: "ADMIN" | "GURU" | "SISWA";
+    peran: "MASTER_ADMIN" | "DINAS" | "ADMIN" | "GURU" | "SISWA";
     aktif: boolean;
     wajibGantiPassword: boolean;
     guruId: string | null;
     siswaId: string | null;
+    wilayahKabupaten?: string | null;
   };
   type SessionRec = {
     tokenHash: string;
@@ -188,16 +218,31 @@ test("14-day free trial signup provisions school and automatically blocks after 
       if (!sess) return null;
       const acct = accountsById.get(sess.akunId);
       if (!acct) return null;
-      const school = schools.get(acct.sekolahId) ?? null;
+      const school = acct.sekolahId ? (schools.get(acct.sekolahId) ?? null) : null;
       return {
         ...sess,
         akun: {
           ...acct,
           guru: acct.peran === "GURU" ? { sekolahId: acct.sekolahId, status: "Aktif" } : null,
           siswa: null,
-          sekolah: school ? { id: school.id, status: school.status, expiresAt: school.expiresAt } : null,
+          sekolah: school ? { id: school.id, status: school.status, plan: school.plan, expiresAt: school.expiresAt } : null,
         },
       };
+    },
+  });
+
+  Object.defineProperty(prisma.sesiAkun, "updateMany", {
+    configurable: true,
+    value: async ({ where, data }: { where: { tokenHash?: string }; data: { revokedAt?: Date } }) => {
+      let count = 0;
+      if (where.tokenHash) {
+        const sess = sessionsByHash.get(where.tokenHash);
+        if (sess && !sess.revokedAt) {
+          sess.revokedAt = data.revokedAt ?? new Date();
+          count = 1;
+        }
+      }
+      return { count };
     },
   });
 
@@ -261,7 +306,7 @@ test("14-day free trial signup provisions school and automatically blocks after 
             return acct ? [{ passwordHash: acct.passwordHash, aktif: acct.aktif, peran: acct.peran, sekolahId: acct.sekolahId }] : [];
           }
           const school = schools.get(idVal);
-          return school ? [{ status: school.status, expiresAt: school.expiresAt }] : [];
+          return school ? [{ status: school.status, plan: school.plan, expiresAt: school.expiresAt }] : [];
         },
         sesiAkun: {
           create: async ({ data }: { data: { akunId: string; tokenHash: string; expiresAt: Date } }) => {
@@ -431,21 +476,115 @@ test("14-day free trial signup provisions school and automatically blocks after 
     const publicExpiredBody = await publicExpired.json() as { code: string };
     assert.equal(publicExpiredBody.code, "TENANT_EXPIRED");
 
-    // Existing admin & LMS cookies must be blocked immediately with 403 TENANT_EXPIRED
-    // Note: tenantHostMiddleware rejects subdomain HTTP calls with 404 before auth, while local dev host reaches session check with 403
+    // Existing admin & LMS cookies must be blocked immediately with 403 { error: "TRIAL_EXPIRED", code: "TENANT_EXPIRED", message }
+    // across session checks AND operational endpoints on both localhost and school subdomain!
     const adminSessionExpired = await fetch(`${base}/api/auth/sekolah/session`, {
       headers: { "x-test-host": "localhost:3000", cookie: adminCookie },
     });
     assert.equal(adminSessionExpired.status, 403);
-    assert.equal((await adminSessionExpired.json() as { code: string }).code, "TENANT_EXPIRED");
+    const adminSessionExpiredBody = await adminSessionExpired.json() as { error: string; code: string; message: string };
+    assert.equal(adminSessionExpiredBody.error, "TRIAL_EXPIRED");
+    assert.equal(adminSessionExpiredBody.code, "TENANT_EXPIRED");
+    assert.ok(adminSessionExpiredBody.message.includes("Masa uji coba"));
 
     const lmsSessionExpired = await fetch(`${base}/api/auth/lms/session`, {
       headers: { "x-test-host": "localhost:3000", cookie: lmsCookie },
     });
     assert.equal(lmsSessionExpired.status, 403);
-    assert.equal((await lmsSessionExpired.json() as { code: string }).code, "TENANT_EXPIRED");
+    const lmsSessionExpiredBody = await lmsSessionExpired.json() as { error: string; code: string; message: string };
+    assert.equal(lmsSessionExpiredBody.error, "TRIAL_EXPIRED");
+    assert.equal(lmsSessionExpiredBody.code, "TENANT_EXPIRED");
 
-    // Login attempts on expired school return 403 TENANT_EXPIRED when credentials match
+    // Operational tenant endpoints with old valid cookies MUST return 403 TRIAL_EXPIRED on both localhost & subdomain
+    const operationalTargets: Array<{ path: string; cookie: string; host: string }> = [
+      { path: "/api/sekolah/ringkasan", cookie: adminCookie, host: "localhost:3000" },
+      { path: "/api/sekolah/pengaturan", cookie: adminCookie, host: "localhost:3000" },
+      { path: "/api/sekolah/identitas", cookie: adminCookie, host: "localhost:3000" },
+      { path: "/api/sekolah/rekap-akademik", cookie: adminCookie, host: trialHost },
+      { path: "/api/verval/siswa", cookie: adminCookie, host: "localhost:3000" },
+      { path: "/api/lms/beranda", cookie: lmsCookie, host: "localhost:3000" },
+      { path: "/api/lms/beranda", cookie: lmsCookie, host: trialHost },
+      { path: "/api/auth/me", cookie: adminCookie, host: "localhost:3000" },
+    ];
+    for (const target of operationalTargets) {
+      const resp = await fetch(`${base}${target.path}`, {
+        headers: { "x-test-host": target.host, cookie: target.cookie },
+      });
+      assert.equal(resp.status, 403, `Expected 403 on ${target.host}${target.path}, got ${resp.status}`);
+      const payload = await resp.json() as { error: string; code: string; message: string };
+      assert.equal(payload.error, "TRIAL_EXPIRED", `Expected TRIAL_EXPIRED on ${target.host}${target.path}`);
+      assert.equal(payload.code, "TENANT_EXPIRED");
+      assert.ok(payload.message.length > 10);
+    }
+
+    // Fail-closed check: TRIAL plan with null expiresAt is ALSO blocked with 403 TRIAL_EXPIRED
+    school.plan = "TRIAL";
+    school.expiresAt = null;
+    const trialNoExpiryRes = await fetch(`${base}/api/sekolah/pengaturan`, {
+      headers: { "x-test-host": "localhost:3000", cookie: adminCookie },
+    });
+    assert.equal(trialNoExpiryRes.status, 403);
+    assert.equal((await trialNoExpiryRes.json() as { error: string }).error, "TRIAL_EXPIRED");
+
+    // Restore past expiry date for login checks
+    school.plan = "pro";
+    school.expiresAt = new Date(Date.now() - 60_000);
+
+    // Master Admin & Dinas sessions must NEVER be blocked even if browser also sends an expired tenant cookie
+    const { createHash } = await import("node:crypto");
+    const masterToken = "a".repeat(64);
+    const dinasToken = "b".repeat(64);
+    const masterAccount: AccountRec = {
+      id: "akun-master-1",
+      sekolahId: null,
+      nama: "Super Admin",
+      email: "master@siput.id",
+      passwordHash: guruHash,
+      peran: "MASTER_ADMIN",
+      aktif: true,
+      wajibGantiPassword: false,
+      guruId: null,
+      siswaId: null,
+    };
+    const dinasAccount: AccountRec = {
+      id: "akun-dinas-1",
+      sekolahId: null,
+      nama: "Admin Dinas",
+      email: "dinas@siput.id",
+      passwordHash: guruHash,
+      peran: "DINAS",
+      aktif: true,
+      wajibGantiPassword: false,
+      guruId: null,
+      siswaId: null,
+      wilayahKabupaten: "Kota Yogyakarta",
+    };
+    accountsById.set(masterAccount.id, masterAccount);
+    accountsById.set(dinasAccount.id, dinasAccount);
+    sessionsByHash.set(createHash("sha256").update(masterToken).digest("hex"), {
+      tokenHash: createHash("sha256").update(masterToken).digest("hex"),
+      akunId: masterAccount.id,
+      expiresAt: new Date(Date.now() + 3600_000),
+      revokedAt: null,
+    });
+    sessionsByHash.set(createHash("sha256").update(dinasToken).digest("hex"), {
+      tokenHash: createHash("sha256").update(dinasToken).digest("hex"),
+      akunId: dinasAccount.id,
+      expiresAt: new Date(Date.now() + 3600_000),
+      revokedAt: null,
+    });
+
+    const masterSessionRes = await fetch(`${base}/api/auth/master/session`, {
+      headers: { "x-test-host": mainHost, cookie: `armilla_session=${masterToken}; ${adminCookie}` },
+    });
+    assert.equal(masterSessionRes.status, 200);
+
+    const dinasSessionRes = await fetch(`${base}/api/auth/dinas/session`, {
+      headers: { "x-test-host": mainHost, cookie: `dinas_session=${dinasToken}; ${adminCookie}` },
+    });
+    assert.equal(dinasSessionRes.status, 200);
+
+    // Login attempts on expired school return 403 TRIAL_EXPIRED when credentials match
     const expiredLogin = await fetch(`${base}/api/auth/sekolah/login`, {
       method: "POST",
       headers: {
@@ -457,7 +596,9 @@ test("14-day free trial signup provisions school and automatically blocks after 
       body: JSON.stringify({ email: "admin@trial-pkbm.sch.id", password: "trial-password-123" }),
     });
     assert.equal(expiredLogin.status, 403);
-    assert.equal((await expiredLogin.json() as { code: string }).code, "TENANT_EXPIRED");
+    const expiredLoginBody = await expiredLogin.json() as { error: string; code: string };
+    assert.equal(expiredLoginBody.error, "TRIAL_EXPIRED");
+    assert.equal(expiredLoginBody.code, "TENANT_EXPIRED");
 
     const expiredLmsLogin = await fetch(`${base}/api/auth/lms/login`, {
       method: "POST",
@@ -470,7 +611,116 @@ test("14-day free trial signup provisions school and automatically blocks after 
       body: JSON.stringify({ identitas: "tutor@trial-pkbm.sch.id", password: "guru-password-123", peran: "GURU" }),
     });
     assert.equal(expiredLmsLogin.status, 403);
-    assert.equal((await expiredLmsLogin.json() as { code: string }).code, "TENANT_EXPIRED");
+    const expiredLmsLoginBody = await expiredLmsLogin.json() as { error: string; code: string };
+    assert.equal(expiredLmsLoginBody.error, "TRIAL_EXPIRED");
+    assert.equal(expiredLmsLoginBody.code, "TENANT_EXPIRED");
+
+    // Logout on expired tenant subdomain MUST still work (204) and revoke DB session
+    const schoolLogoutRes = await fetch(`${base}/api/auth/sekolah/logout`, {
+      method: "POST",
+      headers: {
+        "x-test-host": trialHost,
+        origin: `https://${trialHost}`,
+        cookie: adminCookie,
+      },
+    });
+    assert.equal(schoolLogoutRes.status, 204);
+
+    const lmsLogoutRes = await fetch(`${base}/api/auth/lms/logout`, {
+      method: "POST",
+      headers: {
+        "x-test-host": trialHost,
+        origin: `https://${trialHost}`,
+        cookie: lmsCookie,
+      },
+    });
+    assert.equal(lmsLogoutRes.status, 204);
+
+    // After logout, old admin cookie must be revoked (returns 401 instead of 403)
+    const afterLogoutRes = await fetch(`${base}/api/auth/sekolah/session`, {
+      headers: { "x-test-host": "localhost:3000", cookie: adminCookie },
+    });
+    assert.equal(afterLogoutRes.status, 401);
+  } finally {
+    server.close();
+  }
+});
+
+test("standalone schoolTierRoutes enforces server-time trial expiry and allows active paid schools", async () => {
+  process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:5432/test";
+  const { prisma } = await import("./db.js");
+  const { schoolTierRoutes } = await import("./school-tier-routes.js");
+
+  let mockSchool: {
+    id: string;
+    nama: string;
+    slug: string;
+    npsn: string | null;
+    status: "ACTIVE" | "SUSPENDED";
+    plan: string;
+    themeKey: string;
+    expiresAt: Date | null;
+    adminPhone: string | null;
+    kelasStandarDibuat: boolean;
+    createdAt: Date;
+  } = {
+    id: "school-tier-1",
+    nama: "PKBM Tier Test",
+    slug: "pkbm-tier-test",
+    npsn: "P9911223",
+    status: "ACTIVE",
+    plan: "TRIAL",
+    themeKey: "ocean",
+    expiresAt: new Date(Date.now() - 10_000),
+    adminPhone: null,
+    kelasStandarDibuat: false,
+    createdAt: new Date(),
+  };
+
+  Object.defineProperty(prisma.sekolah, "findUnique", {
+    configurable: true,
+    value: async () => mockSchool,
+  });
+  Object.defineProperty(prisma.platformSetting, "findUnique", {
+    configurable: true,
+    value: async () => ({ value: "ocean" }),
+  });
+  Object.defineProperty(prisma.siswa, "count", { configurable: true, value: async () => 12 });
+  Object.defineProperty(prisma.guru, "count", { configurable: true, value: async () => 3 });
+  Object.defineProperty(prisma.kelas, "count", { configurable: true, value: async () => 2 });
+  Object.defineProperty(prisma.mapel, "count", { configurable: true, value: async () => 5 });
+  Object.defineProperty(prisma.tahunAjaran, "count", { configurable: true, value: async () => 1 });
+
+  const tierApp = express();
+  tierApp.use(express.json());
+  tierApp.use("/api/sekolah", schoolTierRoutes(async () => mockSchool.id));
+  const server = tierApp.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}`;
+
+    // Expired trial -> 403 TRIAL_EXPIRED
+    const expiredRes = await fetch(`${base}/api/sekolah/pengaturan`);
+    assert.equal(expiredRes.status, 403);
+    const expiredJson = await expiredRes.json() as { error: string; code: string; message: string };
+    assert.equal(expiredJson.error, "TRIAL_EXPIRED");
+    assert.equal(expiredJson.code, "TENANT_EXPIRED");
+    assert.ok(expiredJson.message.includes("Masa uji coba"));
+
+    // Active paid PRO plan with null expiresAt -> 200 OK with serverTime & trialStatus
+    mockSchool = { ...mockSchool, plan: "pro", expiresAt: null };
+    const activeRes = await fetch(`${base}/api/sekolah/pengaturan`);
+    assert.equal(activeRes.status, 200);
+    const activeJson = await activeRes.json() as {
+      serverTime: string;
+      trialStatus: { isTrial: boolean; expired: boolean };
+    };
+    assert.ok(activeJson.serverTime);
+    assert.equal(activeJson.trialStatus.isTrial, false);
+    assert.equal(activeJson.trialStatus.expired, false);
   } finally {
     server.close();
   }

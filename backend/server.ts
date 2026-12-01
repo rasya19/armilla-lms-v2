@@ -67,6 +67,17 @@ import { cloneMasterContentToSchool } from "./master-content-shared.js";
 import { resolveTeacherScope, type SchoolSessionInfo } from "./school-modules-shared.js";
 import { createLoginFailureLimiter, createPpdbSubmissionLimiter, resolveSafeClientIp } from "./rate-limit.js";
 import { createSecurityGuardMiddleware, globalErrorHandler, type VerifiedActorSession } from "./security-middleware.js";
+import {
+  getMasterRecoveryCapabilities,
+  isSmtpConfigured,
+  isValidEmailFormat,
+  issueMasterResetCode,
+  normalizeMasterEmail,
+  resetMasterAdminPassword,
+  sendMasterResetEmail,
+  verifyAndConsumeMasterResetCode,
+  verifyMasterRecoveryKey,
+} from "./reset-master-password.js";
 
 const app = express();
 export default app;
@@ -690,6 +701,138 @@ app.post("/api/auth/master/login", async (req, res) => {
   } catch (error) {
     console.error("Gagal memproses login master:", error);
     return res.status(503).json({ error: "Layanan login tidak tersedia." });
+  }
+});
+
+app.get("/api/auth/master/recovery-methods", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(getMasterRecoveryCapabilities());
+});
+
+app.post("/api/auth/master/forgot-password", async (req, res) => {
+  const { email } = req.body || {};
+  if (typeof email !== "string" || !isValidEmailFormat(email)) {
+    return res.status(400).json({ error: "Masukkan alamat email Master Admin yang valid." });
+  }
+  const normalizedEmail = normalizeMasterEmail(email);
+  const clientIp = extractRequestIp(req);
+
+  const [ipLimit, emailLimit] = await Promise.all([
+    checkActionLimit({ namespace: "master-forgot-ip", subject: clientIp, maxRequests: 5, windowSeconds: 900 }),
+    checkActionLimit({ namespace: "master-forgot-email", subject: normalizedEmail, maxRequests: 3, windowSeconds: 900 }),
+  ]);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    const retryAfter = Math.max(
+      "retryAfter" in ipLimit ? ipLimit.retryAfter : 0,
+      "retryAfter" in emailLimit ? emailLimit.retryAfter : 0,
+    );
+    res.setHeader("Retry-After", String(Math.max(1, retryAfter)));
+    return res.status(429).json({ error: "Terlalu banyak permintaan pemulihan. Coba lagi beberapa menit lagi." });
+  }
+
+  if (!isSmtpConfigured()) {
+    return res.status(503).json({
+      error: "Layanan pengiriman email (SMTP) belum dikonfigurasi di server. Gunakan tab Kunci Pemulihan Server (ENV) atau jalankan perintah CLI npm run reset:master.",
+      code: "SMTP_NOT_CONFIGURED",
+    });
+  }
+
+  try {
+    const account = await prisma.akun.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true, nama: true, email: true, peran: true, aktif: true },
+    });
+    if (account && account.peran === "MASTER_ADMIN" && account.aktif && account.email) {
+      const { code, expiresAt } = await issueMasterResetCode(prisma, normalizedEmail, account.id);
+      await sendMasterResetEmail({
+        to: account.email,
+        nama: account.nama,
+        code,
+        expiresAt,
+      });
+    }
+    return res.json({
+      message: "Jika email terdaftar sebagai Master Admin aktif, kode pemulihan 8 karakter telah dikirim ke email Anda (berlaku 15 menit).",
+    });
+  } catch (error) {
+    console.error("Gagal mengirim email pemulihan Master Admin:", error instanceof Error ? error.message : "UnknownError");
+    return res.status(503).json({
+      error: "Gagal mengirim email pemulihan. Periksa konfigurasi SMTP server atau gunakan tab Kunci Pemulihan Server.",
+    });
+  }
+});
+
+app.post("/api/auth/master/reset-password", async (req, res) => {
+  const { method, email, code, recoveryKey, newPassword } = req.body || {};
+  if (typeof email !== "string" || !isValidEmailFormat(email)) {
+    return res.status(400).json({ error: "Email Master Admin tidak valid." });
+  }
+  if (typeof newPassword !== "string" || !isValidPasswordLength(newPassword)) {
+    return res.status(400).json({ error: "Kata sandi baru harus terdiri dari 6–1024 karakter." });
+  }
+  const resetMethod = method === "recovery_key" ? "recovery_key" : method === "email_code" ? "email_code" : null;
+  if (!resetMethod) {
+    return res.status(400).json({ error: "Metode pemulihan tidak valid." });
+  }
+
+  const normalizedEmail = normalizeMasterEmail(email);
+  const clientIp = extractRequestIp(req);
+  const [ipLimit, emailLimit] = await Promise.all([
+    checkActionLimit({ namespace: "master-reset-ip", subject: clientIp, maxRequests: 8, windowSeconds: 900 }),
+    checkActionLimit({ namespace: "master-reset-email", subject: normalizedEmail, maxRequests: 5, windowSeconds: 900 }),
+  ]);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    const retryAfter = Math.max(
+      "retryAfter" in ipLimit ? ipLimit.retryAfter : 0,
+      "retryAfter" in emailLimit ? emailLimit.retryAfter : 0,
+    );
+    res.setHeader("Retry-After", String(Math.max(1, retryAfter)));
+    return res.status(429).json({ error: "Terlalu banyak percobaan reset kata sandi. Coba lagi nanti." });
+  }
+
+  try {
+    if (resetMethod === "recovery_key") {
+      if (typeof recoveryKey !== "string" || recoveryKey.trim().length < 16) {
+        return res.status(400).json({ error: "Kunci pemulihan server tidak valid." });
+      }
+      const { recoveryKeyEnabled } = getMasterRecoveryCapabilities();
+      if (!recoveryKeyEnabled) {
+        return res.status(503).json({
+          error: "Kunci pemulihan server belum dikonfigurasi (atur MASTER_RECOVERY_KEY atau MASTER_PROVISION_SECRET minimal 16 karakter di environment server).",
+        });
+      }
+      if (!verifyMasterRecoveryKey(recoveryKey)) {
+        return res.status(401).json({ error: "Kunci pemulihan server atau email tidak valid." });
+      }
+    } else {
+      if (typeof code !== "string" || code.trim().length < 6 || code.trim().length > 32) {
+        return res.status(400).json({ error: "Masukkan kode pemulihan dari email Anda." });
+      }
+      const verification = await verifyAndConsumeMasterResetCode(prisma, normalizedEmail, code);
+      if ("reason" in verification) {
+        const reasonMessage =
+          verification.reason === "EXPIRED"
+            ? "Kode pemulihan sudah kedaluwarsa. Silakan minta kode baru."
+            : verification.reason === "LOCKED"
+              ? "Batas percobaan kode terlampaui. Silakan minta kode pemulihan baru."
+              : "Kode pemulihan tidak valid atau sudah digunakan.";
+        return res.status(401).json({ error: reasonMessage });
+      }
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+    const updated = await resetMasterAdminPassword(prisma, normalizedEmail, passwordHash);
+    if (!updated) {
+      return res.status(401).json({ error: "Akun Master Admin aktif tidak ditemukan untuk email tersebut." });
+    }
+
+    loginFailureLimiter.recordSuccess(loginIp(req), normalizedEmail);
+    return res.json({
+      message: "Kata sandi Master Admin berhasil diperbarui. Semua sesi sebelumnya telah dicabut. Silakan masuk kembali.",
+    });
+  } catch (error) {
+    console.error("Gagal mereset password Master Admin:", error instanceof Error ? error.message : "UnknownError");
+    return res.status(503).json({ error: "Reset kata sandi belum dapat diproses saat ini." });
   }
 });
 

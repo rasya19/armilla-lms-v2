@@ -14,7 +14,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { RoughNotation } from 'react-rough-notation';
 import { BrandLogo } from './BrandLogo';
+import { HeroGrowthLottie, HeroVantaBackground } from './LandingHeroVisuals';
 import { LandingReviewsMarquee } from './LandingReviewsMarquee';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS } from './subscriptionPlans';
@@ -286,10 +288,20 @@ export const LandingPage: React.FC = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [stats, setStats] = useState<PublicStats | null>(null);
   const [theme, setTheme] = useState<ThemeKey>(() => getPreferredTheme('ocean'));
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const masterClicks = useRef(0);
   const navigate = useNavigate();
 
   const palette = LANDING_THEMES[theme];
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setPrefersReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -435,15 +447,29 @@ export const LandingPage: React.FC = () => {
 
       <main>
         <section className="landing-hero relative overflow-hidden">
-          <div aria-hidden="true" className={`pointer-events-none absolute -right-36 -top-56 h-[650px] w-[650px] rounded-full border ${palette.ringBorder}`} />
-          <div aria-hidden="true" className={`pointer-events-none absolute -right-16 top-4 h-[450px] w-[450px] rounded-full border ${palette.ringBorder}`} />
-          <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-5 pb-16 pt-14 sm:px-8 md:pb-20 md:pt-20 lg:grid-cols-[1.05fr_.95fr] lg:gap-20">
+          <HeroVantaBackground theme={theme} />
+          <div aria-hidden="true" className={`pointer-events-none absolute -right-36 -top-56 z-[1] h-[650px] w-[650px] rounded-full border ${palette.ringBorder}`} />
+          <div aria-hidden="true" className={`pointer-events-none absolute -right-16 top-4 z-[1] h-[450px] w-[450px] rounded-full border ${palette.ringBorder}`} />
+          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-14 px-5 pb-16 pt-14 sm:px-8 md:pb-20 md:pt-20 lg:grid-cols-[1.05fr_.95fr] lg:gap-20">
             <div className="glass-panel rounded-3xl p-6 sm:p-10">
               <span className={`inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.22em] ${palette.eyebrow}`}>
                 <span className={`h-px w-8 ${palette.eyebrowLine}`} /> Pendidikan untuk semua
               </span>
               <h1 className={`mt-7 max-w-2xl text-4xl font-semibold leading-[1.1] tracking-[-0.04em] sm:text-6xl lg:text-[4.3rem] ${palette.heading}`}>
-                Ruang digital untuk pendidikan yang terus bertumbuh.
+                Ruang digital untuk pendidikan yang{' '}
+                <RoughNotation
+                  type="underline"
+                  show
+                  animate={!prefersReducedMotion}
+                  color="#f59e0b"
+                  strokeWidth={3.5}
+                  padding={[0, 2]}
+                  animationDelay={350}
+                  animationDuration={900}
+                  multiline
+                >
+                  terus bertumbuh.
+                </RoughNotation>
               </h1>
               <p className={`mt-6 max-w-xl text-base leading-8 sm:text-lg ${palette.bodyText}`}>
                 Platform pendidikan untuk membantu berbagai lembaga mengelola administrasi dan kegiatan belajar dalam satu tempat.
@@ -498,10 +524,15 @@ export const LandingPage: React.FC = () => {
                   <div className={`absolute inset-0 ${palette.heroArtGradient}`} />
                   <div className={`absolute -right-8 -top-20 h-80 w-80 rounded-full border-[40px] ${palette.heroArtCircle}`} />
                   <div className="absolute bottom-0 left-0 right-0 h-40 bg-slate-950/10" />
-                  <div className={`absolute left-7 top-8 text-[10px] font-bold uppercase tracking-[0.22em] ${palette.heroArtCaption}`}>
+                  <div className={`absolute left-7 top-8 z-10 text-[10px] font-bold uppercase tracking-[0.22em] ${palette.heroArtCaption}`}>
                     Ruang untuk bertumbuh
                   </div>
-                  <div className="glass-panel absolute bottom-9 left-7 right-7 rounded-2xl p-5">
+                  <div className="pointer-events-none absolute inset-x-4 top-12 bottom-[114px] z-[5] flex items-center justify-center sm:inset-x-6 sm:top-14 sm:bottom-[124px]">
+                    <div className="h-full max-h-[195px] w-full max-w-[330px]">
+                      <HeroGrowthLottie />
+                    </div>
+                  </div>
+                  <div className="glass-panel absolute bottom-9 left-7 right-7 z-10 rounded-2xl p-5">
                     <div className="flex items-center gap-3">
                       <BrandLogo alt="Logo SIPUT PKBM" className="h-11 w-11 rounded-xl" />
                       <div>
@@ -527,7 +558,7 @@ export const LandingPage: React.FC = () => {
               </div>
             </div>
           </div>
-          <div className="landing-strip border-t">
+          <div className="landing-strip relative z-10 border-t">
             <div className={`mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-5 text-xs font-medium sm:px-8 ${palette.bodyText}`}>
               <span>Teknologi untuk pendidikan yang lebih terhubung.</span>
               <span className={`font-semibold ${palette.stripAccent}`}>Lembaga &nbsp; / &nbsp; Guru &nbsp; / &nbsp; Siswa</span>

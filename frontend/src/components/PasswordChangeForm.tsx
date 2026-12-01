@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { describeFetchError, fetchWithTimeout } from "./fetchWithTimeout";
 
 interface PasswordChangeFormProps {
@@ -25,6 +26,9 @@ export function PasswordChangeForm({
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -71,9 +75,35 @@ export function PasswordChangeForm({
     <h2 className="font-bold">{title}</h2>
     <p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
     <form onSubmit={submit} className="mt-4 space-y-4">
-      {requireCurrentPassword && <label className="block text-sm font-semibold">Password saat ini<input className={inputClassName} type="password" required maxLength={1024} autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>}
-      <label className="block text-sm font-semibold">Password baru<input className={inputClassName} type="password" required minLength={6} maxLength={1024} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-      <label className="block text-sm font-semibold">Konfirmasi password baru<input className={inputClassName} type="password" required minLength={6} maxLength={1024} autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
+      {requireCurrentPassword && (
+        <label className="block text-sm font-semibold">
+          Password saat ini
+          <div className="relative">
+            <input className={`${inputClassName} pr-11`} type={showCurrent ? "text" : "password"} required maxLength={1024} autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+            <button type="button" aria-label={showCurrent ? "Sembunyikan password saat ini" : "Tampilkan password saat ini"} aria-pressed={showCurrent} onClick={() => setShowCurrent((v) => !v)} className="absolute right-0 top-2 bottom-0 flex items-center px-3.5 text-slate-500 hover:text-slate-800">
+              <span aria-hidden="true">{showCurrent ? <EyeOff size={18} /> : <Eye size={18} />}</span>
+            </button>
+          </div>
+        </label>
+      )}
+      <label className="block text-sm font-semibold">
+        Password baru
+        <div className="relative">
+          <input className={`${inputClassName} pr-11`} type={showNew ? "text" : "password"} required minLength={6} maxLength={1024} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          <button type="button" aria-label={showNew ? "Sembunyikan password baru" : "Tampilkan password baru"} aria-pressed={showNew} onClick={() => setShowNew((v) => !v)} className="absolute right-0 top-2 bottom-0 flex items-center px-3.5 text-slate-500 hover:text-slate-800">
+            <span aria-hidden="true">{showNew ? <EyeOff size={18} /> : <Eye size={18} />}</span>
+          </button>
+        </div>
+      </label>
+      <label className="block text-sm font-semibold">
+        Konfirmasi password baru
+        <div className="relative">
+          <input className={`${inputClassName} pr-11`} type={showConfirm ? "text" : "password"} required minLength={6} maxLength={1024} autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
+          <button type="button" aria-label={showConfirm ? "Sembunyikan konfirmasi password" : "Tampilkan konfirmasi password"} aria-pressed={showConfirm} onClick={() => setShowConfirm((v) => !v)} className="absolute right-0 top-2 bottom-0 flex items-center px-3.5 text-slate-500 hover:text-slate-800">
+            <span aria-hidden="true">{showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}</span>
+          </button>
+        </div>
+      </label>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       <button disabled={busy} className={buttonClassName}>{busy ? "Menyimpan..." : "Simpan password"}</button>
     </form>

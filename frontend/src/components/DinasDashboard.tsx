@@ -10,6 +10,7 @@ import {
   Database,
   ExternalLink,
   Eye,
+  EyeOff,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
@@ -806,6 +807,7 @@ export function DinasLogin({ onAuthenticated }: { onAuthenticated?: (nama: strin
   useLockDinasOceanTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
@@ -887,17 +889,31 @@ export function DinasLogin({ onAuthenticated }: { onAuthenticated?: (nama: strin
               className="glass-input mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
             />
           </label>
-          <label className="block text-sm font-bold text-slate-900">
-            Kata sandi
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="glass-input mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-            />
-          </label>
+          <div>
+            <label htmlFor="dinas-login-password" className="block text-sm font-bold text-slate-900">
+              Kata sandi
+            </label>
+            <div className="relative mt-2">
+              <input
+                id="dinas-login-password"
+                type={showPassword ? "text" : "password"}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="glass-input w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-4 pr-11 text-sm font-medium text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((visible) => !visible)}
+                className="absolute inset-y-0 right-0 flex items-center px-3.5 text-slate-500 transition hover:text-slate-800"
+              >
+                <span aria-hidden="true">{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</span>
+              </button>
+            </div>
+          </div>
           {error && (
             <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-800">
               {error}

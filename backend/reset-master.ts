@@ -25,7 +25,22 @@ async function main() {
     throw new Error(`Akun master admin dengan email ${email} tidak ditemukan di database.`);
   }
   if (existing.peran !== "MASTER_ADMIN") {
-    throw new Error(`Akun ${email} memiliki peran ${existing.peran}, bukan MASTER_ADMIN.`);
+    const confirmRl = createInterface({ input: stdin, output: stdout });
+    let answer = "";
+    try {
+      answer = (
+        await confirmRl.question(
+          `Akun ${email} saat ini memiliki peran ${existing.peran}. Ubah menjadi MASTER_ADMIN dan reset kata sandi? (y/N): `,
+        )
+      )
+        .trim()
+        .toLowerCase();
+    } finally {
+      confirmRl.close();
+    }
+    if (answer !== "y" && answer !== "ya") {
+      throw new Error(`Dibatalkan. Akun ${email} tetap memiliki peran ${existing.peran}.`);
+    }
   }
 
   console.log(`Mereset kata sandi akun master untuk ${email}.`);
@@ -44,6 +59,7 @@ async function main() {
       data: {
         passwordHash,
         peran: "MASTER_ADMIN",
+        sekolahId: null,
         aktif: true,
         wajibGantiPassword: false,
       },

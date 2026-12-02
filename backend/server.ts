@@ -64,6 +64,7 @@ import { masterContentRoutes, moduleBulkImportRoutes, schoolMasterContentRoutes 
 import { moduleBankRoutes } from "./module-bank-routes.js";
 import { pdfPreviewProxyHandler } from "./pdf-preview-proxy.js";
 import { schoolNotificationRoutes } from "./school-notifications-routes.js";
+import { masterBillingProxyRoutes } from "./master-billing-sync.js";
 import { cloneMasterContentToSchool } from "./master-content-shared.js";
 import { resolveTeacherScope, type SchoolSessionInfo } from "./school-modules-shared.js";
 import { createLoginFailureLimiter, createPpdbSubmissionLimiter, resolveSafeClientIp } from "./rate-limit.js";
@@ -3551,6 +3552,18 @@ app.get(
   }),
 );
 app.use("/api/module-bank", moduleBankRoutes(resolveAdminOrTeacherSession));
+app.use(
+  "/api/billing",
+  masterBillingProxyRoutes(async (req) => {
+    const session = await getSession(req, "ADMIN");
+    if (!session?.akun.sekolahId) return null;
+    return {
+      sekolahId: session.akun.sekolahId,
+      adminNama: session.akun.nama,
+      adminEmail: session.akun.email ?? null,
+    };
+  }),
+);
 app.use(
   "/api/notifications",
   schoolNotificationRoutes(async (req) => {

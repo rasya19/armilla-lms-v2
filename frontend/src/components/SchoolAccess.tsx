@@ -714,6 +714,13 @@ export function SchoolHome() {
   const [slug, setSlug] = useState(() => fallbackSlug);
   const [plan, setPlan] = useState<PlanSlug>(() => (initialAuth ? resolvePlanSlug(initialAuth.plan ?? initialAuth.rawPlan ?? null) : "basic"));
   const [expiresAt, setExpiresAt] = useState<string | null>(() => initialAuth?.expiresAt ?? null);
+  const [billingSub, setBillingSub] = useState<{
+    status: "trial" | "active" | "expired";
+    expires_at: string | null;
+    days_remaining: number | null;
+    is_expiring_soon: boolean;
+  } | null>(null);
+  const [billingRefreshTick, setBillingRefreshTick] = useState(0);
   const [blockedDetail, setBlockedDetail] = useState<{ error: string; expiresAt?: string | null } | null>(null);
   const [cachedTheme, setCachedTheme] = useState<ThemeKey | undefined>(() =>
     initialAuth?.themeKey && isThemeKey(initialAuth.themeKey) ? initialAuth.themeKey : undefined,
@@ -1064,7 +1071,10 @@ export function SchoolHome() {
         openGroups={openGroups}
         onToggleGroup={toggleGroup}
         refreshingPlan={refreshingPlan}
-        onRefreshPlan={() => void refreshSessionProfile({ manual: true })}
+        onRefreshPlan={() => {
+          void refreshSessionProfile({ manual: true });
+          setBillingRefreshTick((t) => t + 1);
+        }}
         onSelectView={selectView}
         onLogout={logout}
       />
@@ -1073,6 +1083,7 @@ export function SchoolHome() {
         <SchoolPortalHeader
           school={school}
           expiresAt={expiresAt}
+          billingSub={billingSub}
           menuOpen={menuOpen}
           desktopSidebarOpen={desktopSidebarOpen}
           onToggleSidebar={toggleSidebar}
@@ -1225,7 +1236,10 @@ export function SchoolHome() {
         requiredPlan={upgradePrompt.requiredPlan}
         currentPlan={plan}
         refreshing={refreshingPlan}
-        onRefreshPlan={() => void refreshSessionProfile({ manual: true })}
+        onRefreshPlan={() => {
+          void refreshSessionProfile({ manual: true });
+          setBillingRefreshTick((t) => t + 1);
+        }}
         onClose={() => setUpgradePrompt(null)}
       />
     )}
@@ -1521,12 +1535,19 @@ function SchoolSidebar({
 function SchoolPortalHeader({
   school,
   expiresAt,
+  billingSub,
   menuOpen,
   desktopSidebarOpen,
   onToggleSidebar,
 }: {
   school: string;
   expiresAt: string | null;
+  billingSub?: {
+    status: "trial" | "active" | "expired";
+    expires_at: string | null;
+    days_remaining: number | null;
+    is_expiring_soon: boolean;
+  } | null;
   menuOpen: boolean;
   desktopSidebarOpen: boolean;
   onToggleSidebar: () => void;
@@ -1534,7 +1555,17 @@ function SchoolPortalHeader({
   const theme = useTenantTheme();
   const isDark = theme === "dark";
   const palette = SIDEBAR_THEMES[theme] ?? SIDEBAR_THEMES.ocean;
-  const countdown = getTrialCountdown(expiresAt);
+  const effectiveExpiresAt = billingSub?.expires_at ?? expiresAt;
+  const countdown = getTrialCountdown(effectiveExpiresAt);
+  const daysLeftDisplay =
+    typeof billingSub?.days_remaining === "number" ? billingSub.days_remaining : countdown.daysLeft;
+  const resolvedStatus: "trial" | "active" | "expired" =
+    billingSub?.status ??
+    (countdown.hasExpiry && countdown.expired
+      ? "expired"
+      : isTenantTrialStatus({ expiresAt: effectiveExpiresAt })
+        ? "trial"
+        : "active");
   return (
     <header className="dashboard-header sticky top-0 z-30 mx-4 mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3 sm:mx-6 sm:mt-6 sm:px-6">
       <button
@@ -1555,63 +1586,79 @@ function SchoolPortalHeader({
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="sr-only">{school}</h1>
-          {(() => {
-            const isTrial = isTenantTrialStatus({ expiresAt });
-            if (isTrial) {
-              return (
-                <>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
-                      isDark
-                        ? "border-blue-400/45 bg-blue-500/20 text-blue-200"
-                        : "border-blue-300 bg-blue-50 text-blue-700"
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-                    TRIAL (Coba Gratis 14 Hari)
-                  </span>
-                  {countdown.hasExpiry && (
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
-                        isDark
-                          ? "border-blue-400/35 bg-blue-500/15 text-blue-100"
-                          : "border-blue-200 bg-blue-50/80 text-blue-800"
-                      }`}
-                    >
-                      Berakhir {countdown.formattedDate} · Sisa {countdown.daysLeft} hari
-                    </span>
-                  )}
-                </>
-              );
-            }
-            return (
-              <>
+          {resolvedStatus === "expired" ? (
+            <>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  isDark
+                    ? "border-rose-400/45 bg-rose-500/20 text-rose-200"
+                    : "border-rose-300 bg-rose-50 text-rose-700"
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                KEDALUWARSA
+              </span>
+              {countdown.hasExpiry && (
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
                     isDark
-                      ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
-                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      ? "border-rose-400/35 bg-rose-500/15 text-rose-100"
+                      : "border-rose-200 bg-rose-50/80 text-rose-800"
                   }`}
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  Sekolah Aktif
+                  Berakhir {countdown.formattedDate}
                 </span>
-                {countdown.hasExpiry && (
-                  <span
-                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
-                      isDark
-                        ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
-                        : "border-amber-300 bg-amber-50 text-amber-900"
-                    }`}
-                  >
-                    {countdown.expired
-                      ? "Masa Aktif Berakhir"
-                      : `Sisa ${countdown.daysLeft} hari (s.d. ${countdown.formattedDate})`}
-                  </span>
-                )}
-              </>
-            );
-          })()}
+              )}
+            </>
+          ) : resolvedStatus === "trial" ? (
+            <>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  isDark
+                    ? "border-blue-400/45 bg-blue-500/20 text-blue-200"
+                    : "border-blue-300 bg-blue-50 text-blue-700"
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
+                TRIAL
+              </span>
+              {(countdown.hasExpiry || typeof billingSub?.days_remaining === "number") && (
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                    isDark
+                      ? "border-blue-400/35 bg-blue-500/15 text-blue-100"
+                      : "border-blue-200 bg-blue-50/80 text-blue-800"
+                  }`}
+                >
+                  Sisa {daysLeftDisplay} hari{countdown.hasExpiry ? ` (s.d. ${countdown.formattedDate})` : ""}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  isDark
+                    ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                AKTIF
+              </span>
+              {countdown.hasExpiry && (
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                    isDark
+                      ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-100"
+                      : "border-emerald-200 bg-emerald-50/70 text-emerald-800"
+                  }`}
+                >
+                  s.d. {countdown.formattedDate}
+                </span>
+              )}
+            </>
+          )}
         </div>
       </div>
       {isDark ? (

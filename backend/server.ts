@@ -63,6 +63,7 @@ import { tahap2CollabRoutes } from "./collab-asset-routes.js";
 import { masterContentRoutes, moduleBulkImportRoutes, schoolMasterContentRoutes } from "./master-content-routes.js";
 import { moduleBankRoutes } from "./module-bank-routes.js";
 import { pdfPreviewProxyHandler } from "./pdf-preview-proxy.js";
+import { schoolNotificationRoutes } from "./school-notifications-routes.js";
 import { cloneMasterContentToSchool } from "./master-content-shared.js";
 import { resolveTeacherScope, type SchoolSessionInfo } from "./school-modules-shared.js";
 import { createLoginFailureLimiter, createPpdbSubmissionLimiter, resolveSafeClientIp } from "./rate-limit.js";
@@ -3550,6 +3551,40 @@ app.get(
   }),
 );
 app.use("/api/module-bank", moduleBankRoutes(resolveAdminOrTeacherSession));
+app.use(
+  "/api/notifications",
+  schoolNotificationRoutes(async (req) => {
+    const adminOrTeacher = await resolveAdminOrTeacherSession(req);
+    if (adminOrTeacher) {
+      return {
+        sekolahId: adminOrTeacher.sekolahId,
+        peran: adminOrTeacher.peran,
+        nama: adminOrTeacher.nama,
+        userId: adminOrTeacher.guruId ?? null,
+      };
+    }
+    const sandbox = await getDevSandboxLmsContext(req);
+    if (sandbox?.sekolahId && (sandbox.peran === "SISWA" || sandbox.peran === "GURU")) {
+      return {
+        sekolahId: sandbox.sekolahId,
+        peran: sandbox.peran,
+        nama: sandbox.nama,
+        userId: sandbox.siswaId ?? sandbox.guruId ?? null,
+      };
+    }
+    const lmsSession = await getLmsSession(req);
+    const lmsAccount = lmsSession?.akun;
+    if (lmsAccount?.sekolahId && (lmsAccount.peran === "SISWA" || lmsAccount.peran === "GURU")) {
+      return {
+        sekolahId: lmsAccount.sekolahId,
+        peran: lmsAccount.peran,
+        nama: lmsAccount.nama,
+        userId: lmsAccount.siswaId ?? lmsAccount.guruId ?? null,
+      };
+    }
+    return null;
+  }),
+);
 app.use("/api/buku-tamu", publicGuestbookRoutes());
 
 // ==========================================

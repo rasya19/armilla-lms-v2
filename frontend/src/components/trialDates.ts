@@ -62,3 +62,26 @@ export function getTrialCountdown(expiresAt: string | null | undefined, now = ne
     formattedDate: formatEndDateId(end, false),
   };
 }
+
+/**
+ * Determines whether a school tenant is currently in 14-day Free Trial mode
+ * (matching rasyatech-master-admin blue TRIAL badge semantics).
+ */
+export function isTenantTrialStatus(params: {
+  status?: string | null;
+  plan?: string | null;
+  expiresAt?: string | null;
+  now?: Date;
+}): boolean {
+  const statusUpper = (params.status || "").trim().toUpperCase();
+  if (statusUpper === "SUSPENDED") return false;
+  if (statusUpper === "TRIAL") return true;
+  if (
+    typeof params.plan === "string" &&
+    /\b(trial|uji\s*coba|coba\s*gratis)\b/i.test(params.plan.replace(/[_-]+/g, " "))
+  ) {
+    return true;
+  }
+  const countdown = getTrialCountdown(params.expiresAt, params.now);
+  return countdown.hasExpiry && !countdown.expired && countdown.daysLeft <= TRIAL_DURATION_DAYS + 1;
+}

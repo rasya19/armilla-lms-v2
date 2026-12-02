@@ -22,6 +22,7 @@ import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS, getPlanByS
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { sanitizeHttpUrl } from "../utils/safeUrl";
 import { SubscriptionInvoiceModal, type SubscriptionInvoicePayload } from "./SubscriptionInvoiceModal";
+import { isTenantTrialStatus } from "./trialDates";
 
 type SubscriptionHistoryItem = {
   id: string;
@@ -377,9 +378,26 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                 </p>
                 <p className={`mt-1 text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
                   Status:{" "}
-                  <strong className={data.sekolah.status === "ACTIVE" ? "text-emerald-600" : "text-rose-600"}>
-                    {data.sekolah.status}
-                  </strong>
+                  {isTenantTrialStatus({
+                    status: data.sekolah.status,
+                    plan: data.sekolah.plan,
+                    expiresAt: data.sekolah.expiresAt,
+                  }) ? (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                        isDark
+                          ? "border-blue-400/45 bg-blue-500/20 text-blue-200"
+                          : "border-blue-300 bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
+                      TRIAL (Coba Gratis 14 Hari)
+                    </span>
+                  ) : (
+                    <strong className={data.sekolah.status === "ACTIVE" ? "text-emerald-600" : "text-rose-600"}>
+                      {data.sekolah.status}
+                    </strong>
+                  )}
                 </p>
               </div>
 

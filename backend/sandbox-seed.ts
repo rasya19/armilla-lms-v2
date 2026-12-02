@@ -3,7 +3,7 @@ import { hashPassword } from "./password.js";
 import { getGlobalTheme } from "./global-theme.js";
 
 export const SANDBOX_SLUG = "sandbox";
-export const SANDBOX_ADMIN_EMAIL = "ismantoj88@gmail.com";
+export const SANDBOX_ADMIN_EMAIL = "sandbox@siput.id";
 export const SANDBOX_DINAS_EMAIL = "dinas.sandbox@pkbm.siput.id";
 export const SANDBOX_DEMO_PASSWORD = "123456";
 

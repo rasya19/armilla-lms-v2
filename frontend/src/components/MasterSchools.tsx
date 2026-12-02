@@ -6,7 +6,7 @@ import { TableSkeleton } from "./DashboardUI";
 import { getCached, invalidateCache, setCached } from "./schoolCache";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { dispatchTenantThemeChange, isThemeKey, type ThemeKey } from "./TenantThemeProvider";
-import { formatDateInputValue, getTrialCountdown } from "./trialDates";
+import { formatDateInputValue, getTrialCountdown, isTenantTrialStatus } from "./trialDates";
 
 type School = {
   id: string;
@@ -407,6 +407,11 @@ export function MasterSchools() {
                     const busy = syncingId === school.id;
                     const countdown = getTrialCountdown(school.expiresAt);
                     const isSuspended = school.status === "SUSPENDED";
+                    const isTrial = isTenantTrialStatus({
+                      status: school.status,
+                      plan: school.plan,
+                      expiresAt: school.expiresAt,
+                    });
                     return (
                       <tr key={school.id} className="border-b border-[#e6dfd0]">
                         <td data-label="Nama sekolah" className="py-3 pr-4 font-semibold">
@@ -431,14 +436,32 @@ export function MasterSchools() {
                                   <ShieldAlert size={11} aria-hidden="true" />
                                   Kedaluwarsa ({countdown.formattedDate})
                                 </span>
+                              ) : isTrial ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-300 bg-blue-100 px-2.5 py-0.5 text-[11px] font-extrabold text-blue-800">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                                    TRIAL
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-800">
+                                    <CalendarClock size={11} aria-hidden="true" />
+                                    s.d. {countdown.formattedDate} (Sisa {countdown.daysLeft} hari)
+                                  </span>
+                                </div>
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                                  <CalendarClock size={11} aria-hidden="true" />
-                                  s.d. {countdown.formattedDate} ({countdown.daysLeft} hari)
-                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                                    ACTIVE
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                    <CalendarClock size={11} aria-hidden="true" />
+                                    s.d. {countdown.formattedDate} ({countdown.daysLeft} hari)
+                                  </span>
+                                </div>
                               )
                             ) : (
-                              <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
                                 Aktif Penuh
                               </span>
                             )}

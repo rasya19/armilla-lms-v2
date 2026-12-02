@@ -78,7 +78,7 @@ import {
   type TenantBlockedDetail,
 } from "./fetchWithTimeout";
 import { getPlanBySlug, hasPlanAccess, resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
-import { formatEndDateId, getTrialCountdown } from "./trialDates";
+import { formatEndDateId, getTrialCountdown, isTenantTrialStatus } from "./trialDates";
 import {
   CekRaportView,
   ModulKesetaraanView,
@@ -87,6 +87,7 @@ import { SchoolGuestbookView } from "./SchoolGuestbookView";
 import { SchoolMailAgendaView } from "./SchoolMailAgendaView";
 import { SchoolReviewCard } from "./SchoolReviewCard";
 import { SchoolSklView } from "./SchoolSklView";
+import { MandatoryNotificationGate, SchoolNotificationBell } from "./MandatoryNotificationGate";
 import { SchoolTutorAttendanceView } from "./SchoolTutorAttendanceView";
 import {
   CbtBankSoalView,
@@ -1032,7 +1033,13 @@ export function SchoolHome() {
   if (status === "loading") return <PortalSpinner label="Memuat portal sekolah" />;
   if (status !== "ready") return <main className="school-dashboard min-h-screen bg-slate-950 p-8 text-white">{error || "Sesi tidak tersedia. Muat ulang halaman."}</main>;
 
-  return <TenantThemeProvider scope="sekolah" initialTheme={cachedTheme} plan={plan} onRequireUpgrade={openUpgradePrompt}><main className="dashboard-canvas glass-area min-h-screen text-slate-800">
+  return <TenantThemeProvider scope="sekolah" initialTheme={cachedTheme} plan={plan} onRequireUpgrade={openUpgradePrompt}>
+    <MandatoryNotificationGate
+      schoolName={school || "Sekolah"}
+      schoolSlug={deriveTenantSlugFromHost()}
+      role={effectiveRole}
+    />
+    <main className="dashboard-canvas glass-area min-h-screen text-slate-800">
     {isDeveloper && effectiveRole !== "ADMIN" ? (
       <DevSandboxLmsPreview
         role={effectiveRole}
@@ -1548,33 +1555,68 @@ function SchoolPortalHeader({
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="sr-only">{school}</h1>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-              isDark
-                ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
-                : "border-emerald-200 bg-emerald-50 text-emerald-700"
-            }`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Sekolah Aktif
-          </span>
-          {countdown.hasExpiry && (
-            <span
-              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
-                isDark
-                  ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
-                  : "border-amber-300 bg-amber-50 text-amber-900"
-              }`}
-            >
-              {countdown.expired
-                ? "Masa Aktif Berakhir"
-                : `Sisa ${countdown.daysLeft} hari (s.d. ${countdown.formattedDate})`}
-            </span>
-          )}
+          {(() => {
+            const isTrial = isTenantTrialStatus({ expiresAt });
+            if (isTrial) {
+              return (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                      isDark
+                        ? "border-blue-400/45 bg-blue-500/20 text-blue-200"
+                        : "border-blue-300 bg-blue-50 text-blue-700"
+                    }`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
+                    TRIAL (Coba Gratis 14 Hari)
+                  </span>
+                  {countdown.hasExpiry && (
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                        isDark
+                          ? "border-blue-400/35 bg-blue-500/15 text-blue-100"
+                          : "border-blue-200 bg-blue-50/80 text-blue-800"
+                      }`}
+                    >
+                      Berakhir {countdown.formattedDate} · Sisa {countdown.daysLeft} hari
+                    </span>
+                  )}
+                </>
+              );
+            }
+            return (
+              <>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    isDark
+                      ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  }`}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  Sekolah Aktif
+                </span>
+                {countdown.hasExpiry && (
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                      isDark
+                        ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                        : "border-amber-300 bg-amber-50 text-amber-900"
+                    }`}
+                  >
+                    {countdown.expired
+                      ? "Masa Aktif Berakhir"
+                      : `Sisa ${countdown.daysLeft} hari (s.d. ${countdown.formattedDate})`}
+                  </span>
+                )}
+              </>
+            );
+          })()}
         </div>
       </div>
       {isDark ? (
         <div className="flex items-center gap-2.5">
+          <SchoolNotificationBell schoolName={school || "Sekolah"} canBroadcast isDark />
           <span className="hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-[0_0_18px_rgba(245,158,11,0.35)] sm:inline-flex">
             <ShieldCheck size={14} aria-hidden="true" />
             Mode Admin
@@ -1584,12 +1626,13 @@ function SchoolPortalHeader({
           </span>
         </div>
       ) : (
-        <>
+        <div className="flex items-center gap-2.5">
+          <SchoolNotificationBell schoolName={school || "Sekolah"} canBroadcast isDark={false} />
           <span className="hidden text-xs font-bold text-slate-700 sm:block">Admin</span>
           <span className={`flex h-10 w-10 items-center justify-center rounded-full text-xs font-bold text-white shadow-md ${palette.headerAvatar}`}>
             AD
           </span>
-        </>
+        </div>
       )}
     </header>
   );

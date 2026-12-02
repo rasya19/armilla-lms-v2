@@ -33,6 +33,7 @@ import {
 import { resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { TeacherPortal } from "./TeacherPortal";
 import { StudentPortal } from "./StudentPortal";
+import { MandatoryNotificationGate } from "./MandatoryNotificationGate";
 
 type StudentTodayAttendance = {
   tanggal: string;
@@ -460,6 +461,11 @@ export function LmsHome() {
   if (status !== "ready" || !session) return <main className="min-h-screen bg-slate-950 p-8 text-white">{error || "Layanan sesi tidak tersedia. Muat ulang halaman."}</main>;
   return (
     <TenantThemeProvider scope="lms" plan={session.plan}>
+      <MandatoryNotificationGate
+        schoolName={session.sekolah || "PKBM"}
+        schoolSlug={session.slug || deriveTenantSlugFromHost()}
+        role={session.peran}
+      />
       {session.peran === "GURU" && !session.wajibGantiPassword ? (
         <TeacherPortal
           nama={session.nama}

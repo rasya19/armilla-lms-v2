@@ -19,7 +19,8 @@ import { BrandLogo } from './BrandLogo';
 import { HeroGrowthVisual, HeroVantaBackground } from './LandingHeroVisuals';
 import { LandingReviewsMarquee } from './LandingReviewsMarquee';
 import { PWAInstallButton } from './PWAInstallButton';
-import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS } from './subscriptionPlans';
+import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS, type PlanSlug } from './subscriptionPlans';
+import { TrialSignupModal } from './TrialSignupModal';
 import { fetchWithTimeout, isCallerAborted } from './fetchWithTimeout';
 import {
   getPreferredTheme,
@@ -289,8 +290,16 @@ export const LandingPage: React.FC = () => {
   const [stats, setStats] = useState<PublicStats | null>(null);
   const [theme, setTheme] = useState<ThemeKey>(() => getPreferredTheme('ocean'));
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [trialModalOpen, setTrialModalOpen] = useState(false);
+  const [trialModalPlan, setTrialModalPlan] = useState<PlanSlug>('pro');
   const masterClicks = useRef(0);
   const navigate = useNavigate();
+
+  const openTrialModal = (plan: PlanSlug = 'pro') => {
+    setTrialModalPlan(plan);
+    setTrialModalOpen(true);
+    setMenuOpen(false);
+  };
 
   const palette = LANDING_THEMES[theme];
 
@@ -454,10 +463,14 @@ export const LandingPage: React.FC = () => {
             <Link to="/login" className="landing-secondary hidden items-center gap-2 whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-semibold transition sm:flex">
               <LogIn size={15} /> Masuk LMS
             </Link>
-            <Link to="/daftar?mode=trial" className="landing-primary hidden shrink-0 whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-bold transition md:inline-flex md:items-center md:gap-2">
+            <button
+              type="button"
+              onClick={() => openTrialModal('pro')}
+              className="landing-primary hidden shrink-0 cursor-pointer whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-bold transition md:inline-flex md:items-center md:gap-2"
+            >
               <Sparkles size={15} aria-hidden="true" />
               Coba Gratis 14 Hari
-            </Link>
+            </button>
             <button
               type="button"
               onClick={() => setMenuOpen(!menuOpen)}
@@ -478,9 +491,13 @@ export const LandingPage: React.FC = () => {
             />
             <Link to="/dinas" onClick={() => setMenuOpen(false)}>Portal Dinas</Link>
             <Link to="/login" onClick={() => setMenuOpen(false)}>Masuk LMS</Link>
-            <Link to="/daftar?mode=trial" onClick={() => setMenuOpen(false)} className={palette.mobileCta}>
+            <button
+              type="button"
+              onClick={() => openTrialModal('pro')}
+              className={`text-left ${palette.mobileCta}`}
+            >
               Coba Gratis 14 Hari <ArrowRight size={15} className="inline" />
-            </Link>
+            </button>
             <Link to="/daftar" onClick={() => setMenuOpen(false)}>
               Daftar lembaga tahunan
             </Link>
@@ -519,11 +536,15 @@ export const LandingPage: React.FC = () => {
                 Platform pendidikan untuk membantu berbagai lembaga mengelola administrasi dan kegiatan belajar dalam satu tempat.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
-                <Link to="/daftar?mode=trial" className="landing-primary inline-flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-bold transition">
+                <button
+                  type="button"
+                  onClick={() => openTrialModal('pro')}
+                  className="landing-primary inline-flex shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-bold transition"
+                >
                   <Sparkles size={16} aria-hidden="true" />
                   Coba Gratis 14 Hari
                   <ArrowRight size={17} />
-                </Link>
+                </button>
                 <a href="#paket" className="landing-secondary inline-flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-semibold transition">
                   Lihat paket langganan
                 </a>
@@ -749,12 +770,13 @@ export const LandingPage: React.FC = () => {
                     >
                       Pilih Paket <ArrowRight size={16} />
                     </Link>
-                    <Link
-                      to={`/daftar?mode=trial&paket=${plan.slug}`}
-                      className={`block text-center text-xs font-bold underline-offset-4 transition hover:underline ${palette.eyebrow}`}
+                    <button
+                      type="button"
+                      onClick={() => openTrialModal(plan.slug)}
+                      className={`block w-full cursor-pointer text-center text-xs font-bold underline-offset-4 transition hover:underline ${palette.eyebrow}`}
                     >
                       Atau coba gratis 14 hari dulu
-                    </Link>
+                    </button>
                     <a
                       href={buildAdminWhatsappUrl(`Halo Admin SIPUT PKBM, saya tertarik memesan ${plan.name} (${plan.annualPriceLabel}). Mohon info lebih lanjut.`)}
                       target="_blank"
@@ -810,10 +832,14 @@ export const LandingPage: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <Link to="/daftar?mode=trial" className="landing-primary inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-bold transition">
+              <button
+                type="button"
+                onClick={() => openTrialModal('pro')}
+                className="landing-primary inline-flex shrink-0 cursor-pointer items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-bold transition"
+              >
                 <Sparkles size={16} aria-hidden="true" />
                 Coba Gratis 14 Hari <ArrowRight size={17} />
-              </Link>
+              </button>
               <Link to="/daftar" className="landing-secondary inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-semibold transition">
                 Daftar lembaga
               </Link>
@@ -849,6 +875,11 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       </footer>
+      <TrialSignupModal
+        open={trialModalOpen}
+        onClose={() => setTrialModalOpen(false)}
+        initialPlan={trialModalPlan}
+      />
     </div>
   );
 };

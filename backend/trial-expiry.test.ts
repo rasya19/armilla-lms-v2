@@ -7,9 +7,12 @@ import {
   calculateTrialEndDate,
   DAY_MS,
   evaluateTenantTrialAccess,
+  generateSchoolBaseSlug,
   isTrialExpired,
   isTrialPlan,
   parseTrialSignup,
+  pickNextAvailableSlug,
+  resolveUniqueSchoolSlug,
   TRIAL_DURATION_DAYS,
   TRIAL_EXPIRED_CODE,
 } from "./trial-utils.js";
@@ -721,6 +724,226 @@ test("standalone schoolTierRoutes enforces server-time trial expiry and allows a
     assert.ok(activeJson.serverTime);
     assert.equal(activeJson.trialStatus.isTrial, false);
     assert.equal(activeJson.trialStatus.expired, false);
+  } finally {
+    server.close();
+  }
+});
+
+test("auto school slug generator normalizes PKBM names, appends sequential suffixes, and retries on P2002 race condition", async () => {
+  assert.equal(generateSchoolBaseSlug("PKBM AL BAROKAH"), "albarokah");
+  assert.equal(generateSchoolBaseSlug("  PKBM. Tunas-Bangsa 01! "), "tunasbangsa01");
+  assert.equal(generateSchoolBaseSlug("Harapan Jaya"), "harapanjaya");
+  assert.equal(generateSchoolBaseSlug("PKBM A"), "pkbma");
+
+  assert.equal(pickNextAvailableSlug("albarokah", []), "albarokah");
+  assert.equal(pickNextAvailableSlug("albarokah", ["albarokah"]), "albarokah1");
+  assert.equal(pickNextAvailableSlug("albarokah", ["albarokah", "albarokah1"]), "albarokah2");
+  assert.equal(pickNextAvailableSlug("admin", []), "admin1");
+
+  const parsedAuto = parseTrialSignup({
+    namaSekolah: "PKBM AL BAROKAH",
+    npsn: "P9922334",
+    namaKontak: "Ahmad",
+    emailKontak: "admin@albarokah.sch.id",
+    teleponKontak: "081234567890",
+    password: "password-aman",
+  });
+  assert.equal(parsedAuto.ok, true);
+  if (parsedAuto.ok) {
+    assert.equal(parsedAuto.data.slug, "albarokah");
+    assert.equal(parsedAuto.data.autoSlug, true);
+  }
+
+  const repoSlugs = new Set<string>(["albarokah", "albarokah1"]);
+  const resolved = await resolveUniqueSchoolSlug(
+    {
+      findMany: async ({ where }) =>
+        Array.from(repoSlugs)
+          .filter((slug) => slug.startsWith(where.slug.startsWith))
+          .map((slug) => ({ slug })),
+      findUnique: async ({ where }) => (repoSlugs.has(where.slug) ? { id: where.slug } : null),
+    },
+    "albarokah",
+  );
+  assert.equal(resolved, "albarokah2");
+
+  // Integration check on POST /api/pendaftaran-sekolah/coba-gratis without slug field
+  process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:5432/test";
+  process.env.NODE_ENV = "test";
+  delete process.env.VERCEL;
+  process.env.APP_ORIGIN = "https://pkbm.siput.id";
+  process.env.LOGIN_RATE_LIMIT_SECRET = "cd".repeat(32);
+
+  const { prisma } = await import("./db.js");
+  const { default: app } = await import("./server.js");
+
+  const schoolsBySlug = new Map<string, { id: string; nama: string; slug: string; npsn: string }>();
+  const emails = new Set<string>();
+  let simulateRaceOnce = false;
+
+  Object.defineProperty(prisma.platformSetting, "findUnique", {
+    configurable: true,
+    value: async () => ({ value: "ocean" }),
+  });
+  Object.defineProperty(prisma.websiteSettings, "create", {
+    configurable: true,
+    value: async () => ({}),
+  });
+  Object.defineProperty(prisma.pendaftaranSekolah, "create", {
+    configurable: true,
+    value: async () => ({ id: "reg-auto-1" }),
+  });
+  Object.defineProperty(prisma.sekolah, "findMany", {
+    configurable: true,
+    value: async ({ where }: { where?: { slug?: { startsWith?: string } } }) => {
+      const prefix = where?.slug?.startsWith ?? "";
+      return Array.from(schoolsBySlug.values())
+        .filter((s) => s.slug.startsWith(prefix))
+        .map((s) => ({ slug: s.slug }));
+    },
+  });
+  Object.defineProperty(prisma.sekolah, "findUnique", {
+    configurable: true,
+    value: async ({ where }: { where: { slug?: string; npsn?: string } }) => {
+      if (where.slug) return schoolsBySlug.get(where.slug) ?? null;
+      if (where.npsn) {
+        for (const s of schoolsBySlug.values()) {
+          if (s.npsn === where.npsn) return s;
+        }
+      }
+      return null;
+    },
+  });
+  Object.defineProperty(prisma.sekolah, "findFirst", {
+    configurable: true,
+    value: async ({ where }: { where?: { nama?: { equals?: string } } }) => {
+      const target = where?.nama?.equals?.toLowerCase();
+      if (!target) return null;
+      for (const s of schoolsBySlug.values()) {
+        if (s.nama.toLowerCase() === target) return s;
+      }
+      return null;
+    },
+  });
+  Object.defineProperty(prisma.akun, "findUnique", {
+    configurable: true,
+    value: async ({ where }: { where: { email?: string } }) =>
+      where.email && emails.has(where.email) ? { id: where.email } : null,
+  });
+  Object.defineProperty(prisma, "$transaction", {
+    configurable: true,
+    value: async (fn: (tx: object) => Promise<unknown>) =>
+      fn({
+        sekolah: {
+          create: async ({ data }: { data: { nama: string; slug: string; npsn: string; plan: string; status: string; expiresAt: Date } }) => {
+            if (simulateRaceOnce) {
+              simulateRaceOnce = false;
+              schoolsBySlug.set(data.slug, { id: "raced-school", nama: "PKBM Raced", slug: data.slug, npsn: "P9900000" });
+              const err = Object.assign(new Error("Unique constraint failed on the fields: (`slug`)"), {
+                code: "P2002",
+                meta: { target: ["slug"] },
+              });
+              throw err;
+            }
+            const rec = {
+              id: `school-auto-${schoolsBySlug.size + 1}`,
+              nama: data.nama,
+              slug: data.slug,
+              npsn: data.npsn,
+              plan: data.plan,
+              status: data.status,
+              expiresAt: data.expiresAt,
+            };
+            schoolsBySlug.set(rec.slug, rec);
+            return rec;
+          },
+        },
+        akun: {
+          create: async ({ data }: { data: { email: string } }) => {
+            emails.add(data.email);
+            return { id: `akun-${emails.size}` };
+          },
+        },
+      }),
+  });
+
+  const server = express()
+    .use((req, _res, next) => {
+      if (req.get("x-test-host")) req.headers.host = req.get("x-test-host");
+      next();
+    })
+    .use(app)
+    .listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}`;
+    const postSignup = (payload: Record<string, unknown>, ip: string) =>
+      fetch(`${base}/api/pendaftaran-sekolah/coba-gratis`, {
+        method: "POST",
+        headers: {
+          "x-test-host": "pkbm.siput.id",
+          origin: "https://pkbm.siput.id",
+          "content-type": "application/json",
+          "x-vercel-forwarded-for": ip,
+        },
+        body: JSON.stringify(payload),
+      });
+
+    // 1. First signup -> albarokah.pkbm.siput.id
+    const res1 = await postSignup(
+      {
+        namaSekolah: "PKBM AL BAROKAH",
+        npsn: "P9933001",
+        namaKontak: "Admin 1",
+        emailKontak: "admin1@albarokah.sch.id",
+        teleponKontak: "081234560001",
+        password: "password-aman-1",
+      },
+      "198.51.100.31",
+    );
+    assert.equal(res1.status, 201);
+    const body1 = (await res1.json()) as { subdomain: string; portalUrl: string; sekolah: { slug: string } };
+    assert.equal(body1.sekolah.slug, "albarokah");
+    assert.equal(body1.subdomain, "albarokah.pkbm.siput.id");
+    assert.equal(body1.portalUrl, "https://albarokah.pkbm.siput.id");
+
+    // 2. Second signup with colliding base slug -> albarokah1.pkbm.siput.id
+    const res2 = await postSignup(
+      {
+        namaSekolah: "PKBM AL-BAROKAH",
+        npsn: "P9933002",
+        namaKontak: "Admin 2",
+        emailKontak: "admin2@albarokah.sch.id",
+        teleponKontak: "081234560002",
+        password: "password-aman-2",
+      },
+      "198.51.100.32",
+    );
+    assert.equal(res2.status, 201);
+    const body2 = (await res2.json()) as { subdomain: string; sekolah: { slug: string } };
+    assert.equal(body2.sekolah.slug, "albarokah1");
+    assert.equal(body2.subdomain, "albarokah1.pkbm.siput.id");
+
+    // 3. Third signup with simulated concurrent P2002 race on albarokah2 -> retries and succeeds with albarokah3
+    simulateRaceOnce = true;
+    const res3 = await postSignup(
+      {
+        namaSekolah: "Al Barokah",
+        npsn: "P9933003",
+        namaKontak: "Admin 3",
+        emailKontak: "admin3@albarokah.sch.id",
+        teleponKontak: "081234560003",
+        password: "password-aman-3",
+      },
+      "198.51.100.33",
+    );
+    assert.equal(res3.status, 201);
+    const body3 = (await res3.json()) as { subdomain: string; sekolah: { slug: string } };
+    assert.equal(body3.sekolah.slug, "albarokah3");
+    assert.equal(body3.subdomain, "albarokah3.pkbm.siput.id");
   } finally {
     server.close();
   }

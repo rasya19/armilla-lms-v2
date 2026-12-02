@@ -161,6 +161,7 @@ export function formatIndonesianDateTime(value: Date | string | null | undefined
 export type ParsedTrialSignup = {
   namaSekolah: string;
   slug: string;
+  autoSlug: boolean;
   npsn: string;
   wilayah: string | null;
   namaKontak: string;
@@ -171,6 +172,9 @@ export type ParsedTrialSignup = {
   paketLabel: RegistrationPlan;
 };
 
+export const MAX_SCHOOL_SLUG_LENGTH = 48;
+const BASE_SLUG_MAX_LENGTH = 40;
+
 export function normalizeSlugCandidate(raw: string): string {
   return raw
     .trim()
@@ -178,7 +182,117 @@ export function normalizeSlugCandidate(raw: string): string {
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/-{2,}/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+    .slice(0, MAX_SCHOOL_SLUG_LENGTH);
+}
+
+/**
+ * Generates a clean lowercase alphanumeric base slug from a school/PKBM name.
+ * Example: "PKBM AL BAROKAH" -> "albarokah".
+ */
+export function generateSchoolBaseSlug(namaSekolah: string): string {
+  const ascii = namaSekolah
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+
+  const withoutPrefix = ascii.replace(/^pkbm(?:[\s._-]+|$)/i, "").trim();
+  const strippedCandidate = withoutPrefix.replace(/[^a-z0-9]+/g, "");
+  if (strippedCandidate.length >= 3) {
+    return strippedCandidate.slice(0, BASE_SLUG_MAX_LENGTH);
+  }
+
+  const fullCandidate = ascii.replace(/[^a-z0-9]+/g, "");
+  if (fullCandidate.length >= 3) {
+    return fullCandidate.slice(0, BASE_SLUG_MAX_LENGTH);
+  }
+
+  if (fullCandidate.length > 0) {
+    return `pkbm${fullCandidate}`.slice(0, BASE_SLUG_MAX_LENGTH);
+  }
+
+  return "sekolah";
+}
+
+/**
+ * Picks the base slug if unused & not reserved, otherwise appends sequential
+ * numeric suffixes (`1`, `2`, `3`, ...) until an available slug is found.
+ */
+export function pickNextAvailableSlug(
+  baseSlug: string,
+  takenSlugs: Iterable<string>,
+  reservedSlugs: ReadonlySet<string> = RESERVED_TRIAL_SLUGS,
+): string {
+  const normalizedBase = baseSlug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, BASE_SLUG_MAX_LENGTH) || "sekolah";
+  const taken = new Set<string>();
+  for (const slug of takenSlugs) {
+    if (typeof slug === "string" && slug.trim()) {
+      taken.add(slug.trim().toLowerCase());
+    }
+  }
+
+  if (!taken.has(normalizedBase) && !reservedSlugs.has(normalizedBase)) {
+    return normalizedBase;
+  }
+
+  for (let suffixNum = 1; suffixNum <= 100_000; suffixNum += 1) {
+    const suffix = String(suffixNum);
+    const prefix = normalizedBase.slice(0, Math.max(1, MAX_SCHOOL_SLUG_LENGTH - suffix.length));
+    const candidate = `${prefix}${suffix}`;
+    if (!taken.has(candidate) && !reservedSlugs.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new Error("Tidak dapat menentukan subdomain unik yang tersedia.");
+}
+
+export type SchoolSlugLookupRepo = {
+  findMany?: (args: {
+    where: { slug: { startsWith: string } };
+    select: { slug: true };
+  }) => Promise<Array<{ slug: string }>>;
+  findUnique: (args: {
+    where: { slug: string };
+    select: { id: true };
+  }) => Promise<{ id: string } | null>;
+};
+
+export async function resolveUniqueSchoolSlug(
+  sekolahRepo: SchoolSlugLookupRepo,
+  baseSlug: string,
+  extraExcluded: Iterable<string> = [],
+): Promise<string> {
+  const normalizedBase = baseSlug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, BASE_SLUG_MAX_LENGTH) || "sekolah";
+  const taken = new Set<string>();
+  for (const item of extraExcluded) {
+    if (typeof item === "string" && item.trim()) {
+      taken.add(item.trim().toLowerCase());
+    }
+  }
+
+  if (typeof sekolahRepo.findMany === "function") {
+    const existing = await sekolahRepo.findMany({
+      where: { slug: { startsWith: normalizedBase } },
+      select: { slug: true },
+    });
+    for (const row of existing) {
+      if (row && typeof row.slug === "string") {
+        taken.add(row.slug.trim().toLowerCase());
+      }
+    }
+    return pickNextAvailableSlug(normalizedBase, taken);
+  }
+
+  let candidate = pickNextAvailableSlug(normalizedBase, taken);
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const exists = await sekolahRepo.findUnique({ where: { slug: candidate }, select: { id: true } });
+    if (!exists) return candidate;
+    taken.add(candidate);
+    candidate = pickNextAvailableSlug(normalizedBase, taken);
+  }
+
+  throw new Error("Tidak dapat menentukan subdomain unik yang tersedia.");
 }
 
 export function parseTrialSignup(
@@ -190,6 +304,7 @@ export function parseTrialSignup(
   const body = input as Record<string, unknown>;
   const namaSekolah = typeof body.namaSekolah === "string" ? body.namaSekolah.replace(/\s+/g, " ").trim() : "";
   const rawSlug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+  const autoSlug = rawSlug.length === 0;
   const rawNpsn = typeof body.npsn === "string" ? body.npsn.trim().toUpperCase() : "";
   const wilayah = typeof body.wilayah === "string" ? body.wilayah.trim() : "";
   const namaKontak = typeof body.namaKontak === "string" ? body.namaKontak.trim() : "";
@@ -200,7 +315,11 @@ export function parseTrialSignup(
   if (namaSekolah.length < 3 || namaSekolah.length > 200) {
     return { ok: false, error: "Nama sekolah / PKBM wajib diisi (3–200 karakter)." };
   }
-  if (!/^[a-z0-9](?:[a-z0-9-]{1,46}[a-z0-9])?$/.test(rawSlug) || RESERVED_TRIAL_SLUGS.has(rawSlug)) {
+  const resolvedBaseSlug = autoSlug ? generateSchoolBaseSlug(namaSekolah) : rawSlug;
+  if (
+    !autoSlug &&
+    (!/^[a-z0-9](?:[a-z0-9-]{1,46}[a-z0-9])?$/.test(resolvedBaseSlug) || RESERVED_TRIAL_SLUGS.has(resolvedBaseSlug))
+  ) {
     return {
       ok: false,
       error: "Subdomain portal harus 3–48 karakter huruf kecil, angka, atau tanda hubung, dan bukan kata tercadang sistem.",
@@ -240,7 +359,8 @@ export function parseTrialSignup(
     ok: true,
     data: {
       namaSekolah,
-      slug: rawSlug,
+      slug: resolvedBaseSlug,
+      autoSlug,
       npsn: rawNpsn,
       wilayah: wilayah || null,
       namaKontak,

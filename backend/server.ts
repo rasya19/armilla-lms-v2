@@ -36,6 +36,7 @@ import {
   calculateTrialEndDate,
   formatIndonesianDateTime,
   parseTrialSignup,
+  resolveUniqueSchoolSlug,
   TRIAL_DURATION_DAYS,
 } from "./trial-utils.js";
 import { schoolManagementRoutes } from "./school-management-routes.js";
@@ -523,11 +524,36 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
   if ("error" in parsed) {
     return res.status(400).json({ error: parsed.error, code: "TRIAL_SIGNUP_INVALID" });
   }
-  const { namaSekolah, slug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
+  const { namaSekolah, slug: requestedSlug, autoSlug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
+
+  const isPrismaUniqueError = (error: unknown): boolean =>
+    (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") ||
+    (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "P2002");
+
+  const isSlugUniqueConflict = async (error: unknown, attemptedSlug: string): Promise<boolean> => {
+    if (!isPrismaUniqueError(error)) return false;
+    const metaText = (() => {
+      try {
+        return JSON.stringify((error as { meta?: unknown }).meta ?? "").toLowerCase();
+      } catch {
+        return "";
+      }
+    })();
+    if (metaText.includes("slug") && !metaText.includes("email") && !metaText.includes("npsn")) {
+      return true;
+    }
+    if (metaText.includes("email") || metaText.includes("npsn")) {
+      return false;
+    }
+    const existing = await prisma.sekolah.findUnique({ where: { slug: attemptedSlug }, select: { id: true } }).catch(() => null);
+    return existing !== null;
+  };
 
   try {
     const [existingSlug, existingEmail, existingNpsn, existingName] = await Promise.all([
-      prisma.sekolah.findUnique({ where: { slug }, select: { id: true } }),
+      autoSlug
+        ? Promise.resolve(null)
+        : prisma.sekolah.findUnique({ where: { slug: requestedSlug }, select: { id: true } }),
       prisma.akun.findUnique({ where: { email: emailKontak }, select: { id: true } }),
       prisma.sekolah.findUnique({ where: { npsn }, select: { id: true } }),
       typeof prisma.sekolah.findFirst === "function"
@@ -535,7 +561,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
         : Promise.resolve(null),
     ]);
     if (existingSlug) {
-      return res.status(409).json({ error: `Subdomain "${slug}" sudah digunakan oleh lembaga lain.`, code: "TRIAL_SLUG_CONFLICT" });
+      return res.status(409).json({ error: `Subdomain "${requestedSlug}" sudah digunakan oleh lembaga lain.`, code: "TRIAL_SLUG_CONFLICT" });
     }
     if (existingEmail) {
       return res.status(409).json({ error: `Email "${emailKontak}" sudah terdaftar pada sistem.`, code: "TRIAL_EMAIL_CONFLICT" });
@@ -552,43 +578,77 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
     const passwordHash = await hashPassword(password);
     const globalTheme = await getGlobalTheme(prisma);
 
-    const createdSchool = await prisma.$transaction(async (tx) => {
-      const school = await tx.sekolah.create({
-        data: {
-          nama: namaSekolah,
-          slug,
-          npsn,
-          kabupatenKota: wilayah,
-          status: "ACTIVE",
-          plan: planSlug,
-          themeKey: globalTheme,
-          expiresAt,
-        },
-        select: {
-          id: true,
-          nama: true,
-          slug: true,
-          npsn: true,
-          plan: true,
-          status: true,
-          expiresAt: true,
-        },
+    const attemptedSlugs = new Set<string>();
+    const maxAttempts = autoSlug ? 15 : 1;
+    let createdSchool: {
+      id: string;
+      nama: string;
+      slug: string;
+      npsn: string | null;
+      plan: string | null;
+      status: string;
+      expiresAt: Date | null;
+    } | null = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const candidateSlug = autoSlug
+        ? await resolveUniqueSchoolSlug(prisma.sekolah, requestedSlug, attemptedSlugs)
+        : requestedSlug;
+      attemptedSlugs.add(candidateSlug);
+      try {
+        createdSchool = await prisma.$transaction(async (tx) => {
+          const school = await tx.sekolah.create({
+            data: {
+              nama: namaSekolah,
+              slug: candidateSlug,
+              npsn,
+              kabupatenKota: wilayah,
+              status: "ACTIVE",
+              plan: planSlug,
+              themeKey: globalTheme,
+              expiresAt,
+            },
+            select: {
+              id: true,
+              nama: true,
+              slug: true,
+              npsn: true,
+              plan: true,
+              status: true,
+              expiresAt: true,
+            },
+          });
+          await tx.akun.create({
+            data: {
+              sekolahId: school.id,
+              nama: namaKontak,
+              email: emailKontak,
+              passwordHash,
+              peran: "ADMIN",
+              aktif: true,
+              wajibGantiPassword: false,
+            },
+          });
+          return school;
+        });
+        break;
+      } catch (txError) {
+        if (autoSlug && attempt + 1 < maxAttempts && (await isSlugUniqueConflict(txError, candidateSlug))) {
+          continue;
+        }
+        throw txError;
+      }
+    }
+
+    if (!createdSchool) {
+      return res.status(409).json({
+        error: "Subdomain portal sedang diproses secara bersamaan. Silakan coba daftar kembali.",
+        code: "TRIAL_SLUG_CONFLICT",
       });
-      await tx.akun.create({
-        data: {
-          sekolahId: school.id,
-          nama: namaKontak,
-          email: emailKontak,
-          passwordHash,
-          peran: "ADMIN",
-          aktif: true,
-          wajibGantiPassword: false,
-        },
-      });
-      return school;
-    });
+    }
 
     const endDateIso = (createdSchool.expiresAt ?? expiresAt).toISOString();
+    const finalSubdomain = `${createdSchool.slug}.pkbm.siput.id`;
     try {
       await prisma.websiteSettings.create({
         data: {
@@ -624,7 +684,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
     if (teleponKontak) {
       void sendWhatsAppNotification(
         teleponKontak,
-        `Selamat datang ${namaKontak}! Uji coba gratis ${TRIAL_DURATION_DAYS} hari (akses penuh semua fitur Paket Pro) untuk ${createdSchool.nama} sudah aktif.\n\nPortal: https://${createdSchool.slug}.pkbm.siput.id\nEmail Admin: ${emailKontak}\nBerakhir: ${formatIndonesianDateTime(endDateIso)}`,
+        `Selamat datang ${namaKontak}! Uji coba gratis ${TRIAL_DURATION_DAYS} hari (akses penuh semua fitur Paket Pro) untuk ${createdSchool.nama} sudah aktif.\n\nPortal: https://${finalSubdomain}\nEmail Admin: ${emailKontak}\nBerakhir: ${formatIndonesianDateTime(endDateIso)}`,
       );
     }
 
@@ -636,7 +696,8 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       expiresAt: endDateIso,
       adminEmail: emailKontak,
       loginPath: "/login",
-      portalUrl: `https://${createdSchool.slug}.pkbm.siput.id`,
+      subdomain: finalSubdomain,
+      portalUrl: `https://${finalSubdomain}`,
       sekolah: {
         id: createdSchool.id,
         nama: createdSchool.nama,
@@ -648,7 +709,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       },
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    if (isPrismaUniqueError(error)) {
       return res.status(409).json({
         error: "Subdomain, NPSN, atau email admin sudah terdaftar.",
         code: "TRIAL_CONFLICT",

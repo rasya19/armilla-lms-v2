@@ -17,6 +17,85 @@ import {
   type PaketCTrack,
 } from "../utils/kesetaraanSubjects";
 
+function escapePrintHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function printHtmlInHiddenIframe(frameId: string, title: string, html: string): boolean {
+  const existingFrame = document.getElementById(frameId);
+  if (existingFrame) existingFrame.remove();
+
+  const iframe = document.createElement("iframe");
+  iframe.id = frameId;
+  iframe.title = title;
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.style.visibility = "hidden";
+  document.body.appendChild(iframe);
+
+  const frameDoc = iframe.contentDocument || iframe.contentWindow?.document;
+  const frameWin = iframe.contentWindow;
+  if (!frameDoc || !frameWin) {
+    iframe.remove();
+    return false;
+  }
+
+  frameDoc.open();
+  frameDoc.write(html);
+  frameDoc.close();
+
+  const cleanup = () => {
+    window.setTimeout(() => {
+      if (iframe.parentNode) iframe.remove();
+    }, 500);
+  };
+  frameWin.addEventListener("afterprint", cleanup, { once: true });
+
+  const triggerPrint = () => {
+    frameWin.focus();
+    frameWin.print();
+  };
+
+  const images = Array.from(frameDoc.querySelectorAll("img"));
+  if (images.length === 0) {
+    window.setTimeout(triggerPrint, 120);
+  } else {
+    let pending = images.length;
+    let fired = false;
+    const done = () => {
+      pending -= 1;
+      if (pending <= 0 && !fired) {
+        fired = true;
+        window.setTimeout(triggerPrint, 120);
+      }
+    };
+    for (const img of images) {
+      if (img.complete) {
+        done();
+      } else {
+        img.addEventListener("load", done, { once: true });
+        img.addEventListener("error", done, { once: true });
+      }
+    }
+    window.setTimeout(() => {
+      if (!fired) {
+        fired = true;
+        triggerPrint();
+      }
+    }, 1200);
+  }
+  return true;
+}
+
 export type LegerRaportData = {
   sekolah: { nama: string; npsn: string | null; alamat: string | null; kabupatenKota: string | null; kepalaSekolah: string | null; logoUrl: string | null };
   kopSurat?: SchoolProfile;
@@ -595,6 +674,161 @@ export function RaportSixSemesterLegerPanel({
     }
   }
 
+  function handlePrintLeger6Sem() {
+    if (!data || !activeRow) return;
+    const kopProfile = buildKopSuratProfile(data.kopSurat, data.sekolah);
+    const schoolName = kopProfile.nama || data.sekolah.nama || "PKBM";
+    const schoolNpsn = kopProfile.npsn || data.sekolah.npsn || "-";
+    const city = (kopProfile.kabupatenKota || data.sekolah.kabupatenKota || "").trim();
+    const headName = kopProfile.namaKetuaPkbm || data.sekolah.kepalaSekolah || "Kepala Lembaga";
+    const printDateStr = new Date().toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+
+    const computedRows = visibleSubjects.map((sub, idx) => {
+      const r = grid[sub.mapelId] ?? { sem1: "", sem2: "", sem3: "", sem4: "", sem5: "", sem6: "", nilaiUpk: "" };
+      const semVals = [r.sem1, r.sem2, r.sem3, r.sem4, r.sem5, r.sem6]
+        .map((v) => (v.trim() === "" ? null : Number(v)))
+        .filter((n): n is number => n !== null && Number.isFinite(n));
+      const avgSem = semVals.length > 0 ? semVals.reduce((a, b) => a + b, 0) / semVals.length : null;
+      const upkVal = r.nilaiUpk.trim() === "" ? null : Number(r.nilaiUpk);
+      const liveFinal =
+        avgSem !== null && upkVal !== null && Number.isFinite(upkVal)
+          ? Math.round((avgSem * 0.6 + upkVal * 0.4) * 100) / 100
+          : avgSem !== null
+            ? Math.round(avgSem * 100) / 100
+            : null;
+      return {
+        no: idx + 1,
+        mapel: sub.mapelNama,
+        sem: [r.sem1, r.sem2, r.sem3, r.sem4, r.sem5, r.sem6].map((v) => (v.trim() === "" ? "-" : v.trim())),
+        upk: r.nilaiUpk.trim() === "" ? "-" : r.nilaiUpk.trim(),
+        final: liveFinal,
+      };
+    });
+
+    const validFinals = computedRows
+      .map((r) => r.final)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const overallAvg =
+      validFinals.length > 0
+        ? Math.round((validFinals.reduce((a, b) => a + b, 0) / validFinals.length) * 100) / 100
+        : null;
+
+    const rowsHtml = computedRows
+      .map(
+        (row) => `
+          <tr>
+            <td style="text-align:center;">${row.no}.</td>
+            <td>${escapePrintHtml(row.mapel)}</td>
+            ${row.sem.map((s) => `<td style="text-align:center;">${escapePrintHtml(s)}</td>`).join("")}
+            <td style="text-align:center;">${escapePrintHtml(row.upk)}</td>
+            <td style="text-align:center;font-weight:700;">${row.final !== null ? row.final : "-"}</td>
+          </tr>`,
+      )
+      .join("");
+
+    const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Leger Nilai Semester 1–6 — ${escapePrintHtml(activeRow.siswa.nama)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 12mm 14mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; background: #fff; font-size: 9.5pt; line-height: 1.35; }
+    .sheet { width: 100%; }
+    .doc-title { text-align: center; margin: 8px 0 10px; }
+    .doc-title h1 { margin: 0; font-size: 13pt; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+    .doc-title p { margin: 2px 0 0; font-size: 9.5pt; color: #334155; }
+    table.meta { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 9.5pt; }
+    table.meta td { padding: 2px 4px; vertical-align: top; }
+    .meta-lbl { width: 145px; color: #334155; }
+    .meta-sep { width: 12px; text-align: center; }
+    .meta-val { font-weight: 700; color: #0f172a; }
+    table.leger { width: 100%; border-collapse: collapse; font-size: 9pt; }
+    table.leger th, table.leger td { border: 1px solid #1e293b; padding: 4px 6px; }
+    table.leger thead th { background: #f1f5f9; font-weight: 700; text-align: center; }
+    table.leger tfoot td { background: #f8fafc; font-weight: 700; }
+    .footer-sign { margin-top: 18px; display: flex; justify-content: flex-end; page-break-inside: avoid; }
+    .sign-box { width: 7.2cm; text-align: left; font-size: 9.5pt; }
+    .sign-box p { margin: 0; }
+    .sign-space { height: 1.6cm; }
+    .sign-name { font-weight: 700; text-decoration: underline; }
+    @media print {
+      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderKopSuratHtml(kopProfile)}
+    <div class="doc-title">
+      <h1>LEGER NILAI RAPORT SEMESTER 1–6</h1>
+      <p>Kelas / Program: ${escapePrintHtml(data.selectedKelasNama || "-")}${graduationYear ? ` · Tahun Lulus ${escapePrintHtml(graduationYear)}` : ""}</p>
+    </div>
+    <table class="meta">
+      <tbody>
+        <tr>
+          <td class="meta-lbl">Satuan Pendidikan</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(schoolName)}</td>
+          <td class="meta-lbl">Nama Warga Belajar</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(activeRow.siswa.nama)}</td>
+        </tr>
+        <tr>
+          <td class="meta-lbl">NPSN</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(schoolNpsn)}</td>
+          <td class="meta-lbl">NISN</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(activeRow.siswa.nisn || "-")}</td>
+        </tr>
+      </tbody>
+    </table>
+    <table class="leger">
+      <thead>
+        <tr>
+          <th style="width:36px;">No</th>
+          <th style="text-align:left;">Mata Pelajaran</th>
+          <th style="width:58px;">Sem 1</th>
+          <th style="width:58px;">Sem 2</th>
+          <th style="width:58px;">Sem 3</th>
+          <th style="width:58px;">Sem 4</th>
+          <th style="width:58px;">Sem 5</th>
+          <th style="width:58px;">Sem 6</th>
+          <th style="width:66px;">Nilai UPK</th>
+          <th style="width:74px;">Nilai Akhir</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="9" style="text-align:center;">Rata-rata Nilai Akhir</td>
+          <td style="text-align:center;">${overallAvg !== null ? overallAvg : "-"}</td>
+        </tr>
+      </tfoot>
+    </table>
+    <div class="footer-sign">
+      <div class="sign-box">
+        <p>${escapePrintHtml(city ? `${city}, ${printDateStr}` : printDateStr)}</p>
+        <p style="font-weight:700;">Kepala ${escapePrintHtml(schoolName)},</p>
+        <div class="sign-space"></div>
+        <p class="sign-name">${escapePrintHtml(headName)}</p>
+        <p style="font-size:8.5pt;color:#475569;">NPSN: ${escapePrintHtml(schoolNpsn)}</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const ok = printHtmlInHiddenIframe(
+      "siput-leger6-print-frame",
+      `Cetak Leger 1-6 ${activeRow.siswa.nama}`,
+      html,
+    );
+    if (!ok) {
+      setError("Browser tidak mendukung cetak langsung pada halaman ini.");
+    }
+  }
+
   const cardCls = isDark
     ? "border border-slate-700/60 bg-slate-900/75 text-slate-100"
     : "border border-slate-200/90 bg-white/95 text-slate-900 shadow-xs";
@@ -620,16 +854,27 @@ export function RaportSixSemesterLegerPanel({
               Isi nilai raport Semester 1 s.d. Semester 6 (dan nilai UPK jika diperlukan) untuk setiap mata pelajaran. Setelah disimpan, tab <strong>Transkrip Nilai Ijazah</strong> otomatis menarik nilai akhirnya.
             </p>
           </div>
-          {onOpenTranscript && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onOpenTranscript}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-indigo-500"
+              disabled={!activeRow || visibleSubjects.length === 0}
+              onClick={handlePrintLeger6Sem}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
             >
-              <GraduationCap size={14} />
-              Lihat Transkrip Nilai →
+              <Printer size={14} />
+              Cetak Leger 1–6
             </button>
-          )}
+            {onOpenTranscript && (
+              <button
+                type="button"
+                onClick={onOpenTranscript}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-indigo-500"
+              >
+                <GraduationCap size={14} />
+                Lihat Transkrip Nilai →
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -1250,6 +1495,130 @@ export function RaportTranscriptPanel({
     XLSX.writeFile(wb, `Transkrip_Nilai_Ijazah_${safeClass}.xlsx`);
   }
 
+  function handlePrintTranscript() {
+    if (!data || !activeRow) return;
+    const kopProfile = buildKopSuratProfile(data.kopSurat, data.sekolah);
+    const schoolName = kopProfile.nama || data.sekolah.nama || "PKBM";
+    const schoolNpsn = kopProfile.npsn || data.sekolah.npsn || "-";
+    const city = (kopProfile.kabupatenKota || data.sekolah.kabupatenKota || "Setempat").trim();
+    const headName = kopProfile.namaKetuaPkbm || data.sekolah.kepalaSekolah || "Kepala Lembaga";
+    const gradDateLabel = tanggalKelulusan
+      ? formatTanggalKelulusan(tanggalKelulusan)
+      : new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+
+    const tableGroupsHtml = groupedActiveSubjects
+      .map((group) => {
+        const headerRow = `
+          <tr class="group-row">
+            <td colspan="2">${escapePrintHtml(group.title)}</td>
+            <td></td>
+          </tr>`;
+        const itemRows = group.items
+          .map(
+            (sub, idx) => `
+          <tr>
+            <td style="text-align:center;">${idx + 1}.</td>
+            <td>${escapePrintHtml(sub.mapelNama)}</td>
+            <td style="text-align:center;font-weight:700;">${sub.nilaiTranskrip !== null ? sub.nilaiTranskrip : "-"}</td>
+          </tr>`,
+          )
+          .join("");
+        return headerRow + itemRows;
+      })
+      .join("");
+
+    const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Transkrip Nilai — ${escapePrintHtml(activeRow.siswa.nama)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm 15mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; background: #fff; font-size: 9.5pt; line-height: 1.35; }
+    .sheet { max-width: 180mm; margin: 0 auto; }
+    .doc-title { text-align: center; margin: 8px 0 10px; }
+    .doc-title h1 { margin: 0; font-size: 12.5pt; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
+    .doc-title p { margin: 2px 0 0; font-size: 9.5pt; color: #1e293b; }
+    table.meta { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 9.5pt; }
+    table.meta td { padding: 1.5px 2px; vertical-align: top; }
+    .meta-lbl { width: 195px; color: #1e293b; }
+    .meta-sep { width: 14px; text-align: center; }
+    .meta-val { color: #0f172a; }
+    table.scores { width: 100%; border-collapse: collapse; font-size: 9pt; }
+    table.scores th, table.scores td { border: 1px solid #0f172a; padding: 3.5px 7px; }
+    table.scores thead th { background: #f1f5f9; font-weight: 700; text-align: center; }
+    table.scores tr.group-row td { background: #f8fafc; font-weight: 700; }
+    table.scores tfoot td { background: #f1f5f9; font-weight: 700; }
+    .footer-sign { margin-top: 18px; display: flex; justify-content: flex-end; page-break-inside: avoid; }
+    .sign-box { width: 7cm; text-align: left; font-size: 9.5pt; }
+    .sign-box p { margin: 0; }
+    .sign-space { height: 1.6cm; }
+    .sign-name { font-weight: 700; text-decoration: underline; }
+    @media print {
+      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderKopSuratHtml(kopProfile)}
+    <div class="doc-title">
+      <h1>TRANSKRIP NILAI</h1>
+      <p>Nomor: ${escapePrintHtml(nomorTranskrip.trim() || ".................................................")}</p>
+    </div>
+    <table class="meta">
+      <tbody>
+        <tr><td class="meta-lbl">Satuan Pendidikan</td><td class="meta-sep">:</td><td class="meta-val"><strong>${escapePrintHtml(schoolName)}</strong></td></tr>
+        <tr><td class="meta-lbl">Nomor Pokok Sekolah Nasional</td><td class="meta-sep">:</td><td class="meta-val"><strong>${escapePrintHtml(schoolNpsn)}</strong></td></tr>
+        <tr><td class="meta-lbl">Nama Lengkap</td><td class="meta-sep">:</td><td class="meta-val"><strong>${escapePrintHtml(activeRow.siswa.nama)}</strong></td></tr>
+        <tr><td class="meta-lbl">Tempat, Tanggal Lahir</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(formatTtl(activeRow.siswa.tempatLahir, activeRow.siswa.tanggalLahir))}</td></tr>
+        <tr><td class="meta-lbl">Nomor Induk Siswa Nasional</td><td class="meta-sep">:</td><td class="meta-val"><strong>${escapePrintHtml(activeRow.siswa.nisn || "-")}</strong></td></tr>
+        <tr><td class="meta-lbl">Nomor Ijazah</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(nomorIjazah.trim() || "...........................................")}</td></tr>
+        <tr><td class="meta-lbl">Tanggal Kelulusan</td><td class="meta-sep">:</td><td class="meta-val">${escapePrintHtml(formatTanggalKelulusan(tanggalKelulusan))}</td></tr>
+      </tbody>
+    </table>
+    <table class="scores">
+      <thead>
+        <tr>
+          <th style="width:42px;">No.</th>
+          <th>Mata Pelajaran</th>
+          <th style="width:88px;">Nilai</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${tableGroupsHtml}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="2" style="text-align:center;">Rata-rata</td>
+          <td style="text-align:center;">${activeRow.rataTranskrip !== null ? activeRow.rataTranskrip : "-"}</td>
+        </tr>
+      </tfoot>
+    </table>
+    <div class="footer-sign">
+      <div class="sign-box">
+        <p>${escapePrintHtml(city)}, ${escapePrintHtml(gradDateLabel)}</p>
+        <p style="font-weight:700;">Kepala ${escapePrintHtml(schoolName)}</p>
+        <div class="sign-space"></div>
+        <p class="sign-name">${escapePrintHtml(headName)}</p>
+        <p style="font-size:8.5pt;color:#475569;">NPSN: ${escapePrintHtml(schoolNpsn)}</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const ok = printHtmlInHiddenIframe(
+      "siput-transkrip-print-frame",
+      `Cetak Transkrip Nilai ${activeRow.siswa.nama}`,
+      html,
+    );
+    if (!ok) {
+      setError("Browser tidak mendukung cetak langsung pada halaman ini.");
+    }
+  }
+
   const cardCls = isDark
     ? "border border-slate-700/60 bg-slate-900/75 text-slate-100"
     : "border border-slate-200/90 bg-white/95 text-slate-900 shadow-xs";
@@ -1285,7 +1654,7 @@ export function RaportTranscriptPanel({
               <button
                 type="button"
                 disabled={!activeRow}
-                onClick={() => window.print()}
+                onClick={handlePrintTranscript}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-indigo-500 disabled:opacity-50"
               >
                 <Printer size={14} />

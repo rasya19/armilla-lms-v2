@@ -1219,13 +1219,15 @@ export function SchoolSklView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
   return (
     <section className="space-y-5">
-      <DashboardHero
-        eyebrow="Kelulusan Pendidikan Kesetaraan · Paket Pro"
-        title="SKL, Leger 1–6 & Transkrip Nilai"
-        description="Kelola rekap nilai 6 semester (Leger 1–6), cetak Surat Keterangan Kelulusan (SKL), dan terbitkan Transkrip Nilai Ijazah secara terpadu."
-      />
+      <div className="no-print print:hidden">
+        <DashboardHero
+          eyebrow="Kelulusan Pendidikan Kesetaraan · Paket Pro"
+          title="SKL, Leger 1–6 & Transkrip Nilai"
+          description="Kelola rekap nilai 6 semester (Leger 1–6), cetak Surat Keterangan Kelulusan (SKL), dan terbitkan Transkrip Nilai Ijazah secara terpadu."
+        />
+      </div>
 
-      <div className={`flex flex-wrap gap-2 rounded-2xl p-1.5 ${panelClass(isDark)}`}>
+      <div className={`no-print print:hidden flex flex-wrap gap-2 rounded-2xl p-1.5 ${panelClass(isDark)}`}>
         {(
           [
             { id: "leger-6sem" as const, label: "Leger 1-6", icon: FileText },

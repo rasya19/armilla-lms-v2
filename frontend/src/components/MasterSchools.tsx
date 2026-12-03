@@ -7,6 +7,17 @@ import { getCached, invalidateCache, setCached } from "./schoolCache";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { dispatchTenantThemeChange, isThemeKey, type ThemeKey } from "./TenantThemeProvider";
 import { formatDateInputValue, getTrialCountdown, isTenantTrialStatus } from "./trialDates";
+import { MasterStatusFilterBar } from "./master/MasterStatusFilterBar";
+import { MasterBulkActionBar } from "./master/MasterBulkActionBar";
+import { MasterDestructiveModal } from "./master/MasterDestructiveModal";
+import { MasterTenantRowActions } from "./master/MasterTenantRowActions";
+import {
+  computeTenantStatusCounts,
+  resolveTenantEffectiveStatus,
+  type DestructiveActionSpec,
+  type MasterTenantItem,
+  type TenantStatusFilter,
+} from "./master/types";
 
 type School = {
   id: string;
@@ -94,6 +105,11 @@ export function MasterSchools() {
   const [reloadTick, setReloadTick] = useState(0);
   const [toast, setToast] = useState<ToastState>(null);
   const [error, setError] = useState("");
+  const [statusFilter, setStatusFilter] = useState<TenantStatusFilter>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [destructiveSpec, setDestructiveSpec] = useState<DestructiveActionSpec | null>(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -330,6 +346,128 @@ export function MasterSchools() {
     }
   }
 
+  const allSchools = result?.sekolah ?? [];
+  const statusCounts = computeTenantStatusCounts(allSchools);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleSchools = allSchools.filter((school) => {
+    const matchStatus = statusFilter === "ALL" || resolveTenantEffectiveStatus(school) === statusFilter;
+    const matchQuery =
+      !normalizedQuery ||
+      `${school.nama} ${school.slug} ${school.npsn ?? ""} ${school.kabupatenKota ?? ""}`
+        .toLowerCase()
+        .includes(normalizedQuery);
+    return matchStatus && matchQuery;
+  });
+
+  const visibleIdSet = new Set(visibleSchools.map((s) => s.id));
+  const selectedVisibleSchools = visibleSchools.filter((s) => selectedIds.includes(s.id));
+  const allVisibleSelected = visibleSchools.length > 0 && selectedVisibleSchools.length === visibleSchools.length;
+
+  function toggleSelectRow(id: string) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleSelectAllVisible() {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIdSet.has(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleSchools.map((s) => s.id)])));
+    }
+  }
+
+  async function applyTenantStatusBatch(
+    targets: MasterTenantItem[],
+    nextStatus: "ACTIVE" | "SUSPENDED",
+    extendOneYear = false,
+  ) {
+    if (targets.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    let okCount = 0;
+    let lastErr = "";
+    try {
+      for (const target of targets) {
+        const currentExp = target.expiresAt ? new Date(target.expiresAt) : null;
+        const baseTime = currentExp && currentExp.getTime() > Date.now() ? currentExp.getTime() : Date.now();
+        const nextExpires = extendOneYear
+          ? new Date(baseTime + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+          : target.expiresAt
+            ? formatDateInputValue(target.expiresAt)
+            : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+        const res = await fetchWithTimeout(`/api/master/sekolah/${encodeURIComponent(target.id)}/masa-aktif`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus, expiresAt: nextExpires }),
+        });
+        if (res.ok) {
+          okCount += 1;
+        } else {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          lastErr = body?.error || `HTTP ${res.status}`;
+        }
+      }
+      invalidateCache(["/api/master/sekolah", "/api/master/overview"]);
+      setSelectedIds([]);
+      setReloadTick((v) => v + 1);
+      if (okCount === targets.length) {
+        setToast({
+          kind: "success",
+          text: extendOneYear
+            ? `${okCount} lembaga berhasil diperpanjang +1 tahun & diaktifkan.`
+            : `${okCount} lembaga berhasil diubah menjadi ${nextStatus}.`,
+        });
+      } else {
+        setToast({
+          kind: "error",
+          text: `${okCount}/${targets.length} lembaga diperbarui. Error: ${lastErr || "Sebagian gagal."}`,
+        });
+      }
+    } catch (failure: unknown) {
+      setToast({ kind: "error", text: describeFetchError(failure, "Aksi massal tenant gagal.") });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function executeDestructiveConfirm() {
+    if (!destructiveSpec || bulkBusy) return;
+    const spec = destructiveSpec;
+    if (spec.kind === "suspend") {
+      await applyTenantStatusBatch(spec.targets, "SUSPENDED", false);
+      setDestructiveSpec(null);
+      return;
+    }
+    setBulkBusy(true);
+    let okCount = 0;
+    let lastErr = "";
+    try {
+      for (const target of spec.targets) {
+        const res = await fetchWithTimeout(`/api/master/sekolah/${encodeURIComponent(target.id)}`, {
+          method: "DELETE",
+        });
+        if (res.ok) {
+          okCount += 1;
+        } else {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          lastErr = body?.error || `HTTP ${res.status}`;
+        }
+      }
+      invalidateCache(["/api/master/sekolah", "/api/master/overview"]);
+      setSelectedIds([]);
+      setDestructiveSpec(null);
+      setReloadTick((v) => v + 1);
+      setToast(
+        okCount === spec.targets.length
+          ? { kind: "success", text: `${okCount} tenant PKBM berhasil dihapus permanen.` }
+          : { kind: "error", text: `${okCount}/${spec.targets.length} tenant dihapus. ${lastErr}` },
+      );
+    } catch (failure: unknown) {
+      setToast({ kind: "error", text: describeFetchError(failure, "Gagal menghapus tenant.") });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <MasterGlobalThemePanel />
@@ -349,6 +487,51 @@ export function MasterSchools() {
             <Plus size={15} aria-hidden="true" />
             Buat Tenant / Trial 7 Hari
           </button>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          <MasterStatusFilterBar
+            statusFilter={statusFilter}
+            onChangeStatusFilter={(next) => {
+              setStatusFilter(next);
+              setSelectedIds([]);
+            }}
+            counts={statusCounts}
+            searchQuery={searchQuery}
+            onChangeSearchQuery={setSearchQuery}
+            onRefresh={() => {
+              invalidateCache(["/api/master/sekolah", "/api/master/overview"]);
+              setReloadTick((v) => v + 1);
+            }}
+            loading={!result && !error}
+          />
+
+          <MasterBulkActionBar
+            selectedCount={selectedVisibleSchools.length}
+            busy={bulkBusy}
+            onClearSelection={() => setSelectedIds([])}
+            onBulkActivate={() => void applyTenantStatusBatch(selectedVisibleSchools, "ACTIVE", false)}
+            onBulkExtendOneYear={() => void applyTenantStatusBatch(selectedVisibleSchools, "ACTIVE", true)}
+            onBulkSuspend={() =>
+              setDestructiveSpec({
+                kind: "suspend",
+                title: `Suspend ${selectedVisibleSchools.length} Tenant PKBM?`,
+                description: "Akses login admin, tutor, dan warga belajar pada lembaga terpilih akan ditangguhkan sementara.",
+                confirmLabel: "Ya, Suspend Terpilih",
+                targets: selectedVisibleSchools.map((s) => ({ id: s.id, nama: s.nama, npsn: s.npsn, slug: s.slug })),
+              })
+            }
+            onBulkDelete={() =>
+              setDestructiveSpec({
+                kind: "delete",
+                title: `Hapus Permanen ${selectedVisibleSchools.length} Tenant PKBM?`,
+                description: "Seluruh data tenant, akun, dan kelas pada lembaga terpilih akan dihapus permanen.",
+                confirmLabel: "Hapus Permanen",
+                requireConfirmWord: "HAPUS",
+                targets: selectedVisibleSchools.map((s) => ({ id: s.id, nama: s.nama, npsn: s.npsn, slug: s.slug })),
+              })
+            }
+          />
         </div>
 
       {toast && (
@@ -385,24 +568,33 @@ export function MasterSchools() {
         <TableSkeleton rows={5} columns={5} />
       ) : (
         <>
-          {result.sekolah.length === 0 ? (
-            <p className="mt-5 text-sm text-slate-600">Tidak ada sekolah pada halaman ini.</p>
+          {visibleSchools.length === 0 ? (
+            <p className="mt-5 text-sm text-slate-600">Tidak ada lembaga PKBM sesuai filter yang dipilih.</p>
           ) : (
             <div className="mt-5 overflow-x-auto">
               <table className="master-schools-table w-full text-left text-sm">
                 <thead className="border-b border-[#e6dfd0] text-slate-600">
                   <tr>
+                    <th className="w-9 py-3 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua lembaga yang tampil"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        className="h-4 w-4 rounded border-slate-400 accent-indigo-600"
+                      />
+                    </th>
                     <th className="py-3 pr-4">Nama sekolah</th>
                     <th className="py-3 pr-4">Slug</th>
                     <th className="py-3 pr-4">NPSN</th>
                     <th className="py-3 pr-4">Masa Aktif / End Date</th>
                     <th className="py-3 pr-4">Wilayah Dinas</th>
                     <th className="py-3 pr-4">Paket Langganan</th>
-                    <th className="py-3">Sinkronisasi LMS</th>
+                    <th className="py-3">Aksi &amp; Sinkronisasi</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {result.sekolah.map((school) => {
+                  {visibleSchools.map((school) => {
                     const currentPlan = selectedPlans[school.id] ?? resolvePlanSlug(school.plan);
                     const busy = syncingId === school.id;
                     const countdown = getTrialCountdown(school.expiresAt);
@@ -412,8 +604,18 @@ export function MasterSchools() {
                       plan: school.plan,
                       expiresAt: school.expiresAt,
                     });
+                    const checked = selectedIds.includes(school.id);
                     return (
                       <tr key={school.id} className="border-b border-[#e6dfd0]">
+                        <td className="py-3 pr-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Pilih ${school.nama}`}
+                            checked={checked}
+                            onChange={() => toggleSelectRow(school.id)}
+                            className="h-4 w-4 rounded border-slate-400 accent-indigo-600"
+                          />
+                        </td>
                         <td data-label="Nama sekolah" className="py-3 pr-4 font-semibold">
                           {school.nama}
                         </td>
@@ -522,20 +724,46 @@ export function MasterSchools() {
                             ))}
                           </select>
                         </td>
-                        <td data-label="Sinkronisasi LMS" className="py-3">
-                          <button
-                            type="button"
-                            disabled={syncingId !== null}
-                            onClick={() => void syncPlanToLms(school, currentPlan)}
-                            className="master-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs disabled:opacity-50"
-                          >
-                            {busy ? (
-                              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                            ) : (
-                              <RefreshCw size={14} aria-hidden="true" />
-                            )}
-                            {busy ? "Menyinkronkan..." : "Paket LMS"}
-                          </button>
+                        <td data-label="Aksi & Sinkronisasi" className="py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={syncingId !== null}
+                              onClick={() => void syncPlanToLms(school, currentPlan)}
+                              className="master-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] disabled:opacity-50"
+                            >
+                              {busy ? (
+                                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                              ) : (
+                                <RefreshCw size={13} aria-hidden="true" />
+                              )}
+                              {busy ? "Sinkron..." : "Paket LMS"}
+                            </button>
+                            <MasterTenantRowActions
+                              school={school}
+                              busy={bulkBusy}
+                              onQuickActivate={(target) => void applyTenantStatusBatch([target], "ACTIVE", false)}
+                              onRequestSuspend={(target) =>
+                                setDestructiveSpec({
+                                  kind: "suspend",
+                                  title: `Suspend ${target.nama}?`,
+                                  description: "Akses portal LMS lembaga ini akan ditangguhkan sementara sampai diaktifkan kembali.",
+                                  confirmLabel: "Ya, Suspend",
+                                  targets: [{ id: target.id, nama: target.nama, npsn: target.npsn, slug: target.slug }],
+                                })
+                              }
+                              onRequestDelete={(target) =>
+                                setDestructiveSpec({
+                                  kind: "delete",
+                                  title: `Hapus Permanen ${target.nama}?`,
+                                  description: "Seluruh akun admin, tutor, warga belajar, dan data lembaga ini akan dihapus permanen.",
+                                  confirmLabel: "Hapus Permanen",
+                                  requireConfirmWord: "HAPUS",
+                                  targets: [{ id: target.id, nama: target.nama, npsn: target.npsn, slug: target.slug }],
+                                })
+                              }
+                            />
+                          </div>
                         </td>
                       </tr>
                     );
@@ -875,6 +1103,12 @@ export function MasterSchools() {
         </div>
       )}
     </section>
+      <MasterDestructiveModal
+        spec={destructiveSpec}
+        busy={bulkBusy}
+        onCancel={() => setDestructiveSpec(null)}
+        onConfirm={executeDestructiveConfirm}
+      />
     </div>
   );
 }

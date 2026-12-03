@@ -7,6 +7,7 @@ import { toCleanPlanCode } from "./lms-plan-sync.js";
 import type { TenantPlan } from "./plan-utils.js";
 import { getGlobalTheme, isGlobalThemeKey, type GlobalThemeKey } from "./global-theme.js";
 import { cloneMasterContentToSchool } from "./master-content-shared.js";
+import { calculateTrialEndDate, TRIAL_DURATION_DAYS } from "./trial-utils.js";
 
 type Status = "ACTIVE" | "SUSPENDED";
 type ThemeKey = GlobalThemeKey;
@@ -82,7 +83,13 @@ export type InternalTenantRecord = {
 };
 type InternalStore = {
   provision: (data: Provision, passwordHash: string) => Promise<ProvisionResult>;
-  updateStatus: (npsn: string, status: Status, expiresAt: Date) => Promise<boolean>;
+  updateStatus: (
+    npsn: string,
+    status: Status,
+    expiresAt: Date | null,
+    rawSubscriptionStatus?: "ACTIVE" | "TRIAL" | "SUSPENDED" | "EXPIRED",
+    target?: { sekolahId?: string | null; npsn?: string | null; slug?: string | null },
+  ) => Promise<boolean>;
   getTheme: (npsn: string) => Promise<string | null>;
   updateTheme: (themeKey: ThemeKey, sekolahId: string | null, npsn?: string) => Promise<number>;
   updatePlan?: (data: PlanUpdate) => Promise<UpdatedTenantPlan | null>;
@@ -91,6 +98,10 @@ type InternalStore = {
   listTenants?: () => Promise<InternalTenantRecord[]>;
   seedMasterContent?: (sekolahId: string) => Promise<unknown>;
 };
+
+export function tenantSubscriptionStatusKey(sekolahId: string): string {
+  return `tenant_subscription_status:${sekolahId}`;
+}
 
 export class ProvisionConflict extends Error {}
 
@@ -354,13 +365,42 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
         throw error;
       }
     },
-    async updateStatus(npsn, status, expiresAt) {
+    async updateStatus(npsn, status, expiresAt, rawSubscriptionStatus, target) {
+      const school = await findSchoolByTarget(prisma, {
+        sekolahId: target?.sekolahId ?? null,
+        npsn: target?.npsn ?? (npsn || null),
+        slug: target?.slug ?? null,
+      });
+      if (!school) return false;
+
+      const resolvedSubStatus = rawSubscriptionStatus ?? status;
+      const now = new Date();
+      const maxTrialWindowMs = (TRIAL_DURATION_DAYS + 7) * DAY_MS;
+      const resolvedExpiresAt =
+        resolvedSubStatus === "TRIAL"
+          ? expiresAt &&
+            expiresAt.getTime() > now.getTime() &&
+            expiresAt.getTime() - now.getTime() <= maxTrialWindowMs
+            ? expiresAt
+            : calculateTrialEndDate(now, TRIAL_DURATION_DAYS)
+          : (expiresAt ?? school.expiresAt);
+
       return prisma.$transaction(async (tx) => {
-        const updated = await tx.sekolah.updateMany({ where: { npsn }, data: { status, expiresAt } });
-        if (!updated.count) return false;
+        await tx.sekolah.update({
+          where: { id: school.id },
+          data: {
+            status,
+            ...(resolvedExpiresAt !== undefined ? { expiresAt: resolvedExpiresAt } : {}),
+          },
+        });
+        await tx.platformSetting.upsert({
+          where: { key: tenantSubscriptionStatusKey(school.id) },
+          create: { key: tenantSubscriptionStatusKey(school.id), value: resolvedSubStatus },
+          update: { value: resolvedSubStatus },
+        });
         if (status === "SUSPENDED") {
           await tx.sesiAkun.updateMany({
-            where: { akun: { sekolah: { npsn } }, revokedAt: null },
+            where: { akun: { sekolahId: school.id }, revokedAt: null },
             data: { revokedAt: new Date() },
           });
         }
@@ -760,11 +800,31 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
       if (!updated) {
         return res.status(404).json({ error: "Tenant tidak ditemukan di LMS." });
       }
+      // Jika payload webhook juga menyertakan status (mis. TRIAL/ACTIVE/SUSPENDED) atau expiresAt, ikut perbarui sekaligus!
+      const rawStatus = typeof req.body?.status === "string" ? req.body.status.trim().toUpperCase() : "";
+      const normalizedRawStatus: "ACTIVE" | "TRIAL" | "SUSPENDED" | "EXPIRED" | null =
+        rawStatus === "ACTIVE" || rawStatus === "TRIAL" || rawStatus === "SUSPENDED" || rawStatus === "EXPIRED"
+          ? rawStatus
+          : null;
+      const parsedExpires = req.body?.expiresAt ? dateValue(req.body.expiresAt) : null;
+      if (normalizedRawStatus) {
+        const dbStatus: Status =
+          normalizedRawStatus === "ACTIVE" || normalizedRawStatus === "TRIAL" ? "ACTIVE" : "SUSPENDED";
+        await store.updateStatus(
+          updated.npsn ?? parsed.npsn ?? "",
+          dbStatus,
+          parsedExpires,
+          normalizedRawStatus,
+          { sekolahId: updated.id, npsn: updated.npsn, slug: updated.slug },
+        );
+      }
       return res.json({
         success: true,
         updated: 1,
         plan: parsed.plan,
         planTier: parsed.plan,
+        ...(normalizedRawStatus ? { status: normalizedRawStatus } : {}),
+        ...(parsedExpires ? { expiresAt: parsedExpires.toISOString() } : {}),
         sekolah: updated,
         message: `Paket tenant ${updated.nama} berhasil diperbarui ke ${parsed.plan}.`,
       });
@@ -775,39 +835,75 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
   }
 
   async function handleStatusUpdate(req: express.Request, res: express.Response) {
-    const npsn = req.params.npsn.trim().toUpperCase();
-    const rawStatus = typeof req.body?.status === "string" ? req.body.status.trim().toUpperCase() : "";
-    const expiresAt = dateValue(req.body?.expiresAt);
-    const dbStatus: Status | null =
-      rawStatus === "ACTIVE" || rawStatus === "TRIAL"
-        ? "ACTIVE"
-        : rawStatus === "SUSPENDED" || rawStatus === "EXPIRED"
+    const rawParam = typeof req.params.npsn === "string" ? req.params.npsn.trim() : "";
+    const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? req.body
+      : {}) as Record<string, unknown>;
+    const isParamNpsn = /^(?:\d{8}|[PK]\d{7})$/i.test(rawParam);
+    const isParamUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawParam);
+
+    const rawNpsn = isParamNpsn
+      ? rawParam.toUpperCase()
+      : typeof body.npsn === "string" && /^(?:\d{8}|[PK]\d{7})$/i.test(body.npsn.trim())
+        ? body.npsn.trim().toUpperCase()
+        : "";
+    const sekolahId = isParamUuid
+      ? rawParam
+      : typeof body.sekolahId === "string" && body.sekolahId.trim()
+        ? body.sekolahId.trim()
+        : typeof body.tenantId === "string" && body.tenantId.trim()
+          ? body.tenantId.trim()
+          : null;
+    const slug =
+      (!isParamNpsn && !isParamUuid && rawParam ? extractSubdomainSlug(rawParam) : null) ??
+      (typeof body.slug === "string" ? extractSubdomainSlug(body.slug) : null) ??
+      (typeof body.subdomain === "string" ? extractSubdomainSlug(body.subdomain) : null);
+
+    const rawStatus = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
+    const normalizedRawStatus: "ACTIVE" | "TRIAL" | "SUSPENDED" | "EXPIRED" | null =
+      rawStatus === "ACTIVE" || rawStatus === "TRIAL" || rawStatus === "SUSPENDED" || rawStatus === "EXPIRED"
+        ? rawStatus
+        : rawStatus === "INACTIVE" || rawStatus === "PENDING"
           ? "SUSPENDED"
           : null;
+    const expiresAt = body.expiresAt ? dateValue(body.expiresAt) : null;
+    const dbStatus: Status | null =
+      normalizedRawStatus === "ACTIVE" || normalizedRawStatus === "TRIAL"
+        ? "ACTIVE"
+        : normalizedRawStatus === "SUSPENDED" || normalizedRawStatus === "EXPIRED"
+          ? "SUSPENDED"
+          : null;
+
     if (
-      !/^(?:\d{8}|[PK]\d{7})$/.test(npsn) ||
+      (!rawNpsn && !sekolahId && !slug) ||
       !dbStatus ||
-      !expiresAt ||
-      (dbStatus === "ACTIVE" && expiresAt <= new Date())
+      !normalizedRawStatus ||
+      (body.expiresAt !== undefined && body.expiresAt !== null && body.expiresAt !== "" && !expiresAt) ||
+      (dbStatus === "ACTIVE" && expiresAt !== null && expiresAt <= new Date())
     ) {
-      return res.status(400).json({ error: "NPSN, status, atau expiresAt UTC tidak valid." });
+      return res.status(400).json({ error: "NPSN/slug, status, atau expiresAt UTC tidak valid." });
     }
-    const rawPlanInput = req.body?.plan ?? req.body?.paket ?? req.body?.tier ?? req.body?.planCode;
+    const rawPlanInput = body.plan ?? body.paket ?? body.tier ?? body.planCode;
     const cleanPlan = rawPlanInput !== undefined ? toCleanPlanCode(rawPlanInput) : undefined;
     if (rawPlanInput !== undefined && !cleanPlan) {
       return res.status(400).json({ error: "Kode paket tidak valid. Gunakan basic, reguler, atau pro." });
     }
     try {
-      if (!(await store.updateStatus(npsn, dbStatus, expiresAt))) {
+      const ok = await store.updateStatus(rawNpsn, dbStatus, expiresAt, normalizedRawStatus, {
+        sekolahId,
+        npsn: rawNpsn || null,
+        slug,
+      });
+      if (!ok) {
         return res.status(404).json({ error: "Tenant tidak ditemukan." });
       }
       if (cleanPlan && store.updatePlan) {
-        await store.updatePlan({ npsn, slug: null, plan: cleanPlan });
+        await store.updatePlan({ sekolahId, npsn: rawNpsn || null, slug, plan: cleanPlan });
       }
       return res.json({
         success: true,
-        status: rawStatus,
-        expiresAt: expiresAt.toISOString(),
+        status: normalizedRawStatus,
+        ...(expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
         ...(cleanPlan ? { plan: cleanPlan } : {}),
       });
     } catch (error) {
@@ -941,6 +1037,12 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     }
   }
 
+  router.patch("/tenants", (req, res) =>
+    req.body?.status ? handleStatusUpdate(req, res) : handlePlanUpdate(req, res),
+  );
+  router.put("/tenants", (req, res) =>
+    req.body?.status ? handleStatusUpdate(req, res) : handlePlanUpdate(req, res),
+  );
   router.patch("/provision", (req, res) => handlePlanUpdate(req, res));
   router.put("/provision", (req, res) => handlePlanUpdate(req, res));
   router.delete("/provision", (req, res) => handleDeleteTenant(req, res));
@@ -951,6 +1053,12 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
   router.patch("/tenants/:npsn/status", (req, res) => handleStatusUpdate(req, res));
   router.put("/tenants/:npsn/status", (req, res) => handleStatusUpdate(req, res));
   router.post("/tenants/:npsn/status", (req, res) => handleStatusUpdate(req, res));
+  router.patch("/tenants/:npsn", (req, res) =>
+    req.body?.status ? handleStatusUpdate(req, res) : handlePlanUpdate(req, res, req.params.npsn),
+  );
+  router.put("/tenants/:npsn", (req, res) =>
+    req.body?.status ? handleStatusUpdate(req, res) : handlePlanUpdate(req, res, req.params.npsn),
+  );
 
   router.post("/tenants/:npsn/payment", (req, res) => handlePaymentSync(req, res, req.params.npsn));
   router.post("/payments", (req, res) => handlePaymentSync(req, res));
@@ -962,6 +1070,13 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     const action = typeof req.body?.action === "string" ? req.body.action.trim().toLowerCase() : "";
     if (action === "delete" || action === "delete_tenant" || action === "delete-tenant") {
       return handleDeleteTenant(req, res);
+    }
+    if (
+      ["update_status", "update-status", "update_tenant", "update-tenant", "bulk_update", "payment_verified"].includes(action) &&
+      typeof req.body?.status === "string" &&
+      req.body.status.trim().length > 0
+    ) {
+      return handleStatusUpdate(req, res);
     }
     if (isPlanUpdateRequest(req.body)) {
       return handlePlanUpdate(req, res);

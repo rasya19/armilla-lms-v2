@@ -1,4 +1,4 @@
-export const TRIAL_DURATION_DAYS = 7;
+export const TRIAL_DURATION_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function previewTrialEndDate(startDate = new Date(), days = TRIAL_DURATION_DAYS): Date {

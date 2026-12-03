@@ -4,6 +4,7 @@ import { normalizeTenantPlan, type TenantPlan } from "./plan-utils.js";
 import { ANNUAL_PLAN_PRICES } from "./notification-payment.js";
 import { cleanText } from "./school-modules-shared.js";
 import { isTrialPlan, TRIAL_DURATION_DAYS } from "./trial-utils.js";
+import { tenantSubscriptionStatusKey } from "./internal-provision.js";
 
 export type MasterSubscriptionStatus = "trial" | "active" | "expired";
 export type MasterPaymentStatus = "unpaid" | "partial" | "paid";
@@ -292,7 +293,7 @@ export function summarizeLocalBillingPayments(
 }
 
 async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterBillingData | null> {
-  const [school, localPayments, localBanks] = await Promise.all([
+  const [school, localPayments, localBanks, subStatusSetting] = await Promise.all([
     prisma.sekolah.findUnique({
       where: { id: sekolahId },
       select: {
@@ -323,6 +324,12 @@ async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterB
       },
     }),
     readLocalFallbackBanks(),
+    prisma.platformSetting
+      .findUnique({
+        where: { key: tenantSubscriptionStatusKey(sekolahId) },
+        select: { value: true },
+      })
+      .catch(() => null),
   ]);
 
   if (!school) return null;
@@ -334,12 +341,21 @@ async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterB
   const daysRemaining =
     expiresMs !== null ? Math.max(0, Math.ceil((expiresMs - now) / DAY_MS)) : null;
 
+  const explicitSubStatus = (subStatusSetting?.value ?? "").trim().toUpperCase();
   let subStatus: MasterSubscriptionStatus = "active";
-  if (school.status !== "ACTIVE" || (expiresMs !== null && expiresMs <= now)) {
+  if (
+    school.status !== "ACTIVE" ||
+    explicitSubStatus === "SUSPENDED" ||
+    explicitSubStatus === "EXPIRED" ||
+    (expiresMs !== null && expiresMs <= now)
+  ) {
     subStatus = "expired";
   } else if (
+    explicitSubStatus === "TRIAL" ||
     isTrialPlan(school.plan) ||
-    (daysRemaining !== null && daysRemaining <= TRIAL_DURATION_DAYS + 1)
+    (explicitSubStatus !== "ACTIVE" &&
+      daysRemaining !== null &&
+      daysRemaining <= Math.max(TRIAL_DURATION_DAYS, 14) + 1)
   ) {
     subStatus = "trial";
   }

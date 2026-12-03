@@ -13,6 +13,7 @@ import {
 } from "./duitku-payment.js";
 import { generateDynamicQris, resolveServerStaticQrisPayload } from "./qris-dynamic.js";
 import { syncPaymentToMasterAdmin } from "./master-billing-sync.js";
+import { tenantSubscriptionStatusKey } from "./internal-provision.js";
 
 export const ANNUAL_PLAN_PRICES: Record<TenantPlan, { label: string; amount: number; days: number }> = {
   basic: { label: "Paket Basic (12 Bulan)", amount: 1_500_000, days: 365 },
@@ -197,7 +198,7 @@ export function subscriptionBillingRoutes(
       const ctx = await getAdminSchoolId(req);
       if (!ctx) return res.status(401).json({ error: "Sesi admin sekolah tidak valid." });
 
-      const [school, recentPayments, bankAccounts, staticQrisPayload] = await Promise.all([
+      const [school, recentPayments, bankAccounts, staticQrisPayload, subStatusSetting] = await Promise.all([
         prisma.sekolah.findUnique({
           where: { id: ctx.sekolahId },
           select: { id: true, nama: true, npsn: true, slug: true, plan: true, status: true, expiresAt: true, adminPhone: true },
@@ -224,8 +225,18 @@ export function subscriptionBillingRoutes(
         }),
         fetchActiveMasterBankAccounts(),
         resolveServerStaticQrisPayload(),
+        prisma.platformSetting.findUnique({
+          where: { key: tenantSubscriptionStatusKey(ctx.sekolahId) },
+          select: { value: true },
+        }),
       ]);
       if (!school) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
+
+      const storedSubStatus = (subStatusSetting?.value || "").trim().toUpperCase();
+      const effectiveSchoolStatus =
+        school.status === "ACTIVE" && storedSubStatus === "TRIAL"
+          ? "TRIAL"
+          : school.status;
 
       const now = Date.now();
       const daysRemaining = school.expiresAt
@@ -240,6 +251,7 @@ export function subscriptionBillingRoutes(
       return res.json({
         sekolah: {
           ...school,
+          status: effectiveSchoolStatus,
           plan: normalizeTenantPlan(school.plan),
           expiresAt: school.expiresAt ? school.expiresAt.toISOString() : null,
           daysRemaining,

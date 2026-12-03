@@ -21,6 +21,7 @@ import { hasPlanAccess, type PlanSlug } from "./subscriptionPlans";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { buildSandboxHeaders } from "../utils/safeUrl";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import { MonthlyAttendanceGrid, type MonthlyAttendanceCode } from "./MonthlyAttendanceGrid";
 
 type TutorAttendanceMethod = "TATAP_MUKA" | "DARING" | "TUTORIAL";
 type TutorAttendanceStatus = "MENUNGGU" | "DISETUJUI" | "DITOLAK";
@@ -38,6 +39,7 @@ type TutorAttendanceRecord = {
   mapelNama: string;
   metode: TutorAttendanceMethod;
   materi: string;
+  kehadiran?: MonthlyAttendanceCode;
   status: TutorAttendanceStatus;
   catatanAdmin: string | null;
   dibuatOleh: "GURU" | "ADMIN";
@@ -63,6 +65,10 @@ type RekapPerGuruRow = {
   guruNama: string;
   nuptk: string | null;
   totalInput: number;
+  hadir?: number;
+  sakit?: number;
+  izin?: number;
+  alpa?: number;
   disetujui: number;
   menunggu: number;
   ditolak: number;
@@ -80,6 +86,7 @@ type AdminTutorAttendancePayload = {
   kelasList: Array<{ id: string; nama: string }>;
   mapelList: Array<{ id: string; nama: string }>;
   records: TutorAttendanceRecord[];
+  gridByGuru?: Record<string, Record<string, { id: string; kehadiran: MonthlyAttendanceCode; status: TutorAttendanceStatus }>>;
   rekapPerGuru: RekapPerGuruRow[];
   honorConfig: TutorHonorConfig;
 };
@@ -139,6 +146,8 @@ export function SchoolTutorAttendanceView({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [savingCellKey, setSavingCellKey] = useState<string | null>(null);
+  const [optimisticGrid, setOptimisticGrid] = useState<Record<string, Record<string, MonthlyAttendanceCode | null>>>({});
 
   // Form tambah absen manual oleh Admin
   const [showAddForm, setShowAddForm] = useState(false);
@@ -149,6 +158,7 @@ export function SchoolTutorAttendanceView({
     kelasId: "",
     mapelId: "",
     metode: "TATAP_MUKA" as TutorAttendanceMethod,
+    kehadiran: "HADIR" as MonthlyAttendanceCode,
     materi: "",
   });
 
@@ -173,6 +183,16 @@ export function SchoolTutorAttendanceView({
       const body = (await res.json().catch(() => null)) as (AdminTutorAttendancePayload & { error?: string }) | null;
       if (!res.ok || !body) throw new Error(body?.error || "Data absensi tutor belum dapat dimuat.");
       setData(body);
+      const nextGrid: Record<string, Record<string, MonthlyAttendanceCode | null>> = {};
+      for (const [gid, daysMap] of Object.entries(body.gridByGuru ?? {})) {
+        nextGrid[gid] = {};
+        for (const [iso, cell] of Object.entries(daysMap)) {
+          if (cell.status !== "DITOLAK") {
+            nextGrid[gid][iso] = cell.kehadiran;
+          }
+        }
+      }
+      setOptimisticGrid(nextGrid);
       setHonorDraft(body.honorConfig);
       const alreadyConfigured =
         body.honorConfig.mode !== "NONE" || Object.keys(body.honorConfig.perGuru ?? {}).length > 0;
@@ -193,6 +213,60 @@ export function SchoolTutorAttendanceView({
     void loadData(controller.signal);
     return () => controller.abort();
   }, [loadData]);
+
+  async function handleToggleTutorGridCell(
+    guruId: string,
+    isoDate: string,
+    nextStatus: MonthlyAttendanceCode | null,
+  ) {
+    const cellKey = `${guruId}::${isoDate}`;
+    setSavingCellKey(cellKey);
+    setError("");
+    setOptimisticGrid((prev) => ({
+      ...prev,
+      [guruId]: { ...(prev[guruId] ?? {}), [isoDate]: nextStatus },
+    }));
+    try {
+      const res = await fetchWithTimeout("/api/sekolah/absen-tutor/grid", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bulan,
+          cells: [{ guruId, tanggal: isoDate, kehadiran: nextStatus }],
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menyimpan kehadiran tutor.");
+      await loadData();
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal menyimpan kehadiran tutor."));
+      await loadData();
+    } finally {
+      setSavingCellKey(null);
+    }
+  }
+
+  async function handleMarkAllTutorsHadirToday(isoDate: string) {
+    if (!data || data.gurus.length === 0) return;
+    setSavingCellKey(`all::${isoDate}`);
+    setError("");
+    try {
+      const cells = data.gurus.map((g) => ({ guruId: g.id, tanggal: isoDate, kehadiran: "HADIR" as const }));
+      const res = await fetchWithTimeout("/api/sekolah/absen-tutor/grid", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bulan, cells }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menandai semua tutor hadir.");
+      setNotice(`Semua tutor aktif (${cells.length}) ditandai Hadir (H) pada ${isoDate}.`);
+      await loadData();
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal menandai semua tutor hadir."));
+    } finally {
+      setSavingCellKey(null);
+    }
+  }
 
   async function handleAddManual(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -302,8 +376,11 @@ export function SchoolTutorAttendanceView({
       No: i + 1,
       "Nama Tutor": r.guruNama,
       NUPTK: r.nuptk ?? "-",
-      "Total Input": r.totalInput,
-      "Pertemuan Disetujui": r.disetujui,
+      Hadir: r.hadir ?? r.disetujui,
+      Sakit: r.sakit ?? 0,
+      Izin: r.izin ?? 0,
+      Alpa: r.alpa ?? 0,
+      "Disetujui (Honor)": r.disetujui,
       Menunggu: r.menunggu,
       Ditolak: r.ditolak,
       ...(showHonor ? { "Estimasi Honor (Rp)": r.totalHonor } : {}),
@@ -503,6 +580,27 @@ export function SchoolTutorAttendanceView({
         </div>
       </div>
 
+      {/* Grid Kalender Bulanan Tutor (Tanggal 1-31, Klik Cepat H/S/I/A tanpa wajib materi) */}
+      {activeTab === "daftar" && data && (
+        <MonthlyAttendanceGrid
+          title="Grid Kalender Kehadiran Tutor (Tanggal 1–31)"
+          entityLabel="Nama Tutor"
+          bulan={bulan}
+          onChangeBulan={setBulan}
+          todayIso={todayDateValue()}
+          rows={(guruFilter ? data.gurus.filter((g) => g.id === guruFilter) : data.gurus).map((g) => ({
+            id: g.id,
+            name: g.nama,
+            subtitle: g.nuptk ? `NUPTK: ${g.nuptk}` : null,
+          }))}
+          matrix={optimisticGrid}
+          savingCellKey={savingCellKey}
+          onToggleCell={(guruId, iso, next) => void handleToggleTutorGridCell(guruId, iso, next)}
+          onMarkAllTodayHadir={(iso) => void handleMarkAllTutorsHadirToday(iso)}
+          emptyText="Belum ada data tutor aktif pada lembaga ini."
+        />
+      )}
+
       {/* Form Catat Absen Manual */}
       {showAddForm && data && (
         <form onSubmit={handleAddManual} className={panelClass}>
@@ -577,14 +675,26 @@ export function SchoolTutorAttendanceView({
               </select>
             </label>
             <label className="block text-xs font-bold">
-              Materi / Catatan Pertemuan *
+              Status Kehadiran (H / S / I / A)
+              <select
+                value={addForm.kehadiran}
+                onChange={(e) => setAddForm({ ...addForm, kehadiran: e.target.value as MonthlyAttendanceCode })}
+                className={inputClass}
+              >
+                <option value="HADIR">H · Hadir</option>
+                <option value="SAKIT">S · Sakit</option>
+                <option value="IZIN">I · Izin</option>
+                <option value="ALPA">A · Alpa</option>
+              </select>
+            </label>
+            <label className="block text-xs font-bold sm:col-span-2">
+              Materi / Catatan Pertemuan (Opsional)
               <input
                 type="text"
-                required
                 maxLength={300}
                 value={addForm.materi}
                 onChange={(e) => setAddForm({ ...addForm, materi: e.target.value })}
-                placeholder="Contoh: Pembahasan Modul 3 Bahasa Indonesia"
+                placeholder="Opsional — kosongkan bila absen per tanggal saja"
                 className={inputClass}
               />
             </label>
@@ -640,9 +750,13 @@ export function SchoolTutorAttendanceView({
                       </td>
                       <td className="px-3 py-3 text-xs">
                         <span className="inline-flex rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
-                          {methodLabel(r.metode)}
+                          {r.kehadiran ?? "HADIR"} · {methodLabel(r.metode)}
                         </span>
-                        <p className="mt-1 max-w-xs break-words">{r.materi}</p>
+                        {r.materi ? (
+                          <p className="mt-1 max-w-xs break-words">{r.materi}</p>
+                        ) : (
+                          <p className="mt-1 text-[11px] italic opacity-60">Tanpa catatan materi</p>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <span
@@ -724,10 +838,14 @@ export function SchoolTutorAttendanceView({
             <EmptyState title="Belum ada data tutor aktif" description="Tambahkan data guru/tutor terlebih dahulu di menu Data Guru." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
+              <table className="w-full min-w-[700px] text-left text-xs sm:text-sm">
                 <thead className="border-b border-slate-200 text-[11px] font-extrabold uppercase text-slate-500">
                   <tr>
                     <th className="px-3 py-2.5">Nama Tutor</th>
+                    <th className="px-2 py-2.5 text-center text-emerald-600">H</th>
+                    <th className="px-2 py-2.5 text-center text-amber-600">S</th>
+                    <th className="px-2 py-2.5 text-center text-sky-600">I</th>
+                    <th className="px-2 py-2.5 text-center text-rose-600">A</th>
                     <th className="px-3 py-2.5 text-center">Disetujui</th>
                     <th className="px-3 py-2.5 text-center">Menunggu</th>
                     <th className="px-3 py-2.5 text-center">Ditolak</th>
@@ -741,6 +859,10 @@ export function SchoolTutorAttendanceView({
                         <p className="font-bold">{r.guruNama}</p>
                         <p className="font-mono text-[11px] opacity-70">{r.nuptk || "Tanpa NUPTK"}</p>
                       </td>
+                      <td className="px-2 py-3 text-center font-mono font-extrabold tabular-nums text-emerald-600">{r.hadir ?? r.disetujui}</td>
+                      <td className="px-2 py-3 text-center font-mono font-bold tabular-nums text-amber-600">{r.sakit ?? 0}</td>
+                      <td className="px-2 py-3 text-center font-mono font-bold tabular-nums text-sky-600">{r.izin ?? 0}</td>
+                      <td className="px-2 py-3 text-center font-mono font-bold tabular-nums text-rose-600">{r.alpa ?? 0}</td>
                       <td className="px-3 py-3 text-center font-black tabular-nums text-emerald-600">{r.disetujui}</td>
                       <td className="px-3 py-3 text-center font-bold tabular-nums text-amber-600">{r.menunggu}</td>
                       <td className="px-3 py-3 text-center font-bold tabular-nums text-rose-600">{r.ditolak}</td>
@@ -1178,14 +1300,13 @@ export function TeacherTutorAttendanceSection({ sandboxRole }: { sandboxRole?: "
             </select>
           </label>
           <label className="block text-xs font-bold sm:col-span-2 lg:col-span-4">
-            Ringkasan Materi / Kegiatan Pertemuan *
+            Ringkasan Materi / Kegiatan Pertemuan (Opsional)
             <input
               type="text"
-              required
               maxLength={300}
               value={form.materi}
               onChange={(e) => setForm({ ...form, materi: e.target.value })}
-              placeholder="Contoh: Diskusi Modul 2 Matematika & latihan soal"
+              placeholder="Opsional — kosongkan bila hanya mencatat kehadiran pertemuan"
               className={inputClass}
             />
           </label>

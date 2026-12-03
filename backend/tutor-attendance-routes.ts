@@ -6,6 +6,7 @@ import { normalizeTenantPlan } from "./plan-utils.js";
 
 export type TutorAttendanceMethod = "TATAP_MUKA" | "DARING" | "TUTORIAL";
 export type TutorAttendanceStatus = "MENUNGGU" | "DISETUJUI" | "DITOLAK";
+export type TutorKehadiranStatus = "HADIR" | "SAKIT" | "IZIN" | "ALPA";
 export type TutorHonorMode = "NONE" | "PER_PERTEMUAN" | "BULANAN" | "KOMBINASI";
 
 export type TutorAttendanceRecord = {
@@ -20,6 +21,7 @@ export type TutorAttendanceRecord = {
   mapelNama: string;
   metode: TutorAttendanceMethod;
   materi: string;
+  kehadiran?: TutorKehadiranStatus;
   status: TutorAttendanceStatus;
   catatanAdmin: string | null;
   dibuatOleh: "GURU" | "ADMIN";
@@ -50,7 +52,13 @@ const DEFAULT_HONOR_CONFIG: TutorHonorConfig = {
 
 const VALID_METHODS = new Set<TutorAttendanceMethod>(["TATAP_MUKA", "DARING", "TUTORIAL"]);
 const VALID_STATUSES = new Set<TutorAttendanceStatus>(["MENUNGGU", "DISETUJUI", "DITOLAK"]);
+const VALID_KEHADIRAN = new Set<TutorKehadiranStatus>(["HADIR", "SAKIT", "IZIN", "ALPA"]);
 const VALID_HONOR_MODES = new Set<TutorHonorMode>(["NONE", "PER_PERTEMUAN", "BULANAN", "KOMBINASI"]);
+
+export function resolveTutorKehadiran(record: Pick<TutorAttendanceRecord, "kehadiran">): TutorKehadiranStatus {
+  const k = record.kehadiran;
+  return k && VALID_KEHADIRAN.has(k) ? k : "HADIR";
+}
 
 function currentWibMonth(now = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -270,9 +278,32 @@ export function schoolTutorAttendanceRoutes(resolveAdmin: AdminSessionResolver) 
         ? sortedRecords.filter((r) => r.guruId === guruFilter)
         : sortedRecords;
 
+      const gridByGuru: Record<
+        string,
+        Record<string, { id: string; kehadiran: TutorKehadiranStatus; status: TutorAttendanceStatus }>
+      > = {};
+      for (const r of sortedRecords) {
+        if (!gridByGuru[r.guruId]) gridByGuru[r.guruId] = {};
+        if (!gridByGuru[r.guruId][r.tanggal]) {
+          gridByGuru[r.guruId][r.tanggal] = {
+            id: r.id,
+            kehadiran: resolveTutorKehadiran(r),
+            status: r.status,
+          };
+        }
+      }
+
       const rekapPerGuru = gurus.map((g) => {
         const list = allRecords.filter((r) => r.guruId === g.id);
-        const disetujui = list.filter((r) => r.status === "DISETUJUI").length;
+        const nonRejected = list.filter((r) => r.status !== "DITOLAK");
+        const hadir = nonRejected.filter((r) => resolveTutorKehadiran(r) === "HADIR").length;
+        const sakit = nonRejected.filter((r) => resolveTutorKehadiran(r) === "SAKIT").length;
+        const izin = nonRejected.filter((r) => resolveTutorKehadiran(r) === "IZIN").length;
+        const alpa = nonRejected.filter((r) => resolveTutorKehadiran(r) === "ALPA").length;
+        // Hanya kehadiran HADIR (H) yang valid/DISETUJUI masuk hitungan honor PER_PERTEMUAN
+        const disetujui = list.filter(
+          (r) => r.status === "DISETUJUI" && resolveTutorKehadiran(r) === "HADIR",
+        ).length;
         const menunggu = list.filter((r) => r.status === "MENUNGGU").length;
         const ditolak = list.filter((r) => r.status === "DITOLAK").length;
         const honor = isPro
@@ -283,6 +314,10 @@ export function schoolTutorAttendanceRoutes(resolveAdmin: AdminSessionResolver) 
           guruNama: g.nama,
           nuptk: g.nuptk ?? null,
           totalInput: list.length,
+          hadir,
+          sakit,
+          izin,
+          alpa,
           disetujui,
           menunggu,
           ditolak,
@@ -298,6 +333,7 @@ export function schoolTutorAttendanceRoutes(resolveAdmin: AdminSessionResolver) 
         kelasList,
         mapelList,
         records: filteredRecords,
+        gridByGuru,
         rekapPerGuru,
         honorConfig: effectiveHonorConfig,
       });
@@ -320,11 +356,12 @@ export function schoolTutorAttendanceRoutes(resolveAdmin: AdminSessionResolver) 
       const mapelId = cleanStr(body.mapelId, 100) || null;
       const metodeRaw = cleanStr(body.metode, 30).toUpperCase() as TutorAttendanceMethod;
       const metode: TutorAttendanceMethod = VALID_METHODS.has(metodeRaw) ? metodeRaw : "TATAP_MUKA";
+      const kehadiranRaw = cleanStr(body.kehadiran, 20).toUpperCase() as TutorKehadiranStatus;
+      const kehadiran: TutorKehadiranStatus = VALID_KEHADIRAN.has(kehadiranRaw) ? kehadiranRaw : "HADIR";
       const materi = cleanStr(body.materi, 300);
       const jamMasuk = /^\d{2}:\d{2}$/.test(cleanStr(body.jamMasuk, 10)) ? cleanStr(body.jamMasuk, 10) : currentWibTime();
 
       if (!guruId) return res.status(400).json({ error: "Pilih tutor terlebih dahulu." });
-      if (!materi) return res.status(400).json({ error: "Materi atau catatan pertemuan wajib diisi." });
 
       const [guru, kelas, mapel] = await Promise.all([
         prisma.guru.findFirst({ where: { id: guruId, sekolahId, status: "Aktif" }, select: { id: true, nama: true } }),
@@ -347,6 +384,7 @@ export function schoolTutorAttendanceRoutes(resolveAdmin: AdminSessionResolver) 
         mapelNama: mapel?.nama ?? (cleanStr(body.mapelNama, 100) || "Pembelajaran Kesetaraan"),
         metode,
         materi,
+        kehadiran,
         status: "DISETUJUI",
         catatanAdmin: null,
         dibuatOleh: "ADMIN",
@@ -358,6 +396,95 @@ export function schoolTutorAttendanceRoutes(resolveAdmin: AdminSessionResolver) 
     } catch (error) {
       console.error("Gagal mencatat absen tutor manual:", error);
       return res.status(503).json({ error: "Absen tutor belum dapat disimpan." });
+    }
+  });
+
+  // PUT /api/sekolah/absen-tutor/grid — Simpan klik cepat grid kalender bulanan tutor (1-31, H/S/I/A/kosong) tanpa wajib materi
+  router.put("/absen-tutor/grid", async (req, res) => {
+    try {
+      const session = await resolveAdmin(req);
+      if (!session) return res.status(401).json({ error: "Sesi admin sekolah tidak valid." });
+      const { sekolahId } = session;
+
+      const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+      const bulan = normalizeMonthParam(body.bulan);
+      const rawCells = Array.isArray(body.cells) ? body.cells : [];
+      if (rawCells.length === 0 || rawCells.length > 1000) {
+        return res.status(400).json({ error: "Daftar perubahan sel absensi tutor tidak valid." });
+      }
+
+      const activeGurus = await prisma.guru.findMany({
+        where: { sekolahId, status: "Aktif" },
+        select: { id: true, nama: true },
+        take: 500,
+      });
+      const guruMap = new Map(activeGurus.map((g) => [g.id, g.nama]));
+
+      let records = await readMonthlyAttendance(sekolahId, bulan);
+      let updatedCount = 0;
+      let removedCount = 0;
+
+      for (const item of rawCells) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const cell = item as Record<string, unknown>;
+        const guruId = cleanStr(cell.guruId, 100);
+        const tanggal = normalizeDateParam(cell.tanggal);
+        if (!guruId || !guruMap.has(guruId) || !tanggal || !tanggal.startsWith(`${bulan}-`)) continue;
+
+        const rawKehadiran = cell.kehadiran === null || cell.kehadiran === ""
+          ? null
+          : (cleanStr(cell.kehadiran, 20).toUpperCase() as TutorKehadiranStatus);
+
+        if (rawKehadiran === null) {
+          const beforeLen = records.length;
+          records = records.filter((r) => !(r.guruId === guruId && r.tanggal === tanggal));
+          if (records.length < beforeLen) removedCount += 1;
+          continue;
+        }
+
+        if (!VALID_KEHADIRAN.has(rawKehadiran)) continue;
+
+        const existingIdx = records.findIndex((r) => r.guruId === guruId && r.tanggal === tanggal);
+        if (existingIdx >= 0) {
+          records[existingIdx] = {
+            ...records[existingIdx],
+            kehadiran: rawKehadiran,
+            status: "DISETUJUI",
+          };
+        } else {
+          records.unshift({
+            id: `at-${crypto.randomUUID()}`,
+            guruId,
+            guruNama: guruMap.get(guruId) ?? "Tutor",
+            tanggal,
+            jamMasuk: currentWibTime(),
+            kelasId: null,
+            kelasNama: "Kehadiran Harian",
+            mapelId: null,
+            mapelNama: "Umum",
+            metode: "TATAP_MUKA",
+            materi: "",
+            kehadiran: rawKehadiran,
+            status: "DISETUJUI",
+            catatanAdmin: null,
+            dibuatOleh: "ADMIN",
+            createdAt: new Date().toISOString(),
+          });
+        }
+        updatedCount += 1;
+      }
+
+      await writeMonthlyAttendance(sekolahId, bulan, records.slice(0, 2000));
+      return res.json({
+        saved: true,
+        bulan,
+        updatedCount,
+        removedCount,
+        message: "Kehadiran tutor pada kalender bulanan berhasil disimpan.",
+      });
+    } catch (error) {
+      console.error("Gagal menyimpan grid absensi tutor:", error);
+      return res.status(503).json({ error: "Grid absensi tutor belum dapat disimpan." });
     }
   });
 
@@ -541,9 +668,9 @@ export function teacherTutorAttendanceRoutes(resolveTeacher: TeacherContextResol
       const mapelId = cleanStr(body.mapelId, 100) || null;
       const metodeRaw = cleanStr(body.metode, 30).toUpperCase() as TutorAttendanceMethod;
       const metode: TutorAttendanceMethod = VALID_METHODS.has(metodeRaw) ? metodeRaw : "TATAP_MUKA";
+      const kehadiranRaw = cleanStr(body.kehadiran, 20).toUpperCase() as TutorKehadiranStatus;
+      const kehadiran: TutorKehadiranStatus = VALID_KEHADIRAN.has(kehadiranRaw) ? kehadiranRaw : "HADIR";
       const materi = cleanStr(body.materi, 300);
-
-      if (!materi) return res.status(400).json({ error: "Tuliskan ringkasan materi atau kegiatan pertemuan." });
 
       const [kelas, mapel] = await Promise.all([
         kelasId ? prisma.kelas.findFirst({ where: { id: kelasId, sekolahId }, select: { id: true, nama: true } }) : null,
@@ -564,6 +691,7 @@ export function teacherTutorAttendanceRoutes(resolveTeacher: TeacherContextResol
         mapelNama: mapel?.nama ?? "Pembelajaran Kesetaraan",
         metode,
         materi,
+        kehadiran,
         status: "MENUNGGU",
         catatanAdmin: null,
         dibuatOleh: "GURU",

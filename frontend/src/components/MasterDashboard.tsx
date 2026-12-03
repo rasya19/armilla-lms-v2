@@ -1,38 +1,26 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  BarChart3, Bell, Building2, CalendarDays, ClipboardList, CreditCard, Database,
-  FileText, Landmark, LayoutDashboard, LogOut, MoreHorizontal, Search, Settings,
-  ShieldCheck, Target, UsersRound, WalletCards, X,
+  Building2, CalendarDays, ClipboardList,
+  Landmark, LayoutDashboard, MoreHorizontal, Search, Settings,
+  WalletCards,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { BrandLogo } from "./BrandLogo";
 import { MasterDinasPanel, MasterGlobalThemePanel, MasterSchools } from "./MasterSchools";
 import { MasterPayments } from "./MasterPayments";
 import { MasterSchoolRegistrations } from "./MasterSchoolRegistrations";
+import { MasterNavSidebar, type MasterNavItem } from "./master/MasterNavSidebar";
 import { CardGridSkeleton, TableSkeleton } from "./DashboardUI";
 import { getCached, setCached } from "./schoolCache";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 
-type MenuItem = { id: string; label: string; icon: LucideIcon; description: string };
-const menuItems: MenuItem[] = [
-  { id: "dashboard", label: "Ringkasan", icon: LayoutDashboard, description: "Ikhtisar aktivitas platform." },
-  { id: "verifikasi", label: "Pendaftaran Sekolah", icon: ClipboardList, description: "Tinjau permohonan pendaftaran lembaga." },
-  { id: "tenant", label: "Kelola Tenant", icon: Building2, description: "Kelola tenant, paket langganan, dan sinkronisasi ke LMS." },
-  { id: "dinas", label: "Dinas Wilayah", icon: Landmark, description: "Kelola akun verifikator Dinas Pendidikan & akses portal wilayah." },
-  { id: "linimasa", label: "Linimasa", icon: CalendarDays, description: "Linimasa pendaftaran lembaga." },
-  { id: "tim", label: "Tim Admin", icon: UsersRound, description: "Kelola tim administrasi." },
-  { id: "berkas", label: "Berkas", icon: FileText, description: "Kelola berkas platform." },
-  { id: "pembayaran", label: "Semua Pembayaran", icon: WalletCards, description: "Pantau pembayaran dan transaksi platform." },
-  { id: "anggaran", label: "Anggaran", icon: CreditCard, description: "Kelola anggaran platform." },
-  { id: "pengaturan", label: "Pengaturan", icon: Settings, description: "Pengaturan platform." },
-  { id: "rekening", label: "Rekening Bank", icon: CreditCard, description: "Kelola rekening untuk pembayaran." },
-  { id: "prospek", label: "CRM Prospek", icon: Target, description: "Kelola informasi calon pelanggan." },
-  { id: "afiliasi", label: "Kelola Afiliasi", icon: UsersRound, description: "Kelola mitra dan program afiliasi." },
-  { id: "pengumuman", label: "Kelola Pengumuman", icon: Bell, description: "Kelola pengumuman untuk lembaga." },
-  { id: "audit", label: "Audit Log", icon: ShieldCheck, description: "Tinjau aktivitas administrasi platform." },
-  { id: "analitik", label: "Analytics Sistem", icon: BarChart3, description: "Pantau informasi penggunaan platform." },
-  { id: "pendaftar", label: "Rekap Pendaftar", icon: Database, description: "Lihat rekap pendaftaran lembaga." },
+const menuItems: MasterNavItem[] = [
+  { id: "dashboard", label: "Ringkasan", icon: LayoutDashboard, description: "Ikhtisar aktivitas platform LMS Kesetaraan.", section: "utama" },
+  { id: "verifikasi", label: "Pendaftaran PKBM", icon: ClipboardList, description: "Tinjau dan verifikasi permohonan pendaftaran lembaga PKBM.", section: "utama" },
+  { id: "tenant", label: "Kelola Tenant PKBM", icon: Building2, description: "Kelola tenant PKBM, filter status, paket LMS (Basic/Reguler/Pro), dan aksi massal.", section: "utama" },
+  { id: "pembayaran", label: "Semua Pembayaran", icon: WalletCards, description: "Pantau tagihan DP/Pelunasan/Lunas dan transaksi langganan LMS.", section: "utama" },
+  { id: "dinas", label: "Dinas Wilayah", icon: Landmark, description: "Kelola akun verifikator Dinas Pendidikan & akses portal wilayah.", section: "wilayah" },
+  { id: "pengaturan", label: "Tema Global LMS", icon: Settings, description: "Pengaturan tema tampilan global untuk seluruh portal lembaga.", section: "wilayah" },
+  { id: "linimasa", label: "Linimasa Pendaftaran", icon: CalendarDays, description: "Linimasa masuk pendaftaran lembaga PKBM terbaru.", section: "sistem" },
 ];
 
 type Registration = { id: string; namaSekolah: string; npsn: string | null; status: "MENUNGGU" | "DISETUJUI" | "DITOLAK"; dibuatPada: string };
@@ -143,12 +131,16 @@ export function MasterDashboard({ name, error, onLogout }: MasterDashboardProps)
 
   return <div className="master-shell master-dashboard">
     {menuOpen && <button type="button" onClick={() => setMenuOpen(false)} aria-label="Tutup menu" className="fixed inset-0 z-30 bg-slate-950/70 md:hidden" />}
-    <aside id="master-menu" className={`master-sidebar ${menuOpen ? "master-sidebar-open" : ""}`}>
-      <div className="flex items-center justify-between gap-3 px-3 pb-7 pt-2"><div className="flex items-center gap-3"><BrandLogo alt="Logo SIPUT PKBM" className="h-10 w-10 rounded-xl border border-white/15" /><div><p className="font-bold tracking-tight text-white">SIPUT PKBM</p><p className="mt-0.5 text-[11px] text-slate-400">PANEL PLATFORM</p></div></div><button type="button" onClick={() => setMenuOpen(false)} aria-label="Tutup menu" className="text-slate-300 md:hidden"><X size={20} /></button></div>
-      <p className="px-3 pb-3 text-[10px] font-bold tracking-[0.18em] text-slate-500">MENU UTAMA</p>
-      <nav aria-label="Menu master admin" className="min-h-0 flex-1 space-y-1 overflow-y-auto">{menuItems.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" onClick={() => selectMenu(item.id)} aria-current={activeId === item.id ? "page" : undefined} className={`master-nav-item ${activeId === item.id ? "master-nav-active" : ""}`}><Icon size={18} /><span>{item.label}</span></button>; })}</nav>
-      <div className="master-profile"><span className="master-avatar">{initials}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-white">{name}</p><p className="mt-1 text-xs text-slate-400">Master Admin <span className="text-emerald-400">●</span> Online</p></div><button type="button" onClick={onLogout} aria-label="Keluar" title="Keluar" className="text-slate-400 hover:text-white"><LogOut size={18} /></button></div>
-    </aside>
+    <MasterNavSidebar
+      items={menuItems}
+      activeId={activeId}
+      menuOpen={menuOpen}
+      onCloseMenu={() => setMenuOpen(false)}
+      onSelectMenu={selectMenu}
+      adminName={name}
+      initials={initials}
+      onLogout={onLogout}
+    />
     <main className="master-main">
       <header className="master-header"><div className="flex min-w-0 items-start gap-3"><div><p className="master-eyebrow">WORKSPACE / MASTER ADMIN</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">{activeId === "dashboard" ? "LMS Kesetaraan - Master Admin" : active.label}</h1><p className="mt-2 text-sm leading-6 text-slate-400">{activeId === "dashboard" ? `Selamat datang kembali, ${name} — ikhtisar panel platform.` : active.description}</p></div></div>
         <div className="master-mobile-profile"><span className="master-avatar">{initials}</span><div><strong>{name}</strong><span>● Online · Master Admin</span></div></div>

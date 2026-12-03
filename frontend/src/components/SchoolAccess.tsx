@@ -893,6 +893,9 @@ export function SchoolHome() {
         const body = (await res.json().catch(() => null)) as {
           success?: boolean;
           data?: {
+            school?: {
+              package?: string | null;
+            };
             subscription?: {
               status: "trial" | "active" | "expired";
               expires_at: string | null;
@@ -903,6 +906,12 @@ export function SchoolHome() {
         } | null;
         if (!controller.signal.aborted && body?.success && body.data?.subscription) {
           setBillingSub(body.data.subscription);
+          if (body.data.subscription.expires_at) {
+            setExpiresAt(body.data.subscription.expires_at);
+          }
+          if (body.data.school?.package) {
+            setPlan(resolvePlanSlug(body.data.school.package));
+          }
         }
       })
       .catch(() => {

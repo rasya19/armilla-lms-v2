@@ -18,7 +18,7 @@ test("internal provisioning authenticates, validates, and returns a usable tempo
   const app = express();
   app.use("/api/internal", internalProvisionRouter({
     async provision(data, passwordHash) { calls++; hash = passwordHash; assert.equal(data.adminEmail, "admin@example.invalid"); return "tenant-id"; },
-    async updateStatus(npsn, status, expiresAt) { calls++; assert.equal(npsn, "P1234567"); assert.equal(status, "SUSPENDED"); assert.equal(expiresAt.toISOString(), "2099-12-31T23:59:59.000Z"); return true; },
+    async updateStatus(npsn, status, expiresAt) { calls++; assert.equal(npsn, "P1234567"); assert.equal(status, "SUSPENDED"); assert.equal(expiresAt?.toISOString(), "2099-12-31T23:59:59.000Z"); return true; },
     async getTheme() { return null; },
     async updateTheme() { return 0; },
   }, { secret: () => secret }));
@@ -360,6 +360,96 @@ test("internal 2-way sync supports slug numeric suffixes, TRIAL status, payment 
     assert.equal(del2.status, 200);
     assert.equal((await del2.json()).alreadyDeleted, true);
     assert.deepEqual(deletedTargets, ["P1234567"]);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
+
+test("status webhook supports TRIAL, slug targets, and combined plan + status updates", async () => {
+  const statusCalls: Array<{
+    npsn: string;
+    dbStatus: string;
+    rawSubStatus?: string;
+    slug?: string | null;
+  }> = [];
+  const planCalls: Array<{ plan: string; npsn: string | null; slug: string | null }> = [];
+
+  const app = express().use(
+    internalProvisionRouter(
+      {
+        provision: async () => "unused",
+        async updateStatus(npsn, dbStatus, _expiresAt, rawSubscriptionStatus, target) {
+          statusCalls.push({
+            npsn,
+            dbStatus,
+            rawSubStatus: rawSubscriptionStatus,
+            slug: target?.slug ?? null,
+          });
+          return true;
+        },
+        async getTheme() {
+          return null;
+        },
+        async updateTheme() {
+          return 0;
+        },
+        async updatePlan(data) {
+          planCalls.push({ plan: data.plan, npsn: data.npsn, slug: data.slug });
+          return {
+            id: "school-1",
+            nama: "PKBM Bangkit Mandiri",
+            slug: data.slug ?? "bangkit-mandiri",
+            npsn: data.npsn ?? "P9996315",
+            plan: data.plan,
+          };
+        },
+      },
+      { secret: () => "secret" },
+    ),
+  );
+
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}`;
+    const headers = { authorization: "Bearer secret", "content-type": "application/json" };
+
+    // 1) TRIAL status update with plan by NPSN
+    const trialRes = await fetch(`${base}/tenants/P9996315/status`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "TRIAL", plan: "Pro", expiresAt: future }),
+    });
+    assert.equal(trialRes.status, 200);
+    const trialJson = (await trialRes.json()) as { status: string; plan: string };
+    assert.equal(trialJson.status, "TRIAL");
+    assert.equal(trialJson.plan, "pro");
+
+    // 2) Status update by subdomain slug without explicit expiresAt
+    const slugRes = await fetch(`${base}/tenants/bangkit-mandiri`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "TRIAL" }),
+    });
+    assert.equal(slugRes.status, 200);
+
+    // 3) Combined plan + status payload sent to /tenants/:npsn/plan
+    const planWithStatusRes = await fetch(`${base}/tenants/P9996315/plan`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ plan: "Reguler", status: "ACTIVE", expiresAt: future }),
+    });
+    assert.equal(planWithStatusRes.status, 200);
+
+    assert.equal(statusCalls.length, 3);
+    assert.equal(statusCalls[0].rawSubStatus, "TRIAL");
+    assert.equal(statusCalls[0].dbStatus, "ACTIVE");
+    assert.equal(statusCalls[1].slug, "bangkit-mandiri");
+    assert.equal(statusCalls[2].rawSubStatus, "ACTIVE");
+    assert.equal(planCalls.length, 2);
   } finally {
     server.close();
     await once(server, "close");

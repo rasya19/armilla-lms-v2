@@ -15,6 +15,7 @@ import { DashboardHero, EmptyState, TableSkeleton } from "./DashboardUI";
 import { useGlassConfirm } from "./GlassConfirm";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import { MonthlyAttendanceGrid, type MonthlyAttendanceCode } from "./MonthlyAttendanceGrid";
 
 export type PresensiStatus = "HADIR" | "IZIN" | "SAKIT" | "ALPA";
 
@@ -44,6 +45,7 @@ export type AttendanceSheetPayload = {
   bulan: string;
   today?: string;
   kalenderBulanan?: Record<string, CalendarDaySummary>;
+  monthlyMatrix?: Record<string, Record<string, PresensiStatus>>;
   siswa: AttendanceStudentRow[];
 };
 
@@ -178,6 +180,11 @@ export function SchoolAttendance({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [viewMode, setViewMode] = useState<"grid" | "harian">("grid");
+  const [savingCellKey, setSavingCellKey] = useState<string | null>(null);
+  const [optimisticMatrix, setOptimisticMatrix] = useState<
+    Record<string, Record<string, MonthlyAttendanceCode | null>>
+  >({});
 
   const baseEndpoint = role === "ADMIN" ? "/api/sekolah/presensi" : "/api/lms/guru/presensi";
 
@@ -209,6 +216,7 @@ export function SchoolAttendance({
         if (!res.ok) throw new Error(body.error || "Data presensi belum dapat dimuat.");
         setData(body);
         syncDraftFromPayload(body);
+        setOptimisticMatrix(body.monthlyMatrix ?? {});
         if (body.selectedKelasId && body.selectedKelasId !== nextKelasId) {
           setKelasId(body.selectedKelasId);
         }
@@ -273,6 +281,65 @@ export function SchoolAttendance({
     }
     return { total: list.length, hadir, izin, sakit, alpa, belum };
   }, [data, draftStatuses]);
+
+  async function handleToggleWbGridCell(
+    siswaId: string,
+    isoDate: string,
+    nextStatus: MonthlyAttendanceCode | null,
+  ) {
+    const activeKelasId = kelasId || data?.selectedKelasId || "";
+    if (!activeKelasId) return;
+    const cellKey = `${siswaId}::${isoDate}`;
+    setSavingCellKey(cellKey);
+    setError("");
+    setOptimisticMatrix((prev) => ({
+      ...prev,
+      [siswaId]: { ...(prev[siswaId] ?? {}), [isoDate]: nextStatus },
+    }));
+    try {
+      const headers = sandboxHeaders(sandboxRole, { "Content-Type": "application/json" });
+      const res = await fetchWithTimeout(`${baseEndpoint}/grid`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          kelasId: activeKelasId,
+          entries: [{ siswaId, tanggal: isoDate, status: nextStatus }],
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menyimpan presensi warga belajar.");
+      await loadPresensi(activeKelasId, tanggal, displayMonth);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal menyimpan presensi warga belajar."));
+      await loadPresensi(activeKelasId, tanggal, displayMonth);
+    } finally {
+      setSavingCellKey(null);
+    }
+  }
+
+  async function handleMarkAllWbHadirToday(isoDate: string) {
+    const activeKelasId = kelasId || data?.selectedKelasId || "";
+    if (!activeKelasId || !data || data.siswa.length === 0) return;
+    setSavingCellKey(`all::${isoDate}`);
+    setError("");
+    try {
+      const headers = sandboxHeaders(sandboxRole, { "Content-Type": "application/json" });
+      const entries = data.siswa.map((s) => ({ siswaId: s.id, tanggal: isoDate, status: "HADIR" as const }));
+      const res = await fetchWithTimeout(`${baseEndpoint}/grid`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kelasId: activeKelasId, entries }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menandai semua warga belajar hadir.");
+      setNotice(`Semua warga belajar (${entries.length}) ditandai Hadir (H) pada ${isoDate}.`);
+      await loadPresensi(activeKelasId, tanggal, displayMonth);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal menandai semua warga belajar hadir."));
+    } finally {
+      setSavingCellKey(null);
+    }
+  }
 
   function handleSelectDate(iso: string) {
     setTanggal(iso);
@@ -558,8 +625,65 @@ export function SchoolAttendance({
         </p>
       )}
 
+      {/* Switcher Mode Tampilan: Grid Kalender Bulanan (1-31) vs Input Harian */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setViewMode("grid")}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+            viewMode === "grid"
+              ? "bg-indigo-600 text-white shadow-xs"
+              : isDark
+                ? "border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <CalendarDays size={14} />
+          Grid Kalender Bulanan (1–31)
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode("harian")}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+            viewMode === "harian"
+              ? "bg-indigo-600 text-white shadow-xs"
+              : isDark
+                ? "border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <ClipboardCheck size={14} />
+          Mode Harian &amp; Catatan
+        </button>
+      </div>
+
+      {viewMode === "grid" && data && (
+        <MonthlyAttendanceGrid
+          title="Grid Kalender Presensi Warga Belajar (Tanggal 1–31)"
+          entityLabel="Nama Warga Belajar"
+          bulan={displayMonth}
+          onChangeBulan={(nextYm) => {
+            setDisplayMonth(nextYm);
+            if (!tanggal.startsWith(`${nextYm}-`)) {
+              setTanggal(`${nextYm}-01`);
+            }
+          }}
+          todayIso={todayIso}
+          rows={data.siswa.map((s) => ({
+            id: s.id,
+            name: s.nama,
+            subtitle: s.nisn ? `NISN: ${s.nisn}` : null,
+          }))}
+          matrix={optimisticMatrix}
+          savingCellKey={savingCellKey}
+          onToggleCell={(siswaId, iso, next) => void handleToggleWbGridCell(siswaId, iso, next)}
+          onMarkAllTodayHadir={(iso) => void handleMarkAllWbHadirToday(iso)}
+          emptyText="Belum ada warga belajar aktif pada kelas ini."
+        />
+      )}
+
       {/* Workspace 2 Kolom: Kalender Bulanan Interaktif + Daftar Hadir */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">
+      {viewMode === "harian" && <div className="grid grid-cols-1 gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">
         {/* KIRI: Kalender Bulanan Interaktif Gaya SIPUT PAUD */}
         <aside className={`p-4 sm:p-5 ${panelSurface}`}>
           <div className="flex items-center justify-between gap-2">
@@ -899,7 +1023,7 @@ export function SchoolAttendance({
             </div>
           )}
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

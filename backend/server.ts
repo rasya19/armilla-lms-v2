@@ -30,6 +30,7 @@ import {
   deleteSchoolTenantCompletely,
   internalProvisionRoutes,
 } from "./internal-provision.js";
+import { internalAuditLogsRoutes } from "./internal-audit-logs.js";
 import { forwardRegistrationToMaster } from "./master-admin-registration.js";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
 import { tenantHostMiddleware } from "./tenant-host.js";
@@ -99,6 +100,7 @@ const dummyHash = `scrypt$${"0".repeat(32)}$${"0".repeat(128)}`;
 
 app.disable("x-powered-by");
 const production = process.env.NODE_ENV === "production";
+app.use("/api/internal/audit-logs", internalAuditLogsRoutes(prisma));
 app.use("/api/internal", internalProvisionRoutes(prisma));
 app.use("/api/internal/cron", trialReminderCronRoute());
 app.use(
@@ -2856,6 +2858,7 @@ async function loadAttendanceSheetPayload(params: {
       bulan: params.bulanParam,
       today: todayIso,
       kalenderBulanan: {},
+      monthlyMatrix: {},
       siswa: [],
     };
   }
@@ -2883,10 +2886,16 @@ async function loadAttendanceSheetPayload(params: {
 
   const dailyMap = new Map(dailyRecords.map((r) => [r.siswaId, r]));
   const monthlyMap = new Map<string, { HADIR: number; IZIN: number; SAKIT: number; ALPA: number }>();
+  const monthlyMatrix: Record<string, Record<string, "HADIR" | "IZIN" | "SAKIT" | "ALPA">> = {};
   for (const r of monthlyRecords) {
     const entry = monthlyMap.get(r.siswaId) ?? { HADIR: 0, IZIN: 0, SAKIT: 0, ALPA: 0 };
     if (r.status in entry) entry[r.status as keyof typeof entry] += 1;
     monthlyMap.set(r.siswaId, entry);
+    const iso = r.tanggal.toISOString().slice(0, 10);
+    if (!monthlyMatrix[r.siswaId]) monthlyMatrix[r.siswaId] = {};
+    if (r.status === "HADIR" || r.status === "IZIN" || r.status === "SAKIT" || r.status === "ALPA") {
+      monthlyMatrix[r.siswaId][iso] = r.status;
+    }
   }
 
   const kalenderBulanan = buildMonthlyCalendarSummary(monthlyRecords, students.length);
@@ -2898,6 +2907,7 @@ async function loadAttendanceSheetPayload(params: {
     bulan: params.bulanParam,
     today: todayIso,
     kalenderBulanan,
+    monthlyMatrix,
     siswa: students.map((s) => {
       const daily = dailyMap.get(s.id);
       const rekap = monthlyMap.get(s.id) ?? { HADIR: 0, IZIN: 0, SAKIT: 0, ALPA: 0 };
@@ -3209,6 +3219,119 @@ app.post("/api/lms/guru/presensi/batch", async (req, res) => {
   } catch (error) {
     console.error("Gagal menyimpan presensi massal guru:", error);
     return res.status(503).json({ error: "Presensi siswa belum dapat disimpan." });
+  }
+});
+
+async function saveAttendanceMonthlyGrid(params: {
+  sekolahId: string;
+  kelasId: string;
+  entries: Array<{ siswaId: string; tanggal: string; status: "HADIR" | "SAKIT" | "IZIN" | "ALPA" | null }>;
+}): Promise<{ savedCount: number; deletedCount: number }> {
+  const activeStudents = await prisma.siswa.findMany({
+    where: { sekolahId: params.sekolahId, kelasId: params.kelasId, status: "Aktif" },
+    select: { id: true },
+  });
+  const validStudentIds = new Set(activeStudents.map((s) => s.id));
+  const validEntries = params.entries.filter(
+    (e) =>
+      validStudentIds.has(e.siswaId) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(e.tanggal) &&
+      (e.status === null || ["HADIR", "SAKIT", "IZIN", "ALPA"].includes(e.status)),
+  );
+  if (!validEntries.length) return { savedCount: 0, deletedCount: 0 };
+
+  const firstDate = new Date(`${validEntries[0].tanggal}T00:00:00.000Z`);
+  const yearId = await resolveOrCreateAttendanceYear(params.sekolahId, firstDate);
+  const now = new Date();
+  let savedCount = 0;
+  let deletedCount = 0;
+  const ops: Prisma.PrismaPromise<unknown>[] = [];
+
+  for (const item of validEntries) {
+    const targetDate = new Date(`${item.tanggal}T00:00:00.000Z`);
+    if (Number.isNaN(targetDate.getTime())) continue;
+    if (item.status === null) {
+      deletedCount += 1;
+      ops.push(
+        prisma.presensi.deleteMany({
+          where: { sekolahId: params.sekolahId, siswaId: item.siswaId, tanggal: targetDate },
+        }),
+      );
+    } else {
+      savedCount += 1;
+      ops.push(
+        prisma.presensi.upsert({
+          where: {
+            sekolahId_siswaId_tanggal: {
+              sekolahId: params.sekolahId,
+              siswaId: item.siswaId,
+              tanggal: targetDate,
+            },
+          },
+          create: {
+            sekolahId: params.sekolahId,
+            tahunAjaranId: yearId,
+            kelasId: params.kelasId,
+            siswaId: item.siswaId,
+            tanggal: targetDate,
+            status: item.status,
+            keterangan: null,
+            waktuHadir: item.status === "HADIR" ? now : null,
+          },
+          update: {
+            kelasId: params.kelasId,
+            tahunAjaranId: yearId,
+            status: item.status,
+            waktuHadir: item.status === "HADIR" ? now : null,
+          },
+        }),
+      );
+    }
+  }
+
+  if (ops.length > 0) await prisma.$transaction(ops);
+  return { savedCount, deletedCount };
+}
+
+app.post("/api/lms/guru/presensi/grid", async (req, res) => {
+  try {
+    const ctx = await resolveTeacherPortalContext(req);
+    if (!ctx) return res.status(401).json({ error: "Sesi guru tidak valid." });
+    const { sekolahId, guruId } = ctx;
+    const kelasId = typeof req.body?.kelasId === "string" ? req.body.kelasId.trim() : "";
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+    if (!kelasId || entries.length === 0 || entries.length > 1000) {
+      return res.status(400).json({ error: "Data grid presensi tidak valid." });
+    }
+    const scope = await resolveTeacherScope(sekolahId, guruId);
+    if (!scope.isWaliKelas && !scope.assignedKelasIds.includes(kelasId)) {
+      return res.status(403).json({ error: "Anda tidak memiliki akses presensi untuk kelas ini." });
+    }
+    const result = await saveAttendanceMonthlyGrid({ sekolahId, kelasId, entries });
+    return res.json({ saved: true, ...result });
+  } catch (error) {
+    console.error("Gagal menyimpan grid presensi guru:", error);
+    return res.status(503).json({ error: "Grid presensi belum dapat disimpan." });
+  }
+});
+
+app.post("/api/sekolah/presensi/grid", async (req, res) => {
+  try {
+    const session = await getSession(req, "ADMIN");
+    const sekolahId = session?.akun.sekolahId;
+    if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
+    const kelasId = typeof req.body?.kelasId === "string" ? req.body.kelasId.trim() : "";
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+    if (!kelasId || entries.length === 0 || entries.length > 1000) {
+      return res.status(400).json({ error: "Data grid presensi tidak valid." });
+    }
+    const kelas = await prisma.kelas.findFirst({ where: { id: kelasId, sekolahId }, select: { id: true } });
+    if (!kelas) return res.status(404).json({ error: "Kelas tidak ditemukan." });
+    const result = await saveAttendanceMonthlyGrid({ sekolahId, kelasId, entries });
+    return res.json({ saved: true, ...result });
+  } catch (error) {
+    console.error("Gagal menyimpan grid presensi sekolah:", error);
+    return res.status(503).json({ error: "Grid presensi belum dapat disimpan." });
   }
 });
 

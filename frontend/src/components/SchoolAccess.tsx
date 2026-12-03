@@ -786,7 +786,7 @@ export function SchoolHome() {
           setBlockedDetail({
             error: readApiErrorMessage(
               blockedBody,
-              "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses portal diblokir otomatis.",
+              "Masa uji coba 7 hari / masa aktif lembaga telah berakhir. Akses portal diblokir otomatis.",
             ),
             expiresAt: blockedBody.expiresAt ?? null,
           });
@@ -1042,10 +1042,10 @@ export function SchoolHome() {
     return (
       <main className="glass-shell flex min-h-screen items-center justify-center p-6">
         <div className="glass-panel max-w-md rounded-3xl p-7 text-slate-900">
-          <h1 className="text-2xl font-bold">Masa Uji Coba 14 Hari Berakhir</h1>
+          <h1 className="text-2xl font-bold">Masa Uji Coba 7 Hari Berakhir</h1>
           <p className="mt-3 text-sm leading-6 text-slate-700">
             {blockedDetail?.error ||
-              "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses portal diblokir otomatis."}
+              "Masa uji coba 7 hari / masa aktif lembaga telah berakhir. Akses portal diblokir otomatis."}
           </p>
           {blockedDetail?.expiresAt && (
             <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900">

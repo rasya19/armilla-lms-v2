@@ -1,4 +1,4 @@
-export const TRIAL_DURATION_DAYS = 14;
+export const TRIAL_DURATION_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function previewTrialEndDate(startDate = new Date(), days = TRIAL_DURATION_DAYS): Date {
@@ -64,7 +64,7 @@ export function getTrialCountdown(expiresAt: string | null | undefined, now = ne
 }
 
 /**
- * Determines whether a school tenant is currently in 14-day Free Trial mode
+ * Determines whether a school tenant is currently in 7-day Free Trial mode
  * (matching rasyatech-master-admin blue TRIAL badge semantics).
  */
 export function isTenantTrialStatus(params: {

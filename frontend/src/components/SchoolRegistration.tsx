@@ -118,12 +118,12 @@ export function SchoolRegistration() {
             className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-sky-800 sm:text-sm"
           >
             <Sparkles size={15} aria-hidden="true" />
-            Coba Gratis 14 Hari
+            Coba Gratis 7 Hari
           </button>
         </div>
 
         <p className="mt-4 text-sm leading-6 text-slate-600">
-          Pendaftaran langganan tahunan diteruskan ke Rasyatech Admin beserta paket pilihan Anda. Ingin mencoba dulu? Klik <strong>Coba Gratis 14 Hari</strong> untuk aktivasi instan fitur Paket Pro.
+          Pendaftaran langganan tahunan diteruskan ke Rasyatech Admin beserta paket pilihan Anda. Ingin mencoba dulu? Klik <strong>Coba Gratis 7 Hari</strong> untuk aktivasi instan fitur Paket Pro.
         </p>
 
         {message ? (

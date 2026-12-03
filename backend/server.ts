@@ -656,7 +656,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       await prisma.websiteSettings.create({
         data: {
           school_id: createdSchool.id,
-          footer_text: `© ${startDate.getUTCFullYear()} ${createdSchool.nama} · Uji Coba Gratis 14 Hari`,
+          footer_text: `© ${startDate.getUTCFullYear()} ${createdSchool.nama} · Uji Coba Gratis ${TRIAL_DURATION_DAYS} Hari`,
         },
       });
     } catch {
@@ -685,7 +685,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       // Audit log in PendaftaranSekolah is best-effort
     }
 
-    // Best-effort sync of new 14-day trial to Rasyatech Master Admin (non-blocking)
+    // Best-effort sync of new 7-day trial to Rasyatech Master Admin (non-blocking)
     if (process.env.MASTER_ADMIN_REGISTRATION_URL?.trim()) {
       void forwardRegistrationToMaster(
         trialRegId,
@@ -749,7 +749,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
         code: "TRIAL_CONFLICT",
       });
     }
-    console.error("Gagal mengaktifkan uji coba gratis 14 hari:", error);
+    console.error(`Gagal mengaktifkan uji coba gratis ${TRIAL_DURATION_DAYS} hari:`, error);
     return res.status(503).json({
       error: "Layanan uji coba gratis belum dapat diproses. Pastikan database siap.",
       code: "TRIAL_UNAVAILABLE",
@@ -5195,11 +5195,11 @@ app.post("/api/master/sekolah", async (req, res) => {
     const adminName = typeof body.adminName === "string" ? body.adminName.trim() : "";
     const adminEmail = typeof body.adminEmail === "string" ? body.adminEmail.trim().toLowerCase() : "";
     const adminPassword = typeof body.adminPassword === "string" ? body.adminPassword : "";
-    const trial14Hari = body.trial14Hari === true;
-    const plan = trial14Hari ? "pro" : (toCleanPlanCode(body.plan ?? body.paket) ?? "reguler");
+    const isTrial = body.trial7Hari === true || body.trial14Hari === true;
+    const plan = isTrial ? "pro" : (toCleanPlanCode(body.plan ?? body.paket) ?? "reguler");
     const isiKontenSiapPakai = body.isiKontenSiapPakai === true || body.seedMasterContent === true;
     let resolvedExpiresAt: Date | null = null;
-    if (trial14Hari) {
+    if (isTrial) {
       resolvedExpiresAt = calculateTrialEndDate(new Date(), TRIAL_DURATION_DAYS);
     } else if (typeof body.expiresAt === "string" && body.expiresAt.trim()) {
       const parsedDate = new Date(body.expiresAt.trim());
@@ -5307,15 +5307,17 @@ app.patch("/api/master/sekolah/:id/masa-aktif", async (req, res) => {
     let nextExpiresAt: Date | null = existing.expiresAt;
     let successMessage = `Masa aktif ${existing.nama} berhasil diperbarui.`;
 
-    if (mode === "trial14") {
+    const isStartTrialMode = mode === "trial7" || mode === "trial14";
+    const isExtendTrialMode = mode === "extend7" || mode === "extend14";
+    if (isStartTrialMode) {
       nextStatus = "ACTIVE";
       nextExpiresAt = calculateTrialEndDate(now, TRIAL_DURATION_DAYS);
-      successMessage = `Uji coba 14 hari (fitur penuh Paket Pro) untuk ${existing.nama} diaktifkan hingga ${formatIndonesianDateTime(nextExpiresAt)}.`;
-    } else if (mode === "extend14") {
+      successMessage = `Uji coba ${TRIAL_DURATION_DAYS} hari (fitur penuh Paket Pro) untuk ${existing.nama} diaktifkan hingga ${formatIndonesianDateTime(nextExpiresAt)}.`;
+    } else if (isExtendTrialMode) {
       const anchor = existing.expiresAt && existing.expiresAt > now ? existing.expiresAt : now;
       nextStatus = "ACTIVE";
       nextExpiresAt = calculateTrialEndDate(anchor, TRIAL_DURATION_DAYS);
-      successMessage = `Masa aktif ${existing.nama} diperpanjang 14 hari hingga ${formatIndonesianDateTime(nextExpiresAt)}.`;
+      successMessage = `Masa aktif ${existing.nama} diperpanjang ${TRIAL_DURATION_DAYS} hari hingga ${formatIndonesianDateTime(nextExpiresAt)}.`;
     } else if (mode === "unlimited") {
       nextStatus = "ACTIVE";
       nextExpiresAt = null;
@@ -5354,7 +5356,7 @@ app.patch("/api/master/sekolah/:id/masa-aktif", async (req, res) => {
       data: {
         status: nextStatus,
         expiresAt: nextExpiresAt,
-        ...(mode === "trial14" ? { plan: "pro" } : {}),
+        ...(isStartTrialMode ? { plan: "pro" } : {}),
       },
       select: { id: true, nama: true, status: true, plan: true, expiresAt: true },
     });

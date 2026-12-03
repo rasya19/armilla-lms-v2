@@ -1,7 +1,7 @@
 import { isValidPasswordLength } from "./password.js";
 import { parseRegistrationPlan, type RegistrationPlan } from "./school-registration.js";
 
-export const TRIAL_DURATION_DAYS = 14;
+export const TRIAL_DURATION_DAYS = 7;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const RESERVED_TRIAL_SLUGS = new Set([
@@ -347,7 +347,7 @@ export function parseTrialSignup(
     return { ok: false, error: "Kata sandi login admin wajib 6–1024 karakter." };
   }
 
-  // Uji coba gratis 14 hari selalu membuka seluruh fitur Paket Pro untuk menarik calon klien berlangganan.
+  // Uji coba gratis 7 hari selalu membuka seluruh fitur Paket Pro untuk menarik calon klien berlangganan.
   const parsedPlan = parseRegistrationPlan(body.paket ?? body.plan ?? "Pro");
   if (parsedPlan === null) {
     return { ok: false, error: "Pilihan paket uji coba tidak valid." };

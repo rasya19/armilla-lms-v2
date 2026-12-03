@@ -575,7 +575,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                       }`}
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-                      TRIAL (Coba Gratis 14 Hari)
+                      TRIAL (Coba Gratis 7 Hari)
                     </span>
                   ) : (
                     <strong className={data.sekolah.status === "ACTIVE" ? "text-emerald-600" : "text-rose-600"}>

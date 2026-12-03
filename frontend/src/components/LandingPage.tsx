@@ -469,7 +469,7 @@ export const LandingPage: React.FC = () => {
               className="landing-primary hidden shrink-0 cursor-pointer whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-bold transition md:inline-flex md:items-center md:gap-2"
             >
               <Sparkles size={15} aria-hidden="true" />
-              Coba Gratis 14 Hari
+              Coba Gratis 7 Hari
             </button>
             <button
               type="button"
@@ -496,7 +496,7 @@ export const LandingPage: React.FC = () => {
               onClick={() => openTrialModal('pro')}
               className={`text-left ${palette.mobileCta}`}
             >
-              Coba Gratis 14 Hari <ArrowRight size={15} className="inline" />
+              Coba Gratis 7 Hari <ArrowRight size={15} className="inline" />
             </button>
             <Link to="/daftar" onClick={() => setMenuOpen(false)}>
               Daftar lembaga tahunan
@@ -542,7 +542,7 @@ export const LandingPage: React.FC = () => {
                   className="landing-primary inline-flex shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-bold transition"
                 >
                   <Sparkles size={16} aria-hidden="true" />
-                  Coba Gratis 14 Hari
+                  Coba Gratis 7 Hari
                   <ArrowRight size={17} />
                 </button>
                 <a href="#paket" className="landing-secondary inline-flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-semibold transition">
@@ -775,7 +775,7 @@ export const LandingPage: React.FC = () => {
                       onClick={() => openTrialModal(plan.slug)}
                       className={`block w-full cursor-pointer text-center text-xs font-bold underline-offset-4 transition hover:underline ${palette.eyebrow}`}
                     >
-                      Atau coba gratis 14 hari dulu
+                      Atau coba gratis 7 hari dulu
                     </button>
                     <a
                       href={buildAdminWhatsappUrl(`Halo Admin SIPUT PKBM, saya tertarik memesan ${plan.name} (${plan.annualPriceLabel}). Mohon info lebih lanjut.`)}
@@ -828,7 +828,7 @@ export const LandingPage: React.FC = () => {
                 Bertumbuh bersama dalam pendidikan.
               </h2>
               <p className={`mt-3 max-w-xl text-sm leading-7 ${palette.bodyText}`}>
-                Aktifkan uji coba gratis 14 hari sekarang untuk langsung mencoba portal sekolah, atau daftarkan langganan resmi lembaga Anda.
+                Aktifkan uji coba gratis 7 hari sekarang untuk langsung mencoba portal sekolah, atau daftarkan langganan resmi lembaga Anda.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -838,7 +838,7 @@ export const LandingPage: React.FC = () => {
                 className="landing-primary inline-flex shrink-0 cursor-pointer items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-bold transition"
               >
                 <Sparkles size={16} aria-hidden="true" />
-                Coba Gratis 14 Hari <ArrowRight size={17} />
+                Coba Gratis 7 Hari <ArrowRight size={17} />
               </button>
               <Link to="/daftar" className="landing-secondary inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-semibold transition">
                 Daftar lembaga

@@ -18,14 +18,14 @@ import {
 } from "./trial-utils.js";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
 
-test("trial utilities compute exact 14-day end date, strict server-time expiry status, and fail closed on missing trial expiry", () => {
+test("trial utilities compute exact 7-day end date, strict server-time expiry status, and fail closed on missing trial expiry", () => {
   const start = new Date("2026-01-01T00:00:00.000Z");
   const end = calculateTrialEndDate(start);
   assert.equal(end.getTime() - start.getTime(), TRIAL_DURATION_DAYS * DAY_MS);
-  assert.equal(end.toISOString(), "2026-01-15T00:00:00.000Z");
+  assert.equal(end.toISOString(), "2026-01-08T00:00:00.000Z");
 
-  assert.equal(tenantAccessible({ status: "ACTIVE", expiresAt: end }, new Date("2026-01-14T23:59:59.000Z")), true);
-  assert.equal(tenantBlockReason({ status: "ACTIVE", expiresAt: end }, new Date("2026-01-14T23:59:59.000Z")), null);
+  assert.equal(tenantAccessible({ status: "ACTIVE", expiresAt: end }, new Date("2026-01-07T23:59:59.000Z")), true);
+  assert.equal(tenantBlockReason({ status: "ACTIVE", expiresAt: end }, new Date("2026-01-07T23:59:59.000Z")), null);
 
   assert.equal(tenantAccessible({ status: "ACTIVE", expiresAt: end }, end), false);
   assert.equal(tenantBlockReason({ status: "ACTIVE", expiresAt: end }, end), "EXPIRED");
@@ -89,7 +89,7 @@ test("trial utilities compute exact 14-day end date, strict server-time expiry s
   assert.equal(shortPassword.ok, false);
 });
 
-test("14-day free trial signup provisions school and automatically blocks after end date expires", async () => {
+test("7-day free trial signup provisions school and automatically blocks after end date expires", async () => {
   process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:5432/test";
   process.env.NODE_ENV = "test";
   delete process.env.VERCEL;
@@ -368,12 +368,12 @@ test("14-day free trial signup provisions school and automatically blocks after 
       expiresAt: string;
       sekolah: { id: string; slug: string; npsn: string; expiresAt: string; status: string };
     };
-    assert.equal(signupBody.trialDays, 14);
+    assert.equal(signupBody.trialDays, 7);
     assert.equal(signupBody.sekolah.slug, trialSlug);
     assert.equal(signupBody.sekolah.npsn, "P9988776");
     assert.equal(signupBody.sekolah.status, "ACTIVE");
     const deltaMs = new Date(signupBody.endDate).getTime() - new Date(signupBody.startDate).getTime();
-    assert.equal(deltaMs, 14 * DAY_MS);
+    assert.equal(deltaMs, 7 * DAY_MS);
 
     // Duplicate subdomain must return 409
     const dupRes = await fetch(`${base}/api/pendaftaran-sekolah/coba-gratis`, {

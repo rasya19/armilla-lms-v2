@@ -176,7 +176,7 @@ export function TrialSignupModal({
         | (Omit<TrialActivationResult, "adminPassword"> & { error?: string })
         | null;
       if (!response.ok || !data?.sekolah) {
-        throw new Error(data?.error || "Aktivasi uji coba gratis 14 hari belum dapat diproses.");
+        throw new Error(data?.error || `Aktivasi uji coba gratis ${TRIAL_DURATION_DAYS} hari belum dapat diproses.`);
       }
       setTrialResult({
         ...data,
@@ -193,7 +193,7 @@ export function TrialSignupModal({
         password: "",
       });
     } catch (failure) {
-      setError(describeFetchError(failure, "Aktivasi uji coba gratis 14 hari belum dapat diproses."));
+      setError(describeFetchError(failure, `Aktivasi uji coba gratis ${TRIAL_DURATION_DAYS} hari belum dapat diproses.`));
     } finally {
       setBusy(false);
     }
@@ -365,7 +365,7 @@ export function TrialSignupModal({
                     SIPUT PKBM · Aktif Instan
                   </p>
                   <h2 id="trial-modal-title" className="text-lg font-extrabold leading-tight text-[#142137] sm:text-xl">
-                    Coba Gratis 14 Hari
+                    Coba Gratis {TRIAL_DURATION_DAYS} Hari
                   </h2>
                 </div>
               </div>
@@ -383,7 +383,7 @@ export function TrialSignupModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-sky-700 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
                   <Sparkles size={11} aria-hidden="true" />
-                  FULL FITUR PAKET PRO · 14 HARI
+                  FULL FITUR PAKET PRO · {TRIAL_DURATION_DAYS} HARI
                 </span>
                 <span className="inline-flex items-center gap-1 font-bold text-sky-900">
                   <CalendarClock size={13} className="text-sky-700" aria-hidden="true" />
@@ -391,7 +391,7 @@ export function TrialSignupModal({
                 </span>
               </div>
               <p className="mt-2 leading-5 text-slate-700">
-                Akses penuh seluruh fitur <strong>Paket Pro</strong> — CBT &amp; AI Generator Soal, E-Raport/Leger/Transkrip (60/40), Bank E-Modul, Keuangan SPP, Akreditasi 8 SNP, Sarpras, dan Asisten AI. Setelah 14 hari berakhir, akses terkunci otomatis dan Anda bebas memilih <strong>Paket Basic, Reguler, atau Pro</strong>.
+                Akses penuh seluruh fitur <strong>Paket Pro</strong> — CBT &amp; AI Generator Soal, E-Raport/Leger/Transkrip (60/40), Bank E-Modul, Keuangan SPP, Akreditasi 8 SNP, Sarpras, dan Asisten AI. Setelah {TRIAL_DURATION_DAYS} hari berakhir, akses terkunci otomatis dan Anda bebas memilih <strong>Paket Basic, Reguler, atau Pro</strong>.
               </p>
             </div>
 
@@ -541,7 +541,7 @@ export function TrialSignupModal({
                 ) : (
                   <Sparkles size={17} aria-hidden="true" />
                 )}
-                <span>{busy ? "Mengaktifkan uji coba 14 hari..." : "Aktifkan Uji Coba Gratis 14 Hari"}</span>
+                <span>{busy ? `Mengaktifkan uji coba ${TRIAL_DURATION_DAYS} hari...` : `Aktifkan Uji Coba Gratis ${TRIAL_DURATION_DAYS} Hari`}</span>
               </button>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">

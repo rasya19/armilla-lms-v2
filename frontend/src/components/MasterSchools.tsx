@@ -88,7 +88,7 @@ export function MasterSchools() {
     adminEmail: "",
     adminPassword: "",
     plan: "pro" as PlanSlug,
-    trial14Hari: true,
+    trial7Hari: true,
     isiKontenSiapPakai: true,
   });
   const [reloadTick, setReloadTick] = useState(0);
@@ -254,7 +254,7 @@ export function MasterSchools() {
 
   async function updateSchoolExpiry(
     school: School,
-    payload: { mode: "trial14" | "extend14" | "unlimited" | "suspend" | "custom"; expiresAt?: string | null; status?: "ACTIVE" | "SUSPENDED" },
+    payload: { mode: "trial7" | "extend7" | "unlimited" | "suspend" | "custom"; expiresAt?: string | null; status?: "ACTIVE" | "SUSPENDED" },
   ) {
     setExpiryBusy(true);
     setToast(null);
@@ -319,7 +319,7 @@ export function MasterSchools() {
         adminEmail: "",
         adminPassword: "",
         plan: "pro",
-        trial14Hari: true,
+        trial7Hari: true,
         isiKontenSiapPakai: true,
       });
       setReloadTick((value) => value + 1);
@@ -338,7 +338,7 @@ export function MasterSchools() {
           <div>
             <h2 className="text-lg font-bold">Kelola Tenant</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Atur paket langganan, masa uji coba 14 hari (end date), dan sinkronisasi langsung ke server LMS (<code className="font-mono text-xs text-indigo-800">pkbm.siput.id</code>).
+              Atur paket langganan, masa uji coba 7 hari (end date), dan sinkronisasi langsung ke server LMS (<code className="font-mono text-xs text-indigo-800">pkbm.siput.id</code>).
             </p>
           </div>
           <button
@@ -347,7 +347,7 @@ export function MasterSchools() {
             className="master-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold"
           >
             <Plus size={15} aria-hidden="true" />
-            Buat Tenant / Trial 14 Hari
+            Buat Tenant / Trial 7 Hari
           </button>
         </div>
 
@@ -631,7 +631,7 @@ export function MasterSchools() {
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-white/60 bg-white p-6 text-slate-900 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">MASA AKTIF &amp; UJI COBA 14 HARI</p>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">MASA AKTIF &amp; UJI COBA 7 HARI</p>
                 <h3 className="mt-1 text-lg font-extrabold">{expiryModalSchool.nama}</h3>
               </div>
               <button
@@ -648,18 +648,18 @@ export function MasterSchools() {
               <button
                 type="button"
                 disabled={expiryBusy}
-                onClick={() => void updateSchoolExpiry(expiryModalSchool, { mode: "trial14" })}
+                onClick={() => void updateSchoolExpiry(expiryModalSchool, { mode: "trial7" })}
                 className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
               >
-                Mulai Trial 14 Hari Baru
+                Mulai Trial 7 Hari Baru
               </button>
               <button
                 type="button"
                 disabled={expiryBusy}
-                onClick={() => void updateSchoolExpiry(expiryModalSchool, { mode: "extend14" })}
+                onClick={() => void updateSchoolExpiry(expiryModalSchool, { mode: "extend7" })}
                 className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
               >
-                Perpanjang +14 Hari
+                Perpanjang +7 Hari
               </button>
               <button
                 type="button"
@@ -742,7 +742,7 @@ export function MasterSchools() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">PROVISIONING TENANT BARU</p>
-                <h3 className="mt-1 text-lg font-extrabold">Buat Lembaga / Uji Coba 14 Hari</h3>
+                <h3 className="mt-1 text-lg font-extrabold">Buat Lembaga / Uji Coba 7 Hari</h3>
               </div>
               <button
                 type="button"
@@ -841,11 +841,11 @@ export function MasterSchools() {
             <label className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-950">
               <input
                 type="checkbox"
-                checked={createForm.trial14Hari}
-                onChange={(e) => setCreateForm({ ...createForm, trial14Hari: e.target.checked })}
+                checked={createForm.trial7Hari}
+                onChange={(e) => setCreateForm({ ...createForm, trial7Hari: e.target.checked })}
                 className="h-4 w-4 rounded border-amber-300"
               />
-              Aktifkan sebagai Uji Coba Gratis 14 Hari (otomatis blokir setelah 14 hari)
+              Aktifkan sebagai Uji Coba Gratis 7 Hari (otomatis blokir setelah 7 hari)
             </label>
 
             <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-700">

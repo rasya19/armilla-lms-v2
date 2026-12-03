@@ -1,5 +1,6 @@
 import type { Registration } from "./school-registration.js";
 import { RegistrationDeliveryError } from "./registration-delivery-error.js";
+import { TRIAL_DURATION_DAYS } from "./trial-utils.js";
 
 const ALLOWED_REGISTRATION_PATHS = new Set(["/api/lms-registrations", "/api/pkbm-registrations"]);
 
@@ -78,7 +79,7 @@ export async function forwardRegistrationToMaster(
           ? {
               isTrial: true,
               status: "TRIAL",
-              trialDays: data.trialDays ?? 14,
+              trialDays: data.trialDays ?? TRIAL_DURATION_DAYS,
               ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
             }
           : {}),

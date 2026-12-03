@@ -307,7 +307,7 @@ export function LmsHome() {
               setBlockedMessage(
                 readApiErrorMessage(
                   blockedBody,
-                  "Masa uji coba 14 hari / masa aktif lembaga telah berakhir. Akses otomatis diblokir.",
+                  "Masa uji coba 7 hari / masa aktif lembaga telah berakhir. Akses otomatis diblokir.",
                 ),
               );
               setStatus("blocked");
@@ -443,7 +443,7 @@ export function LmsHome() {
     return (
       <main className="glass-shell flex min-h-screen items-center justify-center p-6">
         <div className="glass-panel max-w-md rounded-3xl p-7 text-slate-900">
-          <h1 className="text-2xl font-bold">Masa Uji Coba 14 Hari Berakhir</h1>
+          <h1 className="text-2xl font-bold">Masa Uji Coba 7 Hari Berakhir</h1>
           <p className="mt-3 text-sm leading-6 text-slate-700">{blockedMessage}</p>
           <div className="mt-5 flex flex-wrap gap-3">
             <Link to="/lms/login" className="master-primary rounded-xl px-4 py-2.5 text-xs font-bold">

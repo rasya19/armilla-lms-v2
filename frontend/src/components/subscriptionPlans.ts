@@ -54,8 +54,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     annualPrice: 1750000,
     annualPriceLabel: 'Rp 1.750.000 / tahun',
     billingNote: 'Ditagih Rp 1.750.000 / tahun (Aktif 12 Bulan)',
-    badge: 'Pilihan Populer • Hemat 2 Bulan',
-    popular: true,
+    badge: 'Hemat 2 Bulan • CBT + E-Raport',
     features: [
       'Seluruh fitur Paket Basic + Impor Siswa Excel & Kenaikan Kelas Massal',
       'Ujian Online CBT (Bank Soal, Impor Word/Excel, Jadwal & Token, Cetak Naskah, Monitoring)',
@@ -73,7 +72,8 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     annualPrice: 2000000,
     annualPriceLabel: 'Rp 2.000.000 / tahun',
     billingNote: 'Ditagih Rp 2.000.000 / tahun (Aktif 12 Bulan)',
-    badge: 'Terlengkap • SKL + Transkrip + AI',
+    badge: 'Pilihan Populer • Terlengkap + AI',
+    popular: true,
     features: [
       'Seluruh fitur Paket Reguler + Kustomisasi Tema Warna Portal',
       'Menu SKL: Input Leger 1–6 (Termasuk Konversi Siswa Pindahan), Cetak SKL Resmi & Transkrip Nilai Kelulusan (60% Rapor + 40% UPK)',

@@ -227,6 +227,70 @@ async function readLocalFallbackBanks(): Promise<MasterBillingBank[]> {
   }
 }
 
+export interface LocalBillingPaymentRow {
+  id: string;
+  merchantOrderId: string;
+  reference: string | null;
+  planLabel: string;
+  amount: number;
+  paymentMethod: string | null;
+  provider: string;
+  status: string;
+  paidAt: Date | null;
+  createdAt: Date;
+}
+
+export function summarizeLocalBillingPayments(
+  planAmount: number,
+  schoolName: string,
+  rows: LocalBillingPaymentRow[],
+): {
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  paymentStatus: MasterPaymentStatus;
+  payments: MasterBillingPayment[];
+  latestConfirmed: LocalBillingPaymentRow | undefined;
+} {
+  const seenRefs = new Set<string>();
+  const confirmedRows: LocalBillingPaymentRow[] = [];
+
+  for (const row of rows) {
+    const upper = row.status.trim().toUpperCase();
+    if (upper !== "PAID" && upper !== "LUNAS" && upper !== "DP") continue;
+    const key = (row.reference || row.merchantOrderId || row.id).trim().toLowerCase();
+    if (seenRefs.has(key)) continue;
+    seenRefs.add(key);
+    confirmedRows.push(row);
+  }
+
+  const rawPaid = confirmedRows.reduce((sum, row) => sum + Math.max(0, Math.round(row.amount)), 0);
+  const totalAmount = Math.max(Math.round(planAmount), rawPaid);
+  const paidAmount = Math.min(totalAmount, rawPaid);
+  const remainingAmount = Math.max(0, totalAmount - paidAmount);
+  const paymentStatus: MasterPaymentStatus =
+    paidAmount <= 0 ? "unpaid" : remainingAmount > 0 ? "partial" : "paid";
+
+  const payments: MasterBillingPayment[] = confirmedRows.map((row) => ({
+    id: row.id,
+    date: (row.paidAt ?? row.createdAt).toISOString().slice(0, 10),
+    title: `${row.planLabel} — ${schoolName}`,
+    amount: Math.max(0, Math.round(row.amount)),
+    status: row.status.trim().toUpperCase() === "DP" ? "DP" : "LUNAS",
+    method: row.paymentMethod || row.provider.toUpperCase(),
+    reference: row.reference || row.merchantOrderId,
+  }));
+
+  return {
+    totalAmount,
+    paidAmount,
+    remainingAmount,
+    paymentStatus,
+    payments,
+    latestConfirmed: confirmedRows[0],
+  };
+}
+
 async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterBillingData | null> {
   const [school, localPayments, localBanks] = await Promise.all([
     prisma.sekolah.findUnique({
@@ -280,15 +344,9 @@ async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterB
     subStatus = "trial";
   }
 
-  const paidRows = localPayments.filter((row) => row.status.toUpperCase() === "PAID");
-  const latestPaid = paidRows[0];
+  const summary = summarizeLocalBillingPayments(planPricing.amount, school.nama, localPayments);
   const latestAny = localPayments[0];
-  const totalAmount = latestAny?.amount ?? planPricing.amount;
-  const paidAmount = paidRows.reduce((sum, row) => sum + row.amount, 0);
-  const effectivePaid = Math.min(totalAmount, paidAmount);
-  const remainingAmount = Math.max(0, totalAmount - effectivePaid);
-  const paymentStatus: MasterPaymentStatus =
-    effectivePaid <= 0 ? "unpaid" : remainingAmount > 0 ? "partial" : "paid";
+  const { totalAmount, paidAmount: effectivePaid, remainingAmount, paymentStatus, payments, latestConfirmed } = summary;
 
   const invoices: MasterBillingInvoice[] = latestAny
     ? [
@@ -306,16 +364,6 @@ async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterB
       ]
     : [];
 
-  const payments: MasterBillingPayment[] = paidRows.map((row) => ({
-    id: row.id,
-    date: (row.paidAt ?? row.createdAt).toISOString().slice(0, 10),
-    title: `${row.planLabel} — ${school.nama}`,
-    amount: row.amount,
-    status: "LUNAS",
-    method: row.paymentMethod || row.provider.toUpperCase(),
-    reference: row.reference || row.merchantOrderId,
-  }));
-
   return {
     school: {
       id: school.id,
@@ -323,7 +371,7 @@ async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterB
       name: school.nama,
       subdomain: school.slug,
       app_type: "LMS",
-      package: latestPaid?.planLabel ?? planPricing.label,
+      package: latestConfirmed?.planLabel ?? planPricing.label,
     },
     subscription: {
       status: subStatus,

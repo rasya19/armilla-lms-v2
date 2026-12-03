@@ -94,7 +94,10 @@ function formatRupiah(amount: number): string {
 function statusMeta(status: string): { label: string; badgeClass: string } {
   switch (status.toUpperCase()) {
     case "PAID":
+    case "LUNAS":
       return { label: "LUNAS", badgeClass: "master-badge-green" };
+    case "DP":
+      return { label: "DP", badgeClass: "master-badge-amber" };
     case "PENDING":
       return { label: "MENUNGGU", badgeClass: "master-badge-blue" };
     case "EXPIRED":
@@ -235,11 +238,11 @@ export function MasterPayments() {
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-4">
                 <div className="flex items-center justify-between text-xs text-emerald-200">
-                  <span>Total Pendapatan Lunas</span>
+                  <span>Total Pendapatan (DP &amp; Lunas)</span>
                   <WalletCards size={16} />
                 </div>
                 <p className="mt-2 text-xl font-extrabold text-white">{formatRupiah(data.summary.totalRevenue)}</p>
-                <p className="mt-1 text-[11px] text-emerald-200/80">{data.summary.paidCount} transaksi selesai</p>
+                <p className="mt-1 text-[11px] text-emerald-200/80">{data.summary.paidCount} transaksi terkonfirmasi</p>
               </div>
               <div className="rounded-xl border border-indigo-400/20 bg-indigo-500/10 p-4">
                 <div className="flex items-center justify-between text-xs text-indigo-200">
@@ -304,6 +307,7 @@ export function MasterPayments() {
             >
               <option value="ALL">Semua Status</option>
               <option value="PAID">Lunas</option>
+              <option value="DP">DP</option>
               <option value="PENDING">Menunggu</option>
               <option value="FAILED">Gagal</option>
               <option value="EXPIRED">Kedaluwarsa</option>

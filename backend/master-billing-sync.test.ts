@@ -1,6 +1,6 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { syncPaymentToMasterAdmin } from "./master-billing-sync.js";
+import { summarizeLocalBillingPayments, syncPaymentToMasterAdmin } from "./master-billing-sync.js";
 
 const origUrl = process.env.MASTER_ADMIN_URL;
 const origKey = process.env.RASYATECH_MASTER_API_KEY;
@@ -118,5 +118,117 @@ describe("syncPaymentToMasterAdmin", () => {
     assert.equal(result.synced, false);
     assert.equal(result.statusCode, 401);
     assert.equal(result.error, "Unauthorized");
+  });
+});
+
+describe("summarizeLocalBillingPayments (DP -> Pelunasan & anti-double-counting)", () => {
+  const baseDate = new Date("2026-12-03T05:00:00.000Z");
+
+  it("excludes PENDING and FAILED bills from paidAmount and payments list", () => {
+    const summary = summarizeLocalBillingPayments(2_000_000, "PKBM Bangkit Mandiri", [
+      {
+        id: "p1",
+        merchantOrderId: "ORD-PEND-1",
+        reference: "ORD-PEND-1",
+        planLabel: "Paket Pro (12 Bulan) (DP)",
+        amount: 1_000_000,
+        paymentMethod: "QRIS Dinamis",
+        provider: "QRIS_DYNAMIC",
+        status: "PENDING",
+        paidAt: null,
+        createdAt: baseDate,
+      },
+      {
+        id: "p2",
+        merchantOrderId: "ORD-FAIL-1",
+        reference: "ORD-FAIL-1",
+        planLabel: "Paket Pro (12 Bulan)",
+        amount: 2_000_000,
+        paymentMethod: "DUITKU",
+        provider: "DUITKU",
+        status: "FAILED",
+        paidAt: null,
+        createdAt: baseDate,
+      },
+    ]);
+
+    assert.equal(summary.totalAmount, 2_000_000);
+    assert.equal(summary.paidAmount, 0);
+    assert.equal(summary.remainingAmount, 2_000_000);
+    assert.equal(summary.paymentStatus, "unpaid");
+    assert.equal(summary.payments.length, 0);
+  });
+
+  it("counts only confirmed 50% DP as partial without shrinking totalAmount", () => {
+    const summary = summarizeLocalBillingPayments(2_000_000, "PKBM Bangkit Mandiri", [
+      {
+        id: "p-dp",
+        merchantOrderId: "ORD-DP-1",
+        reference: "ORD-DP-1",
+        planLabel: "Paket Pro (12 Bulan) (DP)",
+        amount: 1_000_000,
+        paymentMethod: "QRIS Dinamis",
+        provider: "QRIS_DYNAMIC",
+        status: "DP",
+        paidAt: baseDate,
+        createdAt: baseDate,
+      },
+    ]);
+
+    assert.equal(summary.totalAmount, 2_000_000);
+    assert.equal(summary.paidAmount, 1_000_000);
+    assert.equal(summary.remainingAmount, 1_000_000);
+    assert.equal(summary.paymentStatus, "partial");
+    assert.equal(summary.payments.length, 1);
+    assert.equal(summary.payments[0].status, "DP");
+  });
+
+  it("sums DP + Pelunasan to LUNAS and deduplicates repeated references", () => {
+    const summary = summarizeLocalBillingPayments(2_000_000, "PKBM Bangkit Mandiri", [
+      {
+        id: "p-lunas",
+        merchantOrderId: "ORD-DP-1-PELUNASAN",
+        reference: "ORD-DP-1-PELUNASAN",
+        planLabel: "Paket Pro (12 Bulan) (Pelunasan)",
+        amount: 1_000_000,
+        paymentMethod: "QRIS Dinamis",
+        provider: "QRIS_DYNAMIC",
+        status: "PAID",
+        paidAt: baseDate,
+        createdAt: baseDate,
+      },
+      {
+        id: "p-lunas-dup",
+        merchantOrderId: "ORD-DP-1-PELUNASAN",
+        reference: "ORD-DP-1-PELUNASAN",
+        planLabel: "Paket Pro (12 Bulan) (Pelunasan)",
+        amount: 1_000_000,
+        paymentMethod: "QRIS Dinamis",
+        provider: "QRIS_DYNAMIC",
+        status: "PAID",
+        paidAt: baseDate,
+        createdAt: baseDate,
+      },
+      {
+        id: "p-dp",
+        merchantOrderId: "ORD-DP-1",
+        reference: "ORD-DP-1",
+        planLabel: "Paket Pro (12 Bulan) (DP)",
+        amount: 1_000_000,
+        paymentMethod: "QRIS Dinamis",
+        provider: "QRIS_DYNAMIC",
+        status: "DP",
+        paidAt: baseDate,
+        createdAt: baseDate,
+      },
+    ]);
+
+    assert.equal(summary.totalAmount, 2_000_000);
+    assert.equal(summary.paidAmount, 2_000_000);
+    assert.equal(summary.remainingAmount, 0);
+    assert.equal(summary.paymentStatus, "paid");
+    assert.equal(summary.payments.length, 2);
+    assert.equal(summary.payments[0].status, "LUNAS");
+    assert.equal(summary.payments[1].status, "DP");
   });
 });

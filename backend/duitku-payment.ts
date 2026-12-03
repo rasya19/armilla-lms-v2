@@ -789,7 +789,7 @@ export function masterPaymentRoutes(
       const q = cleanText(req.query.q, 80);
 
       const where: Prisma.PembayaranLanggananWhereInput = {};
-      if (statusFilter && ["PENDING", "PAID", "FAILED", "EXPIRED"].includes(statusFilter)) {
+      if (statusFilter && ["PENDING", "DP", "PAID", "FAILED", "EXPIRED"].includes(statusFilter)) {
         where.status = statusFilter;
       }
       if (envFilter && ["sandbox", "production"].includes(envFilter)) {
@@ -828,7 +828,7 @@ export function masterPaymentRoutes(
         }),
         prisma.pembayaranLangganan.count({ where }),
         prisma.pembayaranLangganan.aggregate({
-          where: { status: "PAID" },
+          where: { status: { in: ["PAID", "DP"] } },
           _sum: { amount: true },
           _count: { _all: true },
         }),

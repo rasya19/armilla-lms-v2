@@ -454,7 +454,8 @@ export function subscriptionBillingRoutes(
       const requestedPlan = normalizeTenantPlan(cleanText(req.body?.plan, 30) || "pro");
       const pricing = ANNUAL_PLAN_PRICES[requestedPlan];
       const rawPaymentType = cleanText(req.body?.paymentType, 20).toUpperCase();
-      const paymentType: "FULL" | "DP" = rawPaymentType === "DP" ? "DP" : "FULL";
+      const paymentType: "FULL" | "DP" | "PELUNASAN" =
+        rawPaymentType === "DP" ? "DP" : rawPaymentType === "PELUNASAN" ? "PELUNASAN" : "FULL";
 
       let orderId = requestedOrderId;
       let finalAmount = pricing.amount;
@@ -488,7 +489,35 @@ export function subscriptionBillingRoutes(
 
       if (!reused) {
         const customAmountRaw = req.body?.amount !== undefined ? Number(req.body.amount) : Number.NaN;
-        if (Number.isFinite(customAmountRaw) && customAmountRaw > 0) {
+        if (paymentType === "PELUNASAN") {
+          const confirmedForPlan = await prisma.pembayaranLangganan.findMany({
+            where: {
+              sekolahId: school.id,
+              plan: finalPlan,
+              status: { in: ["DP", "PAID", "LUNAS"] },
+            },
+            select: { amount: true },
+          });
+          const confirmedPaidTotal = confirmedForPlan.reduce((sum, row) => sum + Math.max(0, row.amount), 0);
+          const remainingBalance = Math.max(0, pricing.amount - confirmedPaidTotal);
+          if (remainingBalance <= 0) {
+            return res.status(409).json({
+              error: "Tagihan paket ini sudah LUNAS dan tidak memerlukan pembayaran pelunasan lagi.",
+            });
+          }
+          if (Number.isFinite(customAmountRaw) && customAmountRaw > 0) {
+            const rounded = Math.round(customAmountRaw);
+            if (rounded < 10_000 || rounded > remainingBalance) {
+              return res.status(400).json({
+                error: `Nominal pelunasan harus antara Rp 10.000 hingga sisa tagihan Rp ${remainingBalance.toLocaleString("id-ID")}.`,
+              });
+            }
+            finalAmount = rounded;
+          } else {
+            finalAmount = remainingBalance;
+          }
+          finalPlanLabel = `${pricing.label} (Pelunasan)`;
+        } else if (Number.isFinite(customAmountRaw) && customAmountRaw > 0) {
           const rounded = Math.round(customAmountRaw);
           if (rounded < 10_000 || rounded > pricing.amount) {
             return res.status(400).json({
@@ -496,8 +525,12 @@ export function subscriptionBillingRoutes(
             });
           }
           finalAmount = rounded;
+          if (finalAmount < pricing.amount) {
+            finalPlanLabel = `${pricing.label} (DP)`;
+          }
         } else if (paymentType === "DP") {
           finalAmount = Math.round(pricing.amount * 0.5);
+          finalPlanLabel = `${pricing.label} (DP)`;
         }
 
         orderId = buildSubscriptionOrderId(school.slug, finalPlan);
@@ -512,7 +545,7 @@ export function subscriptionBillingRoutes(
             provider: "QRIS_DYNAMIC",
             environment: "production",
             plan: finalPlan,
-            planLabel: finalAmount < pricing.amount ? `${pricing.label} (DP)` : pricing.label,
+            planLabel: finalPlanLabel,
             durationDays: pricing.days,
             amount: finalAmount,
             paymentMethod: "QRIS Dinamis",
@@ -523,10 +556,6 @@ export function subscriptionBillingRoutes(
             expiresAt,
           },
         });
-
-        if (finalAmount < pricing.amount) {
-          finalPlanLabel = `${pricing.label} (DP)`;
-        }
       }
 
       const dynamicQris = await generateDynamicQris(staticPayload, finalAmount);
@@ -558,7 +587,12 @@ export function subscriptionBillingRoutes(
         reference: orderId,
         plan: finalPlan,
         planLabel: finalPlanLabel,
-        paymentType: finalAmount < ANNUAL_PLAN_PRICES[finalPlan].amount ? "DP" : "FULL",
+        paymentType:
+          paymentType === "PELUNASAN" || finalPlanLabel.toLowerCase().includes("pelunasan")
+            ? "PELUNASAN"
+            : finalAmount < ANNUAL_PLAN_PRICES[finalPlan].amount
+              ? "DP"
+              : "FULL",
         amount: dynamicQris.amount,
         merchantName: resolvedMerchantName,
         merchantCity: dynamicQris.merchantCity,

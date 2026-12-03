@@ -118,7 +118,7 @@ export function DashboardHero({
 }) {
   const isDark = useTenantTheme() === "dark";
   return (
-    <div className="dashboard-hero rounded-2xl p-6 sm:p-7">
+    <div className="dashboard-hero no-print print:hidden rounded-2xl p-6 sm:p-7">
       <div className="relative z-10 min-w-0">
         {eyebrow && (
           <span

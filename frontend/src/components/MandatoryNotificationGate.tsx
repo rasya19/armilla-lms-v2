@@ -293,20 +293,20 @@ export function MandatoryNotificationGate({
       role="dialog"
       aria-modal="true"
       aria-labelledby="mandatory-notif-title"
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/80 p-3 backdrop-blur-md sm:p-4"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl">
         {/* Header Banner */}
-        <div className="bg-gradient-to-br from-sky-900 via-sky-800 to-cyan-800 px-6 py-5 text-white">
+        <div className="shrink-0 bg-gradient-to-br from-sky-900 via-sky-800 to-cyan-800 px-5 py-3.5 text-white">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-400 text-slate-950 shadow-lg">
-              {isDenied ? <ShieldAlert size={24} aria-hidden="true" /> : <BellRing size={24} aria-hidden="true" />}
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-slate-950 shadow-md">
+              {isDenied ? <ShieldAlert size={20} aria-hidden="true" /> : <BellRing size={20} aria-hidden="true" />}
             </div>
             <div className="min-w-0">
               <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
                 Wajib Aktifkan Notifikasi PWA
               </span>
-              <h2 id="mandatory-notif-title" className="mt-1 text-lg font-black leading-tight">
+              <h2 id="mandatory-notif-title" className="mt-0.5 text-base font-black leading-tight sm:text-lg">
                 {isDenied
                   ? "Izin Notifikasi Masih Diblokir"
                   : isUnsupported
@@ -317,32 +317,32 @@ export function MandatoryNotificationGate({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="space-y-4 px-6 py-5 text-slate-800">
-          <p className="text-sm leading-relaxed text-slate-700">
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-3.5 text-slate-800">
+          <p className="text-xs leading-relaxed text-slate-700 sm:text-sm">
             Halo <strong>{roleDisplayLabel(role)}</strong> di <strong>{schoolName || "SIPUT PKBM"}</strong>. Untuk
             melanjutkan, aktifkan notifikasi agar Anda langsung menerima pemberitahuan realtime dari sekolah Anda:
           </p>
 
-          <ul className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+          <ul className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
             <li className="flex items-start gap-2">
-              <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
               <span>Pengumuman resmi &amp; informasi mendadak dari sekolah masing-masing</span>
             </li>
             <li className="flex items-start gap-2">
-              <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
               <span>Jadwal KBM, materi &amp; tugas baru, serta token ujian online CBT</span>
             </li>
             <li className="flex items-start gap-2">
-              <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
               <span>Pemberitahuan penerbitan E-Raport, Leger, dan SKL / Transkrip</span>
             </li>
           </ul>
 
           {isDenied && (
-            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-950">
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
               <p className="font-extrabold">Cara mengizinkan kembali di browser:</p>
-              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
                 <li>Klik ikon <strong>gembok / pengaturan situs</strong> di sebelah kiri alamat website.</li>
                 <li>Ubah izin <strong>Notifikasi (Notifications)</strong> menjadi <strong>Izinkan (Allow)</strong>.</li>
                 <li>Klik tombol <strong>Saya Sudah Izinkan, Cek Ulang</strong> di bawah ini.</li>
@@ -351,7 +351,7 @@ export function MandatoryNotificationGate({
           )}
 
           {isUnsupported && (
-            <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3.5 text-xs leading-relaxed text-sky-950">
+            <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950">
               <p className="font-extrabold">Browser perangkat ini belum mendukung notifikasi langsung:</p>
               <p className="mt-1">
                 Pada iPhone/iPad (Safari), tekan tombol <strong>Bagikan (Share) → Tambahkan ke Layar Utama (Add to Home Screen)</strong>, lalu buka aplikasi SIPUT PKBM dari layar utama agar notifikasi realtime aktif.
@@ -360,19 +360,21 @@ export function MandatoryNotificationGate({
           )}
 
           {statusNote && (
-            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
               {statusNote}
             </p>
           )}
+        </div>
 
-          {/* Action Buttons */}
-          <div className="flex flex-col gap-2 pt-1">
+        {/* Pinned Action Footer */}
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50/90 px-5 py-3">
+          <div className="flex flex-col gap-2">
             {!isUnsupported && !isDenied && (
               <button
                 type="button"
                 disabled={requesting}
                 onClick={() => void handleRequestPermission()}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-sky-800 active:scale-[0.99] disabled:opacity-60"
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-sky-800 active:scale-[0.99] disabled:opacity-60"
               >
                 {requesting ? <Loader2 size={17} className="animate-spin" /> : <BellRing size={17} />}
                 {requesting ? "Meminta Izin Browser..." : "Aktifkan Notifikasi Sekarang"}
@@ -389,7 +391,7 @@ export function MandatoryNotificationGate({
                     setStatusNote("Notifikasi masih berstatus diblokir. Pastikan sudah diubah ke 'Izinkan' lalu muat ulang halaman.");
                   }
                 }}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-md transition hover:bg-amber-400"
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-md transition hover:bg-amber-400"
               >
                 <RefreshCw size={16} />
                 Saya Sudah Izinkan, Cek Ulang
@@ -407,7 +409,7 @@ export function MandatoryNotificationGate({
                   }
                   setUnsupportedDismissed(true);
                 }}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-extrabold text-white transition hover:bg-slate-800"
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-slate-800"
               >
                 Lanjutkan ke Portal
               </button>

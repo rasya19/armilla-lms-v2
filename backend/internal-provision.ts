@@ -10,9 +10,55 @@ import { cloneMasterContentToSchool } from "./master-content-shared.js";
 
 type Status = "ACTIVE" | "SUSPENDED";
 type ThemeKey = GlobalThemeKey;
-type Provision = { institutionName: string; npsn: string; subdomain: string; adminName: string; adminEmail: string; adminPhone: string; plan: string; expiresAt: Date; isiKontenSiapPakai?: boolean };
+type Provision = {
+  institutionName: string;
+  npsn: string;
+  subdomain: string;
+  adminName: string;
+  adminEmail: string;
+  adminPhone: string;
+  plan: string;
+  expiresAt: Date;
+  isiKontenSiapPakai?: boolean;
+};
+type ProvisionResult =
+  | string
+  | { tenantId: string; subdomain: string; idempotent?: boolean };
 type PlanUpdate = { sekolahId?: string | null; npsn: string | null; slug: string | null; plan: TenantPlan };
 type UpdatedTenantPlan = { id: string; nama: string; slug: string; npsn: string | null; plan: string | null };
+export type InternalPaymentSyncInput = {
+  npsn: string | null;
+  slug: string | null;
+  sekolahId?: string | null;
+  reference: string;
+  amount: number;
+  status: "DP" | "LUNAS";
+  method: string;
+  plan?: TenantPlan;
+  planLabel?: string;
+  expiresAt?: Date | null;
+  paidAt?: Date | null;
+};
+export type InternalPaymentSyncResult = {
+  sekolahId: string;
+  nama: string;
+  npsn: string | null;
+  slug: string;
+  status: string;
+  plan: string | null;
+  expiresAt: string | null;
+  paymentStatus: "DP" | "LUNAS";
+  reference: string;
+  idempotent: boolean;
+};
+export type InternalDeleteResult = {
+  deleted: boolean;
+  alreadyDeleted: boolean;
+  sekolahId?: string;
+  nama?: string;
+  npsn?: string | null;
+  slug?: string;
+};
 export type InternalTenantRecord = {
   id: string;
   tenantId: string;
@@ -35,36 +81,193 @@ export type InternalTenantRecord = {
   createdAt: string;
 };
 type InternalStore = {
-  provision: (data: Provision, passwordHash: string) => Promise<string>;
+  provision: (data: Provision, passwordHash: string) => Promise<ProvisionResult>;
   updateStatus: (npsn: string, status: Status, expiresAt: Date) => Promise<boolean>;
   getTheme: (npsn: string) => Promise<string | null>;
   updateTheme: (themeKey: ThemeKey, sekolahId: string | null, npsn?: string) => Promise<number>;
   updatePlan?: (data: PlanUpdate) => Promise<UpdatedTenantPlan | null>;
+  recordPayment?: (data: InternalPaymentSyncInput) => Promise<InternalPaymentSyncResult | null>;
+  deleteTenant?: (identifier: { sekolahId?: string | null; npsn?: string | null; slug?: string | null }) => Promise<InternalDeleteResult>;
   listTenants?: () => Promise<InternalTenantRecord[]>;
   seedMasterContent?: (sekolahId: string) => Promise<unknown>;
 };
 
 export class ProvisionConflict extends Error {}
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 function dateValue(value: unknown): Date | null {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return null;
-  const date = new Date(value);
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const endOfDay = new Date(`${trimmed}T23:59:59.000Z`);
+    if (Number.isNaN(endOfDay.getTime())) return null;
+    return endOfDay.toISOString().startsWith(`${trimmed}T`) ? endOfDay : null;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(trimmed)) return null;
+  const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return null;
-  const canonical = value.includes(".") ? value : value.replace("Z", ".000Z");
+  const canonical = trimmed.includes(".") ? trimmed : trimmed.replace("Z", ".000Z");
   return date.toISOString() === canonical ? date : null;
+}
+
+export async function resolveUniqueSchoolSlug(
+  checkExists: (candidate: string) => Promise<boolean>,
+  preferredBase: string,
+): Promise<string> {
+  const base = preferredBase.trim().toLowerCase().slice(0, 63);
+  if (!(await checkExists(base))) return base;
+  for (let suffix = 1; suffix <= 999; suffix += 1) {
+    const suffixStr = String(suffix);
+    const trimmedBase = base.slice(0, Math.max(1, 63 - suffixStr.length));
+    const candidate = `${trimmedBase}${suffixStr}`;
+    if (!(await checkExists(candidate))) return candidate;
+  }
+  throw new ProvisionConflict("Subdomain sudah penuh digunakan.");
 }
 
 function provisionInput(body: unknown): Provision | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const input = body as Record<string, unknown>;
-  const parsed = parseRegistration({ namaSekolah: input.institutionName, npsn: input.npsn, namaKontak: input.adminName, emailKontak: input.adminEmail, teleponKontak: input.adminPhone });
+  const parsed = parseRegistration({
+    namaSekolah: input.institutionName ?? input.schoolName ?? input.namaSekolah,
+    npsn: input.npsn,
+    namaKontak: input.adminName ?? input.namaKontak,
+    emailKontak: input.adminEmail ?? input.emailKontak,
+    teleponKontak: input.adminPhone ?? input.teleponKontak ?? "0800000000",
+  });
   const expiresAt = dateValue(input.expiresAt);
-  if (!parsed || !parsed.npsn || typeof input.subdomain !== "string" || typeof input.plan !== "string" || !expiresAt || expiresAt <= new Date()) return null;
-  const subdomain = input.subdomain.trim().toLowerCase();
-  const plan = input.plan.trim();
+  const rawSub = typeof input.subdomain === "string" ? input.subdomain : typeof input.slug === "string" ? input.slug : "";
+  const rawPlan = typeof input.plan === "string" ? input.plan : typeof input.paket === "string" ? input.paket : "";
+  if (!parsed || !parsed.npsn || !rawSub || !rawPlan || !expiresAt || expiresAt <= new Date()) return null;
+  const subdomain = rawSub.trim().toLowerCase();
+  const plan = rawPlan.trim();
   if (!/^[a-z0-9]{1,63}$/.test(subdomain) || subdomain === "www" || !plan || plan.length > 100) return null;
   const isiKontenSiapPakai = input.isiKontenSiapPakai === true || input.seedMasterContent === true;
-  return { institutionName: parsed.namaSekolah, npsn: parsed.npsn, subdomain, adminName: parsed.namaKontak, adminEmail: parsed.emailKontak, adminPhone: parsed.teleponKontak, plan, expiresAt, isiKontenSiapPakai };
+  return {
+    institutionName: parsed.namaSekolah,
+    npsn: parsed.npsn,
+    subdomain,
+    adminName: parsed.namaKontak,
+    adminEmail: parsed.emailKontak,
+    adminPhone: parsed.teleponKontak,
+    plan,
+    expiresAt,
+    isiKontenSiapPakai,
+  };
+}
+
+/**
+ * Safely deletes a school tenant and ALL linked child rows (accounts, sessions,
+ * registrations, payments, website settings, platform settings, academic data)
+ * so the institution can cleanly re-register if there was a typo in email/data.
+ */
+export async function deleteSchoolTenantCompletely(
+  prisma: PrismaClient,
+  sekolahId: string,
+  npsn?: string | null,
+): Promise<void> {
+  const safeDelete = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2021" || error.code === "P2022")) {
+        return;
+      }
+      throw error;
+    }
+  };
+
+  await prisma.$transaction(async (tx) => {
+    await safeDelete(() => tx.jawabanUjian.deleteMany({ where: { percobaan: { ujian: { sekolahId } } } }));
+    await safeDelete(() => tx.percobaanUjian.deleteMany({ where: { ujian: { sekolahId } } }));
+    await safeDelete(() => tx.opsiSoal.deleteMany({ where: { soal: { ujian: { sekolahId } } } }));
+    await safeDelete(() => tx.soalUjian.deleteMany({ where: { ujian: { sekolahId } } }));
+    await safeDelete(() => tx.ujian.deleteMany({ where: { sekolahId } }));
+
+    await safeDelete(() => tx.pengumpulanTugas.deleteMany({ where: { tugas: { sekolahId } } }));
+    await safeDelete(() => tx.tugas.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.materiAjar.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.berkas.deleteMany({ where: { sekolahId } }));
+
+    await safeDelete(() => tx.presensi.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.agendaMengajar.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.jadwalPelajaran.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.catatanRaport.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.nilai.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.modulKesetaraan.deleteMany({ where: { sekolahId } }));
+
+    await safeDelete(() => tx.balasanDiskusi.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.topikDiskusi.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.pembayaranSpp.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.tagihanSpp.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.alumniTracer.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.asetSarpras.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.instrumenSnp.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.cbtPengaturan.deleteMany({ where: { sekolahId } }));
+
+    await safeDelete(() => tx.pPDB.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() =>
+      tx.pendaftaranSekolah.deleteMany({
+        where: npsn ? { OR: [{ sekolahId }, { npsn }] } : { sekolahId },
+      }),
+    );
+
+    await safeDelete(() => tx.sesiAkun.deleteMany({ where: { akun: { sekolahId } } }));
+    await safeDelete(() => tx.akun.deleteMany({ where: { sekolahId } }));
+
+    await safeDelete(() => tx.siswa.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.guru.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.kelas.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.mapel.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.tahunAjaran.deleteMany({ where: { sekolahId } }));
+
+    await safeDelete(() => tx.agendaSurat.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.bukuTamu.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.pembayaranLangganan.deleteMany({ where: { sekolahId } }));
+    await safeDelete(() => tx.learningModuleBank.deleteMany({ where: { schoolId: sekolahId, visibility: "PRIVATE" } }));
+    await safeDelete(() => tx.websiteSettings.deleteMany({ where: { school_id: sekolahId } }));
+    await safeDelete(() =>
+      tx.platformSetting.deleteMany({
+        where: {
+          OR: [
+            { key: `school_notifications:${sekolahId}` },
+            { key: `school_push_subs:${sekolahId}` },
+            { key: `kop_surat:${sekolahId}` },
+            { key: { endsWith: `:${sekolahId}` } },
+          ],
+        },
+      }),
+    );
+
+    await tx.sekolah.delete({ where: { id: sekolahId } });
+  });
+}
+
+async function findSchoolByTarget(
+  prisma: PrismaClient,
+  target: { sekolahId?: string | null; npsn?: string | null; slug?: string | null },
+) {
+  const select = {
+    id: true,
+    nama: true,
+    slug: true,
+    npsn: true,
+    plan: true,
+    status: true,
+    expiresAt: true,
+  } as const;
+  return (
+    (target.sekolahId ? await prisma.sekolah.findUnique({ where: { id: target.sekolahId }, select }) : null) ??
+    (target.npsn ? await prisma.sekolah.findUnique({ where: { npsn: target.npsn }, select }) : null) ??
+    (target.npsn
+      ? await prisma.sekolah.findFirst({ where: { npsn: { equals: target.npsn, mode: "insensitive" } }, select })
+      : null) ??
+    (target.slug ? await prisma.sekolah.findUnique({ where: { slug: target.slug }, select }) : null) ??
+    (target.slug
+      ? await prisma.sekolah.findFirst({ where: { slug: { equals: target.slug, mode: "insensitive" } }, select })
+      : null)
+  );
 }
 
 export function prismaInternalStore(prisma: PrismaClient): InternalStore {
@@ -73,27 +276,62 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
       try {
         const globalTheme = await getGlobalTheme(prisma);
         return await prisma.$transaction(async (tx) => {
-          const [dupNpsn, dupSlug, dupEmail] = await Promise.all([
-            tx.sekolah.findUnique({ where: { npsn: data.npsn }, select: { id: true } }),
-            tx.sekolah.findUnique({ where: { slug: data.subdomain }, select: { id: true } }),
-            tx.akun.findUnique({ where: { email: data.adminEmail }, select: { id: true } }),
-          ]);
-          if (dupNpsn) throw new ProvisionConflict("NPSN sudah terdaftar.");
-          if (dupSlug) throw new ProvisionConflict("Subdomain sudah terdaftar.");
+          const existingByNpsn = await tx.sekolah.findUnique({
+            where: { npsn: data.npsn },
+            select: {
+              id: true,
+              slug: true,
+              akun: { where: { peran: "ADMIN" }, select: { email: true }, take: 5 },
+            },
+          });
+
+          if (existingByNpsn) {
+            const sameAdmin = existingByNpsn.akun.some(
+              (a) => (a.email ?? "").trim().toLowerCase() === data.adminEmail.trim().toLowerCase(),
+            );
+            if (sameAdmin) {
+              // Idempotent retry from Master Admin
+              const cleanPlan = toCleanPlanCode(data.plan) ?? data.plan;
+              await tx.sekolah.update({
+                where: { id: existingByNpsn.id },
+                data: { status: "ACTIVE", expiresAt: data.expiresAt, plan: cleanPlan },
+              });
+              return { tenantId: existingByNpsn.id, subdomain: existingByNpsn.slug, idempotent: true };
+            }
+            throw new ProvisionConflict("NPSN sudah terdaftar.");
+          }
+
+          const dupEmail = await tx.akun.findUnique({ where: { email: data.adminEmail }, select: { id: true } });
           if (dupEmail) throw new ProvisionConflict("Email admin sudah terdaftar.");
+
+          const resolvedSlug = await resolveUniqueSchoolSlug(
+            async (candidate) =>
+              Boolean(await tx.sekolah.findUnique({ where: { slug: candidate }, select: { id: true } })),
+            data.subdomain,
+          );
+
+          const cleanPlan = toCleanPlanCode(data.plan) ?? data.plan;
           const school = await tx.sekolah.create({
             data: {
               nama: data.institutionName,
               npsn: data.npsn,
-              slug: data.subdomain,
+              slug: resolvedSlug,
               status: "ACTIVE",
               expiresAt: data.expiresAt,
-              plan: data.plan,
+              plan: cleanPlan,
               adminPhone: data.adminPhone,
               themeKey: globalTheme,
             },
           });
-          await tx.akun.create({ data: { sekolahId: school.id, nama: data.adminName, email: data.adminEmail, passwordHash, peran: "ADMIN" } });
+          await tx.akun.create({
+            data: {
+              sekolahId: school.id,
+              nama: data.adminName,
+              email: data.adminEmail,
+              passwordHash,
+              peran: "ADMIN",
+            },
+          });
           await tx.pendaftaranSekolah.updateMany({
             where: { npsn: data.npsn, status: "MENUNGGU", sekolahId: null },
             data: {
@@ -103,7 +341,7 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
               ditinjauPada: new Date(),
             },
           });
-          return school.id;
+          return { tenantId: school.id, subdomain: resolvedSlug };
         });
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -120,7 +358,12 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
       return prisma.$transaction(async (tx) => {
         const updated = await tx.sekolah.updateMany({ where: { npsn }, data: { status, expiresAt } });
         if (!updated.count) return false;
-        await tx.sesiAkun.updateMany({ where: { akun: { sekolah: { npsn } }, revokedAt: null }, data: { revokedAt: new Date() } });
+        if (status === "SUSPENDED") {
+          await tx.sesiAkun.updateMany({
+            where: { akun: { sekolah: { npsn } }, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
         return true;
       });
     },
@@ -129,26 +372,138 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
       return school?.themeKey ?? null;
     },
     async updateTheme(themeKey, sekolahId, npsn) {
-      const where = sekolahId ? { id: sekolahId } : npsn ? { npsn } : {
-        status: "ACTIVE" as const,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-      };
+      const where = sekolahId
+        ? { id: sekolahId }
+        : npsn
+          ? { npsn }
+          : {
+              status: "ACTIVE" as const,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            };
       const result = await prisma.sekolah.updateMany({ where, data: { themeKey } });
       return result.count;
     },
     async updatePlan({ sekolahId, npsn, slug, plan }) {
-      const school =
-        (sekolahId ? await prisma.sekolah.findUnique({ where: { id: sekolahId }, select: { id: true } }) : null) ??
-        (npsn ? await prisma.sekolah.findUnique({ where: { npsn }, select: { id: true } }) : null) ??
-        (npsn ? await prisma.sekolah.findFirst({ where: { npsn: { equals: npsn, mode: "insensitive" } }, select: { id: true } }) : null) ??
-        (slug ? await prisma.sekolah.findUnique({ where: { slug }, select: { id: true } }) : null) ??
-        (slug ? await prisma.sekolah.findFirst({ where: { slug: { equals: slug, mode: "insensitive" } }, select: { id: true } }) : null);
+      const school = await findSchoolByTarget(prisma, { sekolahId, npsn, slug });
       if (!school) return null;
       return prisma.sekolah.update({
         where: { id: school.id },
         data: { plan },
         select: { id: true, nama: true, slug: true, npsn: true, plan: true },
       });
+    },
+    async recordPayment(input) {
+      const school = await findSchoolByTarget(prisma, {
+        sekolahId: input.sekolahId,
+        npsn: input.npsn,
+        slug: input.slug,
+      });
+      if (!school) return null;
+
+      const merchantOrderId = input.reference.trim().slice(0, 120);
+      const existingPayment = await prisma.pembayaranLangganan.findUnique({
+        where: { merchantOrderId },
+        select: { id: true, status: true },
+      });
+
+      const resolvedPlan: TenantPlan = input.plan ?? toCleanPlanCode(school.plan) ?? "pro";
+      const planLabel =
+        input.planLabel?.trim() ||
+        (resolvedPlan === "basic"
+          ? "Paket Basic (12 Bulan)"
+          : resolvedPlan === "reguler"
+            ? "Paket Reguler (12 Bulan)"
+            : "Paket Pro (12 Bulan)");
+      const dbPaymentStatus = input.status === "LUNAS" ? "PAID" : "PENDING";
+      const paidAt = input.paidAt ?? new Date();
+
+      let nextExpiresAt = input.expiresAt ?? school.expiresAt;
+      if (input.status === "LUNAS" && !input.expiresAt) {
+        const baseTime =
+          school.expiresAt && school.expiresAt.getTime() > Date.now()
+            ? school.expiresAt.getTime()
+            : Date.now();
+        nextExpiresAt = new Date(baseTime + 365 * DAY_MS);
+      }
+
+      const idempotent = Boolean(existingPayment && existingPayment.status === dbPaymentStatus);
+
+      await prisma.$transaction(async (tx) => {
+        if (existingPayment) {
+          await tx.pembayaranLangganan.update({
+            where: { merchantOrderId },
+            data: {
+              amount: Math.round(input.amount),
+              plan: resolvedPlan,
+              planLabel,
+              paymentMethod: input.method,
+              status: dbPaymentStatus,
+              paidAt: input.status === "LUNAS" ? paidAt : null,
+            },
+          });
+        } else {
+          await tx.pembayaranLangganan.create({
+            data: {
+              sekolahId: school.id,
+              merchantOrderId,
+              reference: merchantOrderId,
+              provider: "master_admin",
+              environment: "production",
+              plan: resolvedPlan,
+              planLabel,
+              amount: Math.round(input.amount),
+              paymentMethod: input.method,
+              status: dbPaymentStatus,
+              paidAt: input.status === "LUNAS" ? paidAt : null,
+            },
+          });
+        }
+
+        if (input.status === "LUNAS" || input.expiresAt || input.plan) {
+          await tx.sekolah.update({
+            where: { id: school.id },
+            data: {
+              status: "ACTIVE",
+              plan: resolvedPlan,
+              ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
+            },
+          });
+        }
+      });
+
+      return {
+        sekolahId: school.id,
+        nama: school.nama,
+        npsn: school.npsn,
+        slug: school.slug,
+        status: "ACTIVE",
+        plan: resolvedPlan,
+        expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : null,
+        paymentStatus: input.status,
+        reference: merchantOrderId,
+        idempotent,
+      };
+    },
+    async deleteTenant(identifier) {
+      const school = await findSchoolByTarget(prisma, identifier);
+      if (!school) {
+        // Also clean up any stray PendaftaranSekolah rows matching the NPSN so re-registration isn't blocked
+        if (identifier.npsn) {
+          await prisma.pendaftaranSekolah
+            .deleteMany({ where: { npsn: identifier.npsn, sekolahId: null } })
+            .catch(() => undefined);
+        }
+        return { deleted: false, alreadyDeleted: true };
+      }
+      await deleteSchoolTenantCompletely(prisma, school.id, school.npsn);
+      return {
+        deleted: true,
+        alreadyDeleted: false,
+        sekolahId: school.id,
+        nama: school.nama,
+        npsn: school.npsn,
+        slug: school.slug,
+      };
     },
     async listTenants() {
       const schools = await prisma.sekolah.findMany({
@@ -210,14 +565,20 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
   router.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     const secret = settings.secret();
-    const match = /^Bearer ([^\s]+)$/.exec(req.get("authorization") ?? "");
-    const actual = createHash("sha256").update(match?.[1] ?? "").digest();
+    const bearerMatch = /^Bearer ([^\s]+)$/.exec(req.get("authorization") ?? "");
+    const headerKey = req.get("x-rasyatech-master-key")?.trim() || "";
+    const providedToken = bearerMatch?.[1] ?? headerKey;
+    const actual = createHash("sha256").update(providedToken).digest();
     const expected = createHash("sha256").update(secret ?? "").digest();
-    if (!secret || !secret.trim() || !match || !timingSafeEqual(actual, expected)) return res.status(401).json({ error: "Unauthorized." });
-    if (req.get("origin") || req.get("sec-fetch-site")) return res.status(403).json({ error: "Endpoint hanya menerima permintaan antar-server." });
+    if (!secret || !secret.trim() || !providedToken || !timingSafeEqual(actual, expected)) {
+      return res.status(401).json({ error: "Unauthorized." });
+    }
+    if (req.get("origin") || req.get("sec-fetch-site")) {
+      return res.status(403).json({ error: "Endpoint hanya menerima permintaan antar-server." });
+    }
     return next();
   });
-  router.use(express.json({ limit: "16kb" }));
+  router.use(express.json({ limit: "32kb" }));
   router.get("/health", (_req, res) => res.json({ success: true }));
   router.get("/tenants", async (req, res) => {
     if (!store.listTenants) {
@@ -274,7 +635,15 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     const all = input.applyToAll;
     const validId = typeof id === "string" && id.length > 0 && id.length <= 100 && id === id.trim();
     const validNpsn = typeof npsn === "string" && /^(?:\d{8}|[PK]\d{7})$/.test(npsn);
-    if (!isGlobalThemeKey(themeKey) || !((all === true && id === undefined && npsn === undefined) || (all === undefined && ((validId && npsn === undefined) || (id === undefined && validNpsn))))) return res.status(400).json({ error: "Tema atau target sekolah tidak valid." });
+    if (
+      !isGlobalThemeKey(themeKey) ||
+      !(
+        (all === true && id === undefined && npsn === undefined) ||
+        (all === undefined && ((validId && npsn === undefined) || (id === undefined && validNpsn)))
+      )
+    ) {
+      return res.status(400).json({ error: "Tema atau target sekolah tidak valid." });
+    }
     try {
       const count = await store.updateTheme(themeKey, validId ? id : null, validNpsn ? npsn : undefined);
       if (all !== true && count === 0) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
@@ -284,12 +653,17 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
           await store.updatePlan(parsedPlan);
         }
       }
-      return res.json({ success: true, updated: count, ...(cleanPlanInTheme ? { plan: cleanPlanInTheme, planTier: cleanPlanInTheme } : {}) });
+      return res.json({
+        success: true,
+        updated: count,
+        ...(cleanPlanInTheme ? { plan: cleanPlanInTheme, planTier: cleanPlanInTheme } : {}),
+      });
     } catch (error) {
       console.error("Gagal memperbarui tema tenant:", error);
       return res.status(503).json({ error: "Tema tenant belum dapat diperbarui." });
     }
   });
+
   function extractSubdomainSlug(raw: string): string | null {
     let candidate = raw.trim().toLowerCase();
     if (!candidate) return null;
@@ -315,13 +689,14 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     if (!cleanPlan) {
       return { error: "Kode paket tidak valid. Gunakan basic, reguler, atau pro." };
     }
-    const rawId = typeof input.sekolahId === "string"
-      ? input.sekolahId
-      : typeof input.tenantId === "string"
-        ? input.tenantId
-        : typeof input.id === "string"
-          ? input.id
-          : "";
+    const rawId =
+      typeof input.sekolahId === "string"
+        ? input.sekolahId
+        : typeof input.tenantId === "string"
+          ? input.tenantId
+          : typeof input.id === "string"
+            ? input.id
+            : "";
     const trimmedId = rawId.trim();
     const sekolahId = trimmedId && trimmedId.length <= 100 ? trimmedId : null;
     const rawNpsn = typeof paramNpsn === "string" ? paramNpsn : typeof input.npsn === "string" ? input.npsn : "";
@@ -361,6 +736,17 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     return hasPlan && hasTarget && !hasCreationFields;
   }
 
+  function resolveAppDomain(): string {
+    if (process.env.APP_ORIGIN) {
+      try {
+        return new URL(process.env.APP_ORIGIN).hostname.toLowerCase().replace(/^www\./, "");
+      } catch {
+        // fallback below
+      }
+    }
+    return "pkbm.siput.id";
+  }
+
   async function handlePlanUpdate(req: express.Request, res: express.Response, paramNpsn?: string) {
     if (!store.updatePlan) {
       return res.status(503).json({ error: "Pembaruan paket belum tersedia." });
@@ -388,65 +774,247 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     }
   }
 
-  router.patch("/provision", (req, res) => handlePlanUpdate(req, res));
-  router.put("/provision", (req, res) => handlePlanUpdate(req, res));
-  router.patch("/tenants/:npsn/plan", (req, res) => handlePlanUpdate(req, res, req.params.npsn));
-  router.post("/tenants/:npsn/plan", (req, res) => handlePlanUpdate(req, res, req.params.npsn));
-  router.put("/tenants/:npsn/plan", (req, res) => handlePlanUpdate(req, res, req.params.npsn));
-
-  router.post("/provision", async (req, res) => {
-    if (isPlanUpdateRequest(req.body)) {
-      return handlePlanUpdate(req, res);
-    }
-    const data = provisionInput(req.body);
-    if (!data) return res.status(400).json({ error: "Data tenant tidak valid. Subdomain harus 1–63 huruf kecil atau angka tanpa spasi dan strip, serta bukan www; periksa juga NPSN, kontak, paket, dan expiresAt UTC di masa depan." });
-    try {
-      const temporaryPassword = generateTemporaryPassword();
-      const tenantId = await store.provision(data, await hashPassword(temporaryPassword));
-      let seedSummary = null;
-      if (data.isiKontenSiapPakai && store.seedMasterContent) {
-        try {
-          seedSummary = await store.seedMasterContent(tenantId);
-        } catch (seedError) {
-          console.warn("Gagal menyalin Pustaka Konten Pusat saat provisioning:", seedError);
-        }
-      }
-      let appDomain = "rsch.my.id";
-      if (process.env.APP_ORIGIN) {
-        try {
-          appDomain = new URL(process.env.APP_ORIGIN).hostname.toLowerCase().replace(/^www\./, "");
-        } catch {
-          appDomain = "rsch.my.id";
-        }
-      }
-      return res.status(201).json({ success: true, tenantId, loginUrl: `https://${data.subdomain}.${appDomain}/login`, initialUsername: data.adminEmail, temporaryPassword, ...(seedSummary ? { seedSummary } : {}) });
-    } catch (error) {
-      if (error instanceof ProvisionConflict) return res.status(409).json({ error: error.message });
-      console.error("Gagal memproses provisioning internal:", error);
-      return res.status(503).json({ error: "Provisioning belum dapat diproses." });
-    }
-  });
-  router.patch("/tenants/:npsn/status", async (req, res) => {
+  async function handleStatusUpdate(req: express.Request, res: express.Response) {
     const npsn = req.params.npsn.trim().toUpperCase();
-    const { status, expiresAt: inputDate } = req.body ?? {};
-    const expiresAt = dateValue(inputDate);
-    if (!/^(?:\d{8}|[PK]\d{7})$/.test(npsn) || (status !== "ACTIVE" && status !== "SUSPENDED") || !expiresAt || (status === "ACTIVE" && expiresAt <= new Date())) return res.status(400).json({ error: "NPSN, status, atau expiresAt UTC tidak valid." });
+    const rawStatus = typeof req.body?.status === "string" ? req.body.status.trim().toUpperCase() : "";
+    const expiresAt = dateValue(req.body?.expiresAt);
+    const dbStatus: Status | null =
+      rawStatus === "ACTIVE" || rawStatus === "TRIAL"
+        ? "ACTIVE"
+        : rawStatus === "SUSPENDED" || rawStatus === "EXPIRED"
+          ? "SUSPENDED"
+          : null;
+    if (
+      !/^(?:\d{8}|[PK]\d{7})$/.test(npsn) ||
+      !dbStatus ||
+      !expiresAt ||
+      (dbStatus === "ACTIVE" && expiresAt <= new Date())
+    ) {
+      return res.status(400).json({ error: "NPSN, status, atau expiresAt UTC tidak valid." });
+    }
     const rawPlanInput = req.body?.plan ?? req.body?.paket ?? req.body?.tier ?? req.body?.planCode;
     const cleanPlan = rawPlanInput !== undefined ? toCleanPlanCode(rawPlanInput) : undefined;
     if (rawPlanInput !== undefined && !cleanPlan) {
       return res.status(400).json({ error: "Kode paket tidak valid. Gunakan basic, reguler, atau pro." });
     }
     try {
-      if (!await store.updateStatus(npsn, status, expiresAt)) return res.status(404).json({ error: "Tenant tidak ditemukan." });
+      if (!(await store.updateStatus(npsn, dbStatus, expiresAt))) {
+        return res.status(404).json({ error: "Tenant tidak ditemukan." });
+      }
       if (cleanPlan && store.updatePlan) {
         await store.updatePlan({ npsn, slug: null, plan: cleanPlan });
       }
-      return res.json({ success: true, ...(cleanPlan ? { plan: cleanPlan } : {}) });
+      return res.json({
+        success: true,
+        status: rawStatus,
+        expiresAt: expiresAt.toISOString(),
+        ...(cleanPlan ? { plan: cleanPlan } : {}),
+      });
     } catch (error) {
       console.error("Gagal memperbarui status tenant:", error);
       return res.status(503).json({ error: "Status tenant belum dapat diperbarui." });
     }
+  }
+
+  async function handlePaymentSync(req: express.Request, res: express.Response, paramNpsn?: string) {
+    if (!store.recordPayment) {
+      return res.status(503).json({ error: "Sinkronisasi pembayaran belum tersedia." });
+    }
+    const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? req.body
+      : {}) as Record<string, unknown>;
+    const rawNpsn = typeof paramNpsn === "string" ? paramNpsn : typeof body.npsn === "string" ? body.npsn : "";
+    const trimmedNpsn = rawNpsn.trim().toUpperCase();
+    const npsn = trimmedNpsn && /^(?:\d{8}|[PK]\d{7})$/.test(trimmedNpsn) ? trimmedNpsn : null;
+    const rawSlug = typeof body.slug === "string" ? body.slug : typeof body.subdomain === "string" ? body.subdomain : "";
+    const slug = rawSlug ? extractSubdomainSlug(rawSlug) : null;
+    const sekolahId =
+      typeof body.sekolahId === "string" && body.sekolahId.trim()
+        ? body.sekolahId.trim()
+        : typeof body.tenantId === "string" && body.tenantId.trim()
+          ? body.tenantId.trim()
+          : null;
+
+    if (!npsn && !slug && !sekolahId) {
+      return res.status(400).json({ error: "NPSN, slug, atau ID sekolah wajib diisi." });
+    }
+
+    const reference =
+      typeof body.reference === "string" && body.reference.trim()
+        ? body.reference.trim()
+        : typeof body.invoiceNumber === "string" && body.invoiceNumber.trim()
+          ? body.invoiceNumber.trim()
+          : typeof body.orderId === "string" && body.orderId.trim()
+            ? body.orderId.trim()
+            : "";
+    const amount = Number(body.amount);
+    const rawStatus = typeof body.status === "string" ? body.status.trim().toUpperCase() : "LUNAS";
+    const status: "DP" | "LUNAS" | null =
+      rawStatus === "LUNAS" || rawStatus === "PAID"
+        ? "LUNAS"
+        : rawStatus === "DP" || rawStatus === "PARTIAL"
+          ? "DP"
+          : null;
+
+    if (!reference || !Number.isFinite(amount) || amount <= 0 || !status) {
+      return res.status(400).json({ error: "Referensi, nominal (>0), dan status pembayaran (DP/LUNAS) wajib valid." });
+    }
+
+    const rawPlan = body.plan ?? body.planTier ?? body.paket ?? body.tier;
+    const cleanPlan = rawPlan !== undefined ? (toCleanPlanCode(rawPlan) ?? undefined) : undefined;
+    const expiresAt = body.expiresAt ? dateValue(body.expiresAt) : null;
+    const paidAt = body.paidAt ? dateValue(body.paidAt) : body.date ? dateValue(body.date) : null;
+    const method = typeof body.method === "string" && body.method.trim() ? body.method.trim().slice(0, 80) : "Transfer Bank";
+    const planLabel = typeof body.planLabel === "string" && body.planLabel.trim() ? body.planLabel.trim().slice(0, 120) : undefined;
+
+    try {
+      const result = await store.recordPayment({
+        npsn,
+        slug,
+        sekolahId,
+        reference,
+        amount,
+        status,
+        method,
+        plan: cleanPlan,
+        planLabel,
+        expiresAt,
+        paidAt,
+      });
+      if (!result) {
+        return res.status(404).json({ error: "Tenant tidak ditemukan di LMS." });
+      }
+      return res.status(result.idempotent ? 200 : 201).json({
+        success: true,
+        ...result,
+      });
+    } catch (error) {
+      console.error("Gagal menyinkronkan pembayaran tenant:", error);
+      return res.status(503).json({ error: "Pembayaran tenant belum dapat dicatat." });
+    }
+  }
+
+  async function handleDeleteTenant(req: express.Request, res: express.Response, paramIdentifier?: string) {
+    if (!store.deleteTenant) {
+      return res.status(503).json({ error: "Penghapusan tenant belum tersedia." });
+    }
+    const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? req.body
+      : {}) as Record<string, unknown>;
+    const rawParam = (paramIdentifier ?? "").trim();
+    const isParamNpsn = /^(?:\d{8}|[PK]\d{7})$/i.test(rawParam);
+    const isParamUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawParam);
+
+    const npsn =
+      (isParamNpsn ? rawParam.toUpperCase() : null) ??
+      (typeof body.npsn === "string" && /^(?:\d{8}|[PK]\d{7})$/i.test(body.npsn.trim())
+        ? body.npsn.trim().toUpperCase()
+        : null);
+    const sekolahId =
+      (isParamUuid ? rawParam : null) ??
+      (typeof body.sekolahId === "string" && body.sekolahId.trim()
+        ? body.sekolahId.trim()
+        : typeof body.tenantId === "string" && body.tenantId.trim()
+          ? body.tenantId.trim()
+          : null);
+    const slug =
+      (!isParamNpsn && !isParamUuid && rawParam ? extractSubdomainSlug(rawParam) : null) ??
+      (typeof body.slug === "string" ? extractSubdomainSlug(body.slug) : null) ??
+      (typeof body.subdomain === "string" ? extractSubdomainSlug(body.subdomain) : null);
+
+    if (!npsn && !sekolahId && !slug) {
+      return res.status(400).json({ error: "NPSN, slug, atau ID tenant wajib disertakan untuk penghapusan." });
+    }
+
+    try {
+      const result = await store.deleteTenant({ sekolahId, npsn, slug });
+      return res.status(200).json({
+        success: true,
+        ...result,
+        message: result.deleted
+          ? `Tenant ${result.nama || result.slug || npsn} beserta seluruh akun dan datanya berhasil dihapus bersih.`
+          : "Tenant sudah tidak ada di LMS (idempotent).",
+      });
+    } catch (error) {
+      console.error("Gagal menghapus tenant internal:", error);
+      return res.status(503).json({ error: "Tenant belum dapat dihapus dari LMS." });
+    }
+  }
+
+  router.patch("/provision", (req, res) => handlePlanUpdate(req, res));
+  router.put("/provision", (req, res) => handlePlanUpdate(req, res));
+  router.delete("/provision", (req, res) => handleDeleteTenant(req, res));
+  router.patch("/tenants/:npsn/plan", (req, res) => handlePlanUpdate(req, res, req.params.npsn));
+  router.post("/tenants/:npsn/plan", (req, res) => handlePlanUpdate(req, res, req.params.npsn));
+  router.put("/tenants/:npsn/plan", (req, res) => handlePlanUpdate(req, res, req.params.npsn));
+
+  router.patch("/tenants/:npsn/status", (req, res) => handleStatusUpdate(req, res));
+  router.put("/tenants/:npsn/status", (req, res) => handleStatusUpdate(req, res));
+  router.post("/tenants/:npsn/status", (req, res) => handleStatusUpdate(req, res));
+
+  router.post("/tenants/:npsn/payment", (req, res) => handlePaymentSync(req, res, req.params.npsn));
+  router.post("/payments", (req, res) => handlePaymentSync(req, res));
+
+  router.delete("/tenants/:identifier", (req, res) => handleDeleteTenant(req, res, req.params.identifier));
+  router.post("/tenants/:identifier/delete", (req, res) => handleDeleteTenant(req, res, req.params.identifier));
+
+  router.post("/provision", async (req, res) => {
+    const action = typeof req.body?.action === "string" ? req.body.action.trim().toLowerCase() : "";
+    if (action === "delete" || action === "delete_tenant" || action === "delete-tenant") {
+      return handleDeleteTenant(req, res);
+    }
+    if (isPlanUpdateRequest(req.body)) {
+      return handlePlanUpdate(req, res);
+    }
+    const data = provisionInput(req.body);
+    if (!data) {
+      return res.status(400).json({
+        error:
+          "Data tenant tidak valid. Subdomain harus 1–63 huruf kecil atau angka tanpa spasi dan strip, serta bukan www; periksa juga NPSN, kontak, paket, dan expiresAt UTC di masa depan.",
+      });
+    }
+    try {
+      const temporaryPassword = generateTemporaryPassword();
+      const rawResult = await store.provision(data, await hashPassword(temporaryPassword));
+      const tenantId = typeof rawResult === "string" ? rawResult : rawResult.tenantId;
+      const resolvedSubdomain = typeof rawResult === "string" ? data.subdomain : rawResult.subdomain;
+      const idempotent = typeof rawResult !== "string" && rawResult.idempotent === true;
+
+      let seedSummary = null;
+      if (!idempotent && data.isiKontenSiapPakai && store.seedMasterContent) {
+        try {
+          seedSummary = await store.seedMasterContent(tenantId);
+        } catch (seedError) {
+          console.warn("Gagal menyalin Pustaka Konten Pusat saat provisioning:", seedError);
+        }
+      }
+      const appDomain = resolveAppDomain();
+      if (idempotent) {
+        return res.status(200).json({
+          success: true,
+          idempotent: true,
+          tenantId,
+          subdomain: resolvedSubdomain,
+          loginUrl: `https://${resolvedSubdomain}.${appDomain}/login`,
+          initialUsername: data.adminEmail,
+        });
+      }
+      return res.status(201).json({
+        success: true,
+        tenantId,
+        loginUrl: `https://${resolvedSubdomain}.${appDomain}/login`,
+        initialUsername: data.adminEmail,
+        temporaryPassword,
+        ...(resolvedSubdomain !== data.subdomain ? { subdomain: resolvedSubdomain } : {}),
+        ...(seedSummary ? { seedSummary } : {}),
+      });
+    } catch (error) {
+      if (error instanceof ProvisionConflict) return res.status(409).json({ error: error.message });
+      console.error("Gagal memproses provisioning internal:", error);
+      return res.status(503).json({ error: "Provisioning belum dapat diproses." });
+    }
   });
+
   return router;
 }
 

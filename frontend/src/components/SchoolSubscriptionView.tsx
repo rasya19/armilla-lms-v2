@@ -21,8 +21,60 @@ import { useTenantTheme } from "./TenantThemeProvider";
 import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS, getPlanBySlug, resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { sanitizeHttpUrl } from "../utils/safeUrl";
-import { SubscriptionInvoiceModal, type SubscriptionInvoicePayload } from "./SubscriptionInvoiceModal";
+import {
+  SubscriptionInvoiceModal,
+  type InvoiceBankRecord,
+  type InvoicePaymentRecord,
+  type SubscriptionInvoicePayload,
+} from "./SubscriptionInvoiceModal";
 import { isTenantTrialStatus } from "./trialDates";
+
+type MasterBillingStatusResponse = {
+  success: boolean;
+  source?: "master_admin" | "fallback";
+  data?: {
+    school: {
+      id: string;
+      npsn: string;
+      name: string;
+      subdomain: string;
+      app_type: string;
+      package: string;
+    };
+    subscription: {
+      status: "trial" | "active" | "expired";
+      expires_at: string | null;
+      days_remaining: number | null;
+      is_expiring_soon: boolean;
+    };
+    billing: {
+      total_amount: number;
+      paid_amount: number;
+      remaining_amount: number;
+      payment_status: "unpaid" | "partial" | "paid";
+      invoices: Array<{
+        id: string;
+        number: string;
+        title: string;
+        issued_at: string;
+        due_at: string | null;
+        total_amount: number;
+        paid_amount: number;
+        remaining_amount: number;
+        payment_status: "unpaid" | "partial" | "paid";
+      }>;
+      payments: InvoicePaymentRecord[];
+    };
+    banks: Array<{
+      bank_name: string;
+      account_number: string;
+      account_holder: string;
+      branch: string;
+      type: string;
+    }>;
+    generated_at: string;
+  };
+};
 
 type SubscriptionHistoryItem = {
   id: string;
@@ -125,6 +177,7 @@ function statusBadgeMeta(status: string, isDark: boolean): { label: string; clas
 export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () => void }) {
   const isDark = useTenantTheme() === "dark";
   const [data, setData] = useState<SubscriptionStatusResponse | null>(null);
+  const [masterBilling, setMasterBilling] = useState<MasterBillingStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedPlan, setSelectedPlan] = useState<PlanSlug>("pro");
@@ -155,13 +208,29 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
     setLoading(true);
     setError("");
     try {
-      const res = await fetchWithTimeout("/api/sekolah/langganan/status", { cache: "no-store", signal });
-      const body = (await res.json().catch(() => null)) as (SubscriptionStatusResponse & { error?: string }) | null;
-      if (!res.ok || !body?.sekolah) {
+      const [localRes, masterRes] = await Promise.allSettled([
+        fetchWithTimeout("/api/sekolah/langganan/status", { cache: "no-store", signal }),
+        fetchWithTimeout("/api/billing/status", { cache: "no-store", signal }, 10_000),
+      ]);
+
+      if (localRes.status === "rejected") {
+        throw localRes.reason;
+      }
+      const body = (await localRes.value.json().catch(() => null)) as
+        | (SubscriptionStatusResponse & { error?: string })
+        | null;
+      if (!localRes.value.ok || !body?.sekolah) {
         throw new Error(body?.error || "Status langganan belum dapat dimuat.");
       }
       setData(body);
       setSelectedPlan((prev) => prev || resolvePlanSlug(body.sekolah.plan));
+
+      if (masterRes.status === "fulfilled" && masterRes.value.ok) {
+        const billingBody = (await masterRes.value.json().catch(() => null)) as MasterBillingStatusResponse | null;
+        if (billingBody?.success && billingBody.data) {
+          setMasterBilling(billingBody);
+        }
+      }
     } catch (failure) {
       if (!isCallerAborted(failure, signal)) {
         setError(describeFetchError(failure, "Status langganan belum tersedia."));
@@ -261,6 +330,62 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
     }
   }
 
+  const normalizedBanks: BankAccountItem[] = (() => {
+    const masterBanks = masterBilling?.data?.banks;
+    if (masterBanks && masterBanks.length > 0) {
+      return masterBanks.map((b, idx) => ({
+        id: `master-bank-${idx}-${b.account_number}`,
+        bankName: b.bank_name,
+        accountNumber: b.account_number,
+        accountHolder: b.account_holder,
+        branch: b.branch || "Pusat",
+        type: b.type || "Transfer Manual",
+      }));
+    }
+    return data?.bankAccounts ?? [];
+  })();
+
+  const invoiceBanksList: InvoiceBankRecord[] = normalizedBanks.map((b) => ({
+    bankName: b.bankName,
+    accountNumber: b.accountNumber,
+    accountHolder: b.accountHolder,
+    branch: b.branch,
+    type: b.type,
+  }));
+
+  function handleOpenMasterInvoice(selectedPayment?: InvoicePaymentRecord) {
+    const mb = masterBilling?.data;
+    if (!mb) return;
+    const inv = mb.billing.invoices[0];
+    const totalAmount = inv?.total_amount ?? mb.billing.total_amount;
+    const paidAmount = inv?.paid_amount ?? mb.billing.paid_amount;
+    const remainingAmount = inv?.remaining_amount ?? mb.billing.remaining_amount;
+    const paymentStatus = inv?.payment_status ?? mb.billing.payment_status;
+
+    setPreviewInvoice({
+      orderId: inv?.number || selectedPayment?.reference || `INV-LMS-${mb.school.npsn || mb.school.subdomain}`,
+      reference: selectedPayment?.reference || inv?.number || null,
+      invoiceTitle: inv?.title || selectedPayment?.title || `Tagihan Langganan ${mb.school.package} — ${mb.school.name}`,
+      planLabel: mb.school.package || currentPlanInfo?.name || "Paket Pro (12 Bulan)",
+      amount: totalAmount,
+      paidAmount,
+      remainingAmount,
+      paymentStatus,
+      status: paymentStatus === "paid" ? "PAID" : paymentStatus === "partial" ? "DP" : "UNPAID",
+      paymentMethod: selectedPayment?.method || mb.billing.payments[0]?.method || "Transfer Bank",
+      provider: "master_admin",
+      createdAt: inv?.issued_at || selectedPayment?.date || mb.generated_at,
+      dueAt: inv?.due_at || mb.subscription.expires_at,
+      paidAt: paymentStatus === "paid" ? (selectedPayment?.date || mb.billing.payments[0]?.date || null) : null,
+      schoolName: mb.school.name || data?.sekolah.nama || "Lembaga Pendidikan",
+      schoolNpsn: mb.school.npsn || data?.sekolah.npsn || null,
+      schoolSlug: mb.school.subdomain || data?.sekolah.slug || null,
+      expiresAt: mb.subscription.expires_at || data?.sekolah.expiresAt || null,
+      banks: invoiceBanksList,
+      payments: mb.billing.payments,
+    });
+  }
+
   function handleOpenInvoicePreview(order: {
     orderId: string;
     reference?: string | null;
@@ -272,7 +397,6 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
     createdAt?: string | null;
     paidAt?: string | null;
   }) {
-    const primaryBank = data?.bankAccounts?.[0] ?? null;
     setPreviewInvoice({
       orderId: order.orderId,
       reference: order.reference ?? null,
@@ -287,13 +411,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
       schoolNpsn: data?.sekolah.npsn ?? null,
       schoolSlug: data?.sekolah.slug ?? null,
       expiresAt: data?.sekolah.expiresAt ?? null,
-      bankInfo: primaryBank
-        ? {
-            bankName: primaryBank.bankName,
-            accountNumber: primaryBank.accountNumber,
-            accountHolder: primaryBank.accountHolder,
-          }
-        : null,
+      banks: invoiceBanksList,
     });
   }
 
@@ -447,6 +565,208 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
         )}
       </section>
 
+      {masterBilling?.data && (
+        <section className="dashboard-glass space-y-5 rounded-2xl p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-600">
+                TAGIHAN TERPUSAT · {masterBilling.source === "master_admin" ? "SINKRON RASYATECH MASTER ADMIN" : "DATA LOKAL (FALLBACK)"}
+              </p>
+              <h2 className={`mt-1 text-lg font-bold ${isDark ? "text-white" : "text-slate-900"}`}>
+                Ringkasan Tagihan (DP / Lunas) &amp; Riwayat Pembayaran
+              </h2>
+              <p className={`mt-0.5 text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                Paket: <strong>{masterBilling.data.school.package}</strong>
+                {masterBilling.data.billing.invoices[0]?.number
+                  ? ` · No. Invoice: ${masterBilling.data.billing.invoices[0].number}`
+                  : ""}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(() => {
+                const payStatus = masterBilling.data.billing.payment_status;
+                if (payStatus === "paid") {
+                  return (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-extrabold text-emerald-800">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                      LUNAS
+                    </span>
+                  );
+                }
+                if (payStatus === "partial") {
+                  return (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-extrabold text-amber-900">
+                      <span className="h-2 w-2 rounded-full bg-amber-500" />
+                      DP (PEMBAYARAN SEBAGIAN)
+                    </span>
+                  );
+                }
+                return (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-3 py-1 text-xs font-extrabold text-rose-800">
+                    <span className="h-2 w-2 rounded-full bg-rose-500" />
+                    BELUM BAYAR
+                  </span>
+                );
+              })()}
+              {(masterBilling.data.billing.paid_amount > 0 || masterBilling.data.billing.invoices.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenMasterInvoice()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-sky-700"
+                >
+                  <Printer size={14} />
+                  Cetak Invoice Resmi (PDF)
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div
+              className={`rounded-2xl border p-4 ${
+                isDark ? "border-white/10 bg-white/5" : "border-slate-200 bg-white/90"
+              }`}
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Tagihan</p>
+              <p className={`mt-1.5 font-mono text-xl font-black ${isDark ? "text-white" : "text-slate-900"}`}>
+                {formatRupiah(masterBilling.data.billing.total_amount)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {masterBilling.data.billing.invoices[0]?.due_at
+                  ? `Jatuh tempo: ${dateFormat.format(new Date(masterBilling.data.billing.invoices[0].due_at))}`
+                  : "Lisensi tahunan (12 bulan)"}
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl border p-4 ${
+                isDark ? "border-emerald-400/25 bg-emerald-500/10" : "border-emerald-200 bg-emerald-50/60"
+              }`}
+            >
+              <p className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? "text-emerald-300" : "text-emerald-800"}`}>
+                Total Terbayar / DP
+              </p>
+              <p className={`mt-1.5 font-mono text-xl font-black ${isDark ? "text-emerald-200" : "text-emerald-800"}`}>
+                {formatRupiah(masterBilling.data.billing.paid_amount)}
+              </p>
+              <p className={`mt-0.5 text-[11px] ${isDark ? "text-emerald-200/80" : "text-emerald-700"}`}>
+                {masterBilling.data.billing.payments.length} pembayaran tercatat
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl border p-4 ${
+                masterBilling.data.billing.remaining_amount > 0
+                  ? isDark
+                    ? "border-amber-400/30 bg-amber-500/10"
+                    : "border-amber-200 bg-amber-50/70"
+                  : isDark
+                    ? "border-white/10 bg-white/5"
+                    : "border-slate-200 bg-slate-50/70"
+              }`}
+            >
+              <p
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  masterBilling.data.billing.remaining_amount > 0
+                    ? isDark
+                      ? "text-amber-200"
+                      : "text-amber-900"
+                    : "text-slate-500"
+                }`}
+              >
+                Sisa Tagihan
+              </p>
+              <p
+                className={`mt-1.5 font-mono text-xl font-black ${
+                  masterBilling.data.billing.remaining_amount > 0
+                    ? isDark
+                      ? "text-amber-200"
+                      : "text-amber-900"
+                    : isDark
+                      ? "text-slate-300"
+                      : "text-slate-500"
+                }`}
+              >
+                {formatRupiah(masterBilling.data.billing.remaining_amount)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {masterBilling.data.billing.remaining_amount > 0
+                  ? "Segera lunasi sebelum masa aktif berakhir"
+                  : "Tidak ada sisa kekurangan tagihan"}
+              </p>
+            </div>
+          </div>
+
+          {masterBilling.data.billing.payments.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] border-collapse text-left text-xs">
+                <thead>
+                  <tr
+                    className={`border-b text-[11px] uppercase tracking-wider ${
+                      isDark ? "border-white/10 text-slate-400" : "border-slate-200 text-slate-500"
+                    }`}
+                  >
+                    <th className="py-2.5 pr-4">Tanggal</th>
+                    <th className="py-2.5 pr-4">Keterangan &amp; Referensi</th>
+                    <th className="py-2.5 pr-4">Metode</th>
+                    <th className="py-2.5 pr-4">Status</th>
+                    <th className="py-2.5 pr-4 text-right">Nominal</th>
+                    <th className="py-2.5 text-right">Invoice</th>
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${isDark ? "divide-white/10 text-slate-200" : "divide-slate-200 text-slate-800"}`}>
+                  {masterBilling.data.billing.payments.map((pay) => {
+                    const isLunasRow = pay.status.toUpperCase() === "LUNAS";
+                    return (
+                      <tr key={pay.id}>
+                        <td className="py-2.5 pr-4 whitespace-nowrap">
+                          {dateFormat.format(new Date(pay.date))}
+                        </td>
+                        <td className="py-2.5 pr-4">
+                          <p className="font-semibold">{pay.title}</p>
+                          <p className={`font-mono text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                            Ref: {pay.reference || "-"}
+                          </p>
+                        </td>
+                        <td className="py-2.5 pr-4">{pay.method}</td>
+                        <td className="py-2.5 pr-4">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                              isLunasRow
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                : "border-amber-200 bg-amber-50 text-amber-900"
+                            }`}
+                          >
+                            {pay.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-4 text-right font-mono font-bold">
+                          {formatRupiah(pay.amount)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMasterInvoice(pay)}
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                              isDark
+                                ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <Printer size={12} />
+                            Cetak
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
       <section className="dashboard-glass space-y-5 rounded-2xl p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -557,7 +877,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
           </div>
         )}
 
-        {data?.bankAccounts && data.bankAccounts.length > 0 && (
+        {normalizedBanks.length > 0 && (
           <div
             className={`space-y-3 rounded-2xl border p-4 ${
               isDark ? "border-sky-400/30 bg-sky-500/10" : "border-sky-200 bg-sky-50/60"
@@ -575,7 +895,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
               </span>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
-              {data.bankAccounts.map((bank) => (
+              {normalizedBanks.map((bank) => (
                 <div
                   key={bank.id}
                   className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${

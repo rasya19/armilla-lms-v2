@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { once } from "node:events";
 import { test } from "node:test";
 import express from "express";
-import { internalProvisionRouter, prismaInternalStore, ProvisionConflict } from "./internal-provision.js";
+import { internalProvisionRouter, prismaInternalStore, ProvisionConflict, resolveUniqueSchoolSlug } from "./internal-provision.js";
 import { verifyPassword } from "./password.js";
 import { tenantAccessible } from "./tenant-access.js";
 
@@ -275,6 +275,95 @@ test("tenant access denies suspension and expiry while preserving legacy schools
   assert.equal(tenantAccessible({ status: "SUSPENDED", expiresAt: new Date(future) }, now), false);
   assert.equal(tenantAccessible({ status: "ACTIVE", expiresAt: now }, now), false);
   assert.equal(tenantAccessible({ status: "ACTIVE", expiresAt: new Date(future) }, now), true);
+});
+
+test("internal 2-way sync supports slug numeric suffixes, TRIAL status, payment DP/LUNAS, and idempotent tenant deletion", async () => {
+  const taken = new Set(["armillanusa", "armillanusa1"]);
+  const nextSlug = await resolveUniqueSchoolSlug(async (c) => taken.has(c), "armillanusa");
+  assert.equal(nextSlug, "armillanusa2");
+
+  const deletedTargets: string[] = [];
+  const recordedPayments: Array<{ reference: string; status: string; amount: number }> = [];
+  let deletedOnce = false;
+
+  const app = express().use(
+    "/api/internal",
+    internalProvisionRouter(
+      {
+        provision: async (data) => ({ tenantId: "t-1", subdomain: `${data.subdomain}1` }),
+        updateStatus: async () => true,
+        getTheme: async () => null,
+        updateTheme: async () => 0,
+        recordPayment: async (input) => {
+          const dup = recordedPayments.some((p) => p.reference === input.reference && p.status === input.status);
+          if (!dup) recordedPayments.push({ reference: input.reference, status: input.status, amount: input.amount });
+          return {
+            sekolahId: "t-1",
+            nama: "PKBM Uji",
+            npsn: input.npsn,
+            slug: "pkbmuji",
+            status: "ACTIVE",
+            plan: input.plan ?? "pro",
+            expiresAt: future,
+            paymentStatus: input.status,
+            reference: input.reference,
+            idempotent: dup,
+          };
+        },
+        deleteTenant: async (id) => {
+          const key = id.npsn || id.slug || id.sekolahId || "";
+          if (deletedOnce) return { deleted: false, alreadyDeleted: true };
+          deletedOnce = true;
+          deletedTargets.push(key);
+          return { deleted: true, alreadyDeleted: false, sekolahId: "t-1", nama: "PKBM Uji", npsn: id.npsn, slug: "pkbmuji" };
+        },
+      },
+      { secret: () => "sync-secret" },
+    ),
+  );
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}/api/internal`;
+    const headers = { authorization: "Bearer sync-secret", "content-type": "application/json" };
+
+    // TRIAL status with YYYY-MM-DD date
+    const trialRes = await fetch(`${base}/tenants/P1234567/status`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "TRIAL", expiresAt: "2099-12-31" }),
+    });
+    assert.equal(trialRes.status, 200);
+
+    // Payment DP -> 201, repeat DP -> 200 idempotent
+    const dp1 = await fetch(`${base}/tenants/P1234567/payment`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reference: "INV-DP-01", amount: 500000, status: "DP", method: "Transfer Bank", plan: "Pro" }),
+    });
+    assert.equal(dp1.status, 201);
+    const dp2 = await fetch(`${base}/tenants/P1234567/payment`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reference: "INV-DP-01", amount: 500000, status: "DP", method: "Transfer Bank", plan: "Pro" }),
+    });
+    assert.equal(dp2.status, 200);
+    assert.equal((await dp2.json()).idempotent, true);
+
+    // Delete tenant -> deleted: true, repeat -> alreadyDeleted: true (idempotent)
+    const del1 = await fetch(`${base}/tenants/P1234567`, { method: "DELETE", headers });
+    assert.equal(del1.status, 200);
+    assert.equal((await del1.json()).deleted, true);
+    const del2 = await fetch(`${base}/tenants/P1234567`, { method: "DELETE", headers });
+    assert.equal(del2.status, 200);
+    assert.equal((await del2.json()).alreadyDeleted, true);
+    assert.deepEqual(deletedTargets, ["P1234567"]);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
 });
 
 test("provisioning is atomic and database constraints reject duplicates", { skip: process.env.RUN_PROVISION_INTEGRATION !== "1", timeout: 60000 }, async () => {

@@ -26,7 +26,11 @@ import { createActionRateLimiter, extractRequestIp } from "./action-rate-limit.j
 import { paymentWebhookRoutes, sendWhatsAppNotification, subscriptionBillingRoutes, trialReminderCronRoute } from "./notification-payment.js";
 import { duitkuCallbackRoutes, masterPaymentRoutes, tenantPaymentInvoiceRoutes } from "./duitku-payment.js";
 import { Prisma } from "@prisma/client";
-import { internalProvisionRoutes } from "./internal-provision.js";
+import {
+  deleteSchoolTenantCompletely,
+  internalProvisionRoutes,
+  resolveUniqueSchoolSlug,
+} from "./internal-provision.js";
 import { forwardRegistrationToMaster } from "./master-admin-registration.js";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
 import { tenantHostMiddleware } from "./tenant-host.js";
@@ -524,6 +528,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
   if ("error" in parsed) {
     return res.status(400).json({ error: parsed.error, code: "TRIAL_SIGNUP_INVALID" });
   }
+<<<<<<< HEAD
   const { namaSekolah, slug: requestedSlug, autoSlug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
 
   const isPrismaUniqueError = (error: unknown): boolean =>
@@ -554,15 +559,24 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       autoSlug
         ? Promise.resolve(null)
         : prisma.sekolah.findUnique({ where: { slug: requestedSlug }, select: { id: true } }),
+=======
+  const { namaSekolah, slug: requestedSlug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
+
+  try {
+    const [existingEmail, existingNpsn, existingName] = await Promise.all([
+>>>>>>> 8d91290 (feat: implement 2-way master admin webhook sync and clean tenant deletion in armilla-lms-v2)
       prisma.akun.findUnique({ where: { email: emailKontak }, select: { id: true } }),
       prisma.sekolah.findUnique({ where: { npsn }, select: { id: true } }),
       typeof prisma.sekolah.findFirst === "function"
         ? prisma.sekolah.findFirst({ where: { nama: { equals: namaSekolah, mode: "insensitive" } }, select: { id: true } })
         : Promise.resolve(null),
     ]);
+<<<<<<< HEAD
     if (existingSlug) {
       return res.status(409).json({ error: `Subdomain "${requestedSlug}" sudah digunakan oleh lembaga lain.`, code: "TRIAL_SLUG_CONFLICT" });
     }
+=======
+>>>>>>> 8d91290 (feat: implement 2-way master admin webhook sync and clean tenant deletion in armilla-lms-v2)
     if (existingEmail) {
       return res.status(409).json({ error: `Email "${emailKontak}" sudah terdaftar pada sistem.`, code: "TRIAL_EMAIL_CONFLICT" });
     }
@@ -572,6 +586,11 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
     if (existingName) {
       return res.status(409).json({ error: `Nama sekolah "${namaSekolah}" sudah terdaftar pada sistem.`, code: "TRIAL_NAME_CONFLICT" });
     }
+
+    const slug = await resolveUniqueSchoolSlug(
+      async (candidate) => Boolean(await prisma.sekolah.findUnique({ where: { slug: candidate }, select: { id: true } })),
+      requestedSlug,
+    );
 
     const startDate = new Date();
     const expiresAt = calculateTrialEndDate(startDate, TRIAL_DURATION_DAYS);
@@ -660,10 +679,11 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       // Optional WebsiteSettings table may not exist in minimal DBs
     }
 
+    const trialRegId = randomUUID();
     try {
       await prisma.pendaftaranSekolah.create({
         data: {
-          id: randomUUID(),
+          id: trialRegId,
           namaSekolah,
           npsn,
           wilayah,
@@ -679,6 +699,36 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       });
     } catch {
       // Audit log in PendaftaranSekolah is best-effort
+    }
+
+    // Best-effort sync of new 14-day trial to Rasyatech Master Admin (non-blocking)
+    if (process.env.MASTER_ADMIN_REGISTRATION_URL?.trim()) {
+      void forwardRegistrationToMaster(
+        trialRegId,
+        {
+          namaSekolah,
+          npsn,
+          wilayah,
+          namaKontak,
+          emailKontak,
+          teleponKontak,
+          paket: paketLabel,
+          subdomain: createdSchool.slug,
+          isTrial: true,
+          trialDays: TRIAL_DURATION_DAYS,
+          expiresAt: endDateIso,
+        },
+        {
+          endpoint: process.env.MASTER_ADMIN_REGISTRATION_URL,
+          token: process.env.MASTER_ADMIN_REGISTRATION_TOKEN || process.env.MASTER_PROVISION_SECRET,
+          production,
+        },
+      ).catch((syncErr) => {
+        console.warn(
+          "Sinkronisasi trial baru ke Rasyatech Master Admin dilewati:",
+          syncErr instanceof Error ? syncErr.message : "UnknownError",
+        );
+      });
     }
 
     if (teleponKontak) {
@@ -5544,55 +5594,88 @@ app.delete("/api/master/pendaftaran-sekolah/:id", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
-    const result = await prisma.$transaction(async (tx) => {
-      const registration = await tx.pendaftaranSekolah.findUnique({
-        where: { id: req.params.id },
-        select: { sekolahId: true },
-      });
-      if (!registration) return "not-found";
-      if (registration.sekolahId) {
-        const sekolahId = registration.sekolahId;
-        const [school, settings, accounts] = await Promise.all([
-          tx.sekolah.findUnique({
-            where: { id: sekolahId },
-            select: {
-              _count: {
-                select: {
-                  siswa: true, guru: true, mapel: true, kelas: true, ppdb: true, nilai: true,
-                  tahunAjaran: true, jadwal: true, agenda: true, presensi: true, materi: true,
-                  tugas: true, berkas: true, ujian: true,
-                },
+    const registration = await prisma.pendaftaranSekolah.findUnique({
+      where: { id: req.params.id },
+      select: { sekolahId: true, npsn: true },
+    });
+    if (!registration) {
+      return res.status(404).json({ error: "Pendaftaran tidak ditemukan. Muat ulang daftar." });
+    }
+    if (registration.sekolahId) {
+      const sekolahId = registration.sekolahId;
+      const [school, accounts] = await Promise.all([
+        prisma.sekolah.findUnique({
+          where: { id: sekolahId },
+          select: {
+            npsn: true,
+            _count: {
+              select: {
+                siswa: true, guru: true, mapel: true, kelas: true, ppdb: true, nilai: true,
+                tahunAjaran: true, jadwal: true, agenda: true, presensi: true, materi: true,
+                tugas: true, berkas: true, ujian: true,
               },
             },
-          }),
-          tx.websiteSettings.findUnique({ where: { school_id: sekolahId }, select: { school_id: true } }),
-          tx.akun.findMany({
-            where: { sekolahId },
-            select: {
-              peran: true, siswaId: true, guruId: true,
-              _count: { select: { tinjauan: true, tinjauanSekolah: true, berkas: true } },
-            },
-          }),
-        ]);
-        if (!school) return "not-found";
-        if (settings || Object.values(school._count).some((count) => count > 0) ||
-          accounts.some((account) => account.peran !== "ADMIN" || account.siswaId || account.guruId ||
-            Object.values(account._count).some((count) => count > 0))) return "has-data";
-
-        await tx.pendaftaranSekolah.delete({ where: { id: req.params.id }, select: { id: true } });
-        await tx.akun.deleteMany({ where: { sekolahId } });
-        await tx.sekolah.delete({ where: { id: sekolahId }, select: { id: true } });
-      } else {
-        await tx.pendaftaranSekolah.delete({ where: { id: req.params.id }, select: { id: true } });
+          },
+        }),
+        prisma.akun.findMany({
+          where: { sekolahId },
+          select: {
+            peran: true, siswaId: true, guruId: true,
+            _count: { select: { tinjauan: true, tinjauanSekolah: true, berkas: true } },
+          },
+        }),
+      ]);
+      if (!school) {
+        await prisma.pendaftaranSekolah.deleteMany({ where: { id: req.params.id } });
+        return res.status(204).end();
       }
-      return "deleted";
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    if (result === "not-found") return res.status(404).json({ error: "Pendaftaran tidak ditemukan. Muat ulang daftar." });
-    if (result === "has-data") return res.status(409).json({ error: "Sekolah memiliki data terkait dan tidak dapat dihapus melalui menu ini." });
+      if (
+        Object.values(school._count).some((count) => count > 0) ||
+        accounts.some(
+          (account) =>
+            account.peran !== "ADMIN" ||
+            account.siswaId ||
+            account.guruId ||
+            Object.values(account._count).some((count) => count > 0),
+        )
+      ) {
+        return res.status(409).json({ error: "Sekolah memiliki data terkait dan tidak dapat dihapus melalui menu ini." });
+      }
+      await deleteSchoolTenantCompletely(prisma, sekolahId, school.npsn ?? registration.npsn);
+    } else {
+      await prisma.pendaftaranSekolah.delete({ where: { id: req.params.id }, select: { id: true } });
+    }
     return res.status(204).end();
   } catch (error) {
     console.error("Gagal menghapus pendaftaran sekolah:", error);
     return res.status(503).json({ error: "Pendaftaran belum dapat dihapus. Coba lagi nanti." });
+  }
+});
+
+app.delete("/api/master/sekolah/:id", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const school = await prisma.sekolah.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, nama: true, npsn: true, slug: true },
+    });
+    if (!school) {
+      return res.json({ success: true, deleted: false, alreadyDeleted: true });
+    }
+    await deleteSchoolTenantCompletely(prisma, school.id, school.npsn);
+    return res.json({
+      success: true,
+      deleted: true,
+      alreadyDeleted: false,
+      sekolahId: school.id,
+      nama: school.nama,
+      npsn: school.npsn,
+      slug: school.slug,
+    });
+  } catch (error) {
+    console.error("Gagal menghapus tenant sekolah:", error);
+    return res.status(503).json({ error: "Tenant sekolah belum dapat dihapus." });
   }
 });
 

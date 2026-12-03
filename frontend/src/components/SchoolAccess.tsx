@@ -885,6 +885,33 @@ export function SchoolHome() {
   }
 
   useEffect(() => {
+    if (status !== "ready") return;
+    const controller = new AbortController();
+    fetchWithTimeout("/api/billing/status", { cache: "no-store", signal: controller.signal }, 10_000)
+      .then(async (res) => {
+        if (!res.ok) return;
+        const body = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          data?: {
+            subscription?: {
+              status: "trial" | "active" | "expired";
+              expires_at: string | null;
+              days_remaining: number | null;
+              is_expiring_soon: boolean;
+            };
+          };
+        } | null;
+        if (!controller.signal.aborted && body?.success && body.data?.subscription) {
+          setBillingSub(body.data.subscription);
+        }
+      })
+      .catch(() => {
+        // Keep local fallback badge silently
+      });
+    return () => controller.abort();
+  }, [status, billingRefreshTick]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let lastCheckedAt = Date.now();
     void refreshSessionProfile({ signal: controller.signal });

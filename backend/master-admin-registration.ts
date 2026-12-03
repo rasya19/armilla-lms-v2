@@ -1,12 +1,15 @@
 import type { Registration } from "./school-registration.js";
 import { RegistrationDeliveryError } from "./registration-delivery-error.js";
 
+const ALLOWED_REGISTRATION_PATHS = new Set(["/api/lms-registrations", "/api/pkbm-registrations"]);
+
 function registrationEndpoint(value: string | undefined, production: boolean): URL | null {
   if (!value) return null;
   try {
     const url = new URL(value);
+    const normalizedPath = url.pathname.replace(/\/+$/, "");
     if (
-      url.pathname !== "/api/lms-registrations" ||
+      !ALLOWED_REGISTRATION_PATHS.has(normalizedPath) ||
       url.search ||
       url.hash ||
       url.username ||
@@ -26,7 +29,12 @@ function registrationEndpoint(value: string | undefined, production: boolean): U
 
 export async function forwardRegistrationToMaster(
   registrationId: string,
-  data: Registration,
+  data: Registration & {
+    subdomain?: string;
+    isTrial?: boolean;
+    trialDays?: number;
+    expiresAt?: string;
+  },
   options: {
     endpoint?: string;
     token?: string;
@@ -34,12 +42,13 @@ export async function forwardRegistrationToMaster(
     fetcher?: typeof fetch;
   } = {
     endpoint: process.env.MASTER_ADMIN_REGISTRATION_URL,
-    token: process.env.MASTER_ADMIN_REGISTRATION_TOKEN,
+    token: process.env.MASTER_ADMIN_REGISTRATION_TOKEN || process.env.MASTER_PROVISION_SECRET,
     production: process.env.NODE_ENV === "production",
   },
 ): Promise<void> {
   const endpoint = registrationEndpoint(options.endpoint, options.production);
-  if (!endpoint || !options.token?.trim()) {
+  const bearerToken = options.token?.trim() || "";
+  if (!endpoint || !bearerToken) {
     throw new RegistrationDeliveryError(
       503,
       "MASTER_ADMIN_REGISTRATION_UNAVAILABLE",
@@ -54,7 +63,7 @@ export async function forwardRegistrationToMaster(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${options.token}`,
+        authorization: `Bearer ${bearerToken}`,
       },
       body: JSON.stringify({
         registrationId,
@@ -64,6 +73,15 @@ export async function forwardRegistrationToMaster(
         adminName: data.namaKontak,
         adminEmail: data.emailKontak,
         adminPhone: data.teleponKontak,
+        ...(data.subdomain ? { subdomain: data.subdomain, slug: data.subdomain } : {}),
+        ...(data.isTrial
+          ? {
+              isTrial: true,
+              status: "TRIAL",
+              trialDays: data.trialDays ?? 14,
+              ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
+            }
+          : {}),
         ...(data.paket
           ? {
               plan: data.paket,

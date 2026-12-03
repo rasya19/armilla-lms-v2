@@ -29,7 +29,6 @@ import { Prisma } from "@prisma/client";
 import {
   deleteSchoolTenantCompletely,
   internalProvisionRoutes,
-  resolveUniqueSchoolSlug,
 } from "./internal-provision.js";
 import { forwardRegistrationToMaster } from "./master-admin-registration.js";
 import { tenantAccessible, tenantBlockReason } from "./tenant-access.js";
@@ -528,7 +527,6 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
   if ("error" in parsed) {
     return res.status(400).json({ error: parsed.error, code: "TRIAL_SIGNUP_INVALID" });
   }
-<<<<<<< HEAD
   const { namaSekolah, slug: requestedSlug, autoSlug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
 
   const isPrismaUniqueError = (error: unknown): boolean =>
@@ -559,24 +557,15 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       autoSlug
         ? Promise.resolve(null)
         : prisma.sekolah.findUnique({ where: { slug: requestedSlug }, select: { id: true } }),
-=======
-  const { namaSekolah, slug: requestedSlug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
-
-  try {
-    const [existingEmail, existingNpsn, existingName] = await Promise.all([
->>>>>>> 8d91290 (feat: implement 2-way master admin webhook sync and clean tenant deletion in armilla-lms-v2)
       prisma.akun.findUnique({ where: { email: emailKontak }, select: { id: true } }),
       prisma.sekolah.findUnique({ where: { npsn }, select: { id: true } }),
       typeof prisma.sekolah.findFirst === "function"
         ? prisma.sekolah.findFirst({ where: { nama: { equals: namaSekolah, mode: "insensitive" } }, select: { id: true } })
         : Promise.resolve(null),
     ]);
-<<<<<<< HEAD
     if (existingSlug) {
       return res.status(409).json({ error: `Subdomain "${requestedSlug}" sudah digunakan oleh lembaga lain.`, code: "TRIAL_SLUG_CONFLICT" });
     }
-=======
->>>>>>> 8d91290 (feat: implement 2-way master admin webhook sync and clean tenant deletion in armilla-lms-v2)
     if (existingEmail) {
       return res.status(409).json({ error: `Email "${emailKontak}" sudah terdaftar pada sistem.`, code: "TRIAL_EMAIL_CONFLICT" });
     }
@@ -586,11 +575,6 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
     if (existingName) {
       return res.status(409).json({ error: `Nama sekolah "${namaSekolah}" sudah terdaftar pada sistem.`, code: "TRIAL_NAME_CONFLICT" });
     }
-
-    const slug = await resolveUniqueSchoolSlug(
-      async (candidate) => Boolean(await prisma.sekolah.findUnique({ where: { slug: candidate }, select: { id: true } })),
-      requestedSlug,
-    );
 
     const startDate = new Date();
     const expiresAt = calculateTrialEndDate(startDate, TRIAL_DURATION_DAYS);

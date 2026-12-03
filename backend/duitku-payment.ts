@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { normalizeTenantPlan, type TenantPlan } from "./plan-utils.js";
 import { cleanText } from "./school-modules-shared.js";
+import { syncPaymentToMasterAdmin } from "./master-billing-sync.js";
 
 export type DuitkuEnvironment = "sandbox" | "production";
 
@@ -386,7 +387,7 @@ export async function settleSubscriptionPayment(input: SettlePaymentInput): Prom
     where: { merchantOrderId: input.merchantOrderId },
     include: {
       sekolah: {
-        select: { id: true, nama: true, slug: true, expiresAt: true, adminPhone: true },
+        select: { id: true, nama: true, npsn: true, slug: true, expiresAt: true, adminPhone: true },
       },
     },
   });
@@ -492,6 +493,27 @@ export async function settleSubscriptionPayment(input: SettlePaymentInput): Prom
         nextExpiry: txResult.nextExpiry,
         merchantOrderId: existing.merchantOrderId,
         amount: existing.amount,
+      });
+    }
+
+    if (!txResult.alreadyPaid && existing.provider !== "master_admin") {
+      await syncPaymentToMasterAdmin({
+        orderId: existing.merchantOrderId,
+        reference: input.reference || existing.reference || existing.merchantOrderId,
+        npsn: existing.sekolah.npsn,
+        subdomain: existing.sekolah.slug,
+        schoolName: txResult.schoolName ?? existing.sekolah.nama,
+        amount: existing.amount,
+        paidAt: new Date().toISOString(),
+        method:
+          input.paymentCode ||
+          existing.paymentMethod ||
+          (existing.provider === "QRIS_DYNAMIC" ? "QRIS Dinamis" : existing.provider),
+        provider: existing.provider,
+        plan,
+        planLabel: existing.planLabel,
+        status: "LUNAS",
+        expiresAt: txResult.nextExpiry.toISOString(),
       });
     }
 

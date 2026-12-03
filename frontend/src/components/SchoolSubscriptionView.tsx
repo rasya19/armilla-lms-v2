@@ -6,10 +6,12 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Download,
   ExternalLink,
   Landmark,
   Loader2,
   Printer,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -113,12 +115,31 @@ type SubscriptionStatusResponse = {
     daysRemaining: number | null;
   };
   paymentGatewayReady: boolean;
-  paymentProvider: "duitku" | "midtrans" | "manual";
+  qrisDynamicReady?: boolean;
+  qrisMerchantNmid?: string;
+  paymentProvider: "duitku" | "midtrans" | "qris_dynamic" | "manual";
   duitkuEnv: "sandbox" | "production" | null;
   duitkuMerchantCode: string | null;
   whatsappReady: boolean;
   bankAccounts?: BankAccountItem[];
   riwayatPembayaran: SubscriptionHistoryItem[];
+};
+
+type DynamicQrisCheckoutResult = {
+  orderId: string;
+  reference: string;
+  plan: PlanSlug;
+  planLabel: string;
+  paymentType: "FULL" | "DP";
+  amount: number;
+  merchantName: string;
+  merchantCity: string | null;
+  nmid: string | null;
+  qrDataUrl: string;
+  qrisPayload: string;
+  expiresAt: string;
+  reused?: boolean;
+  message?: string;
 };
 
 const dateFormat = new Intl.DateTimeFormat("id-ID", {
@@ -182,6 +203,9 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
   const [error, setError] = useState("");
   const [selectedPlan, setSelectedPlan] = useState<PlanSlug>("pro");
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [qrisBusy, setQrisBusy] = useState(false);
+  const [qrisResult, setQrisResult] = useState<DynamicQrisCheckoutResult | null>(null);
+  const [copiedRef, setCopiedRef] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
   const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
@@ -245,6 +269,46 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
     void loadStatus(controller.signal);
     return () => controller.abort();
   }, [loadStatus]);
+
+  async function handleGenerateDynamicQris(options?: {
+    orderId?: string;
+    paymentType?: "FULL" | "DP";
+    amount?: number;
+    plan?: PlanSlug;
+  }) {
+    if (qrisBusy) return;
+    setQrisBusy(true);
+    setCheckoutError("");
+    try {
+      const targetPlan = options?.plan ?? selectedPlan;
+      const res = await fetchWithTimeout(
+        "/api/sekolah/langganan/qris-dinamis",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            plan: targetPlan,
+            ...(options?.orderId ? { orderId: options.orderId } : {}),
+            ...(options?.paymentType ? { paymentType: options.paymentType } : {}),
+            ...(typeof options?.amount === "number" ? { amount: options.amount } : {}),
+          }),
+        },
+        15_000,
+      );
+      const body = (await res.json().catch(() => null)) as (DynamicQrisCheckoutResult & { error?: string }) | null;
+      if (!res.ok || !body?.qrDataUrl) {
+        throw new Error(body?.error || "QRIS Dinamis belum dapat dibuat.");
+      }
+      setQrisResult(body);
+      if (!body.reused) {
+        await loadStatus();
+      }
+    } catch (failure) {
+      setCheckoutError(describeFetchError(failure, "QRIS Dinamis belum dapat dibuat."));
+    } finally {
+      setQrisBusy(false);
+    }
+  }
 
   async function handleCheckout() {
     if (checkoutBusy) return;
@@ -422,12 +486,14 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
       <section className="dashboard-glass space-y-6 rounded-2xl p-6">
         <DashboardHero
           eyebrow="TAGIHAN & LANGGANAN"
-          title="Langganan & Pembayaran Duitku"
-          description="Pantau masa aktif layanan lembaga Anda, lakukan perpanjangan atau upgrade paket via QRIS / Virtual Account / E-Wallet Duitku, dan lihat riwayat tagihan."
+          title="Langganan & Pembayaran QRIS Dinamis"
+          description="Pantau masa aktif layanan lembaga Anda, lakukan pembayaran penuh atau DP 50% menggunakan QRIS Dinamis ber-nominal pasti (semua M-Banking & E-Wallet) maupun transfer resmi, serta cetak invoice terpusat."
           badge={
-            data?.paymentProvider === "duitku"
-              ? `Duitku ${data.duitkuEnv === "production" ? "Production" : "Sandbox"}`
-              : "Billing Lembaga"
+            data?.qrisDynamicReady
+              ? "QRIS Dinamis Resmi"
+              : data?.paymentProvider === "duitku" && data.duitkuEnv === "production"
+                ? "Duitku Production"
+                : "Billing Lembaga"
           }
           action={
             <button
@@ -845,6 +911,114 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
           </p>
         )}
 
+        {qrisResult && (
+          <div
+            role="status"
+            className={`rounded-2xl border p-5 ${
+              isDark
+                ? "border-teal-400/35 bg-slate-900/80 text-slate-100"
+                : "border-teal-200 bg-gradient-to-br from-teal-50/80 via-white to-sky-50/60 text-slate-900"
+            }`}
+          >
+            <div className="flex flex-col gap-5 md:flex-row md:items-center">
+              <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-800">
+                  <QrCode size={14} className="text-teal-600" />
+                  QRIS Dinamis Resmi
+                </div>
+                <img
+                  src={qrisResult.qrDataUrl}
+                  alt={`QRIS Dinamis ${qrisResult.orderId}`}
+                  className="h-52 w-52 rounded-lg object-contain"
+                />
+                <p className="mt-1.5 text-center text-[10px] font-bold text-slate-600">
+                  {qrisResult.merchantName}
+                </p>
+                {qrisResult.nmid && (
+                  <p className="font-mono text-[10px] text-slate-500">NMID: {qrisResult.nmid}</p>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex rounded-full border border-teal-300 bg-teal-100 px-2.5 py-0.5 text-[10px] font-extrabold text-teal-900">
+                    {qrisResult.paymentType === "DP" ? "QRIS DINAMIS · DP" : "QRIS DINAMIS · LUNAS PENUH"}
+                  </span>
+                  <span className={`text-[11px] ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                    Nominal otomatis terisi saat dipindai (BRImo, Livin&apos;, BCA, BSI, GoPay, DANA, OVO, ShopeePay)
+                  </span>
+                </div>
+
+                <div>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                    Nominal Pasti Pembayaran
+                  </p>
+                  <p className={`font-mono text-2xl font-black ${isDark ? "text-teal-300" : "text-teal-800"}`}>
+                    {formatRupiah(qrisResult.amount)}
+                  </p>
+                  <p className={`text-xs font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
+                    {qrisResult.planLabel}
+                  </p>
+                </div>
+
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                    isDark ? "border-white/10 bg-white/5" : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-bold uppercase text-slate-500">Order ID / Referensi</span>
+                    <span className="font-mono text-xs font-extrabold">{qrisResult.orderId}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(qrisResult.orderId).then(() => {
+                          setCopiedRef(true);
+                          window.setTimeout(() => setCopiedRef(false), 2000);
+                        });
+                      }
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    {copiedRef ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedRef ? "Tersalin" : "Salin"}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href={qrisResult.qrDataUrl}
+                    download={`QRIS-${qrisResult.orderId}.png`}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                  >
+                    <Download size={14} />
+                    Unduh QRIS (.png)
+                  </a>
+                  <a
+                    href={buildAdminWhatsappUrl(
+                      `Halo Admin SIPUT PKBM, saya dari ${data?.sekolah.nama || "PKBM"} sudah melakukan pembayaran QRIS Dinamis (${qrisResult.planLabel}) sebesar ${formatRupiah(qrisResult.amount)} dengan Referensi ${qrisResult.orderId}. Mohon verifikasi aktivasi paket.`,
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
+                  >
+                    Konfirmasi Bukti Bayar via WA <ExternalLink size={13} />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setQrisResult(null)}
+                    className="cursor-pointer rounded-xl px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    Tutup QRIS
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {checkoutResult && (
           <div
             role="status"
@@ -961,13 +1135,41 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
             </a>
             <button
               type="button"
-              disabled={checkoutBusy}
-              onClick={() => void handleCheckout()}
-            className="master-primary inline-flex items-center gap-2 px-5 py-2.5 text-xs font-extrabold disabled:opacity-50"
-          >
-            {checkoutBusy ? <Loader2 size={15} className="animate-spin" /> : <CreditCard size={15} />}
-            {checkoutBusy ? "Membuat Tagihan Duitku..." : "Bayar / Perpanjang via Duitku"}
-          </button>
+              disabled={qrisBusy}
+              onClick={() => void handleGenerateDynamicQris({ paymentType: "FULL" })}
+              className="master-primary inline-flex cursor-pointer items-center gap-2 px-5 py-2.5 text-xs font-extrabold shadow-sm disabled:opacity-50"
+            >
+              {qrisBusy ? <Loader2 size={15} className="animate-spin" /> : <QrCode size={15} />}
+              {qrisBusy ? "Menyiapkan QRIS..." : "Bayar via QRIS Dinamis"}
+            </button>
+            <button
+              type="button"
+              disabled={qrisBusy}
+              onClick={() => void handleGenerateDynamicQris({ paymentType: "DP" })}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold transition disabled:opacity-50 ${
+                isDark
+                  ? "border-teal-400/40 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25"
+                  : "border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100"
+              }`}
+            >
+              <QrCode size={14} />
+              DP 50% QRIS
+            </button>
+            {data?.paymentProvider === "duitku" && data.duitkuEnv === "production" && (
+              <button
+                type="button"
+                disabled={checkoutBusy}
+                onClick={() => void handleCheckout()}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition disabled:opacity-50 ${
+                  isDark
+                    ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {checkoutBusy ? <Loader2 size={14} className="animate-spin" /> : <CreditCard size={14} />}
+                {checkoutBusy ? "Memproses..." : "Opsi VA / Duitku"}
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -1071,16 +1273,40 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                       </td>
                       <td className="py-3 text-right">
                         <div className="flex flex-wrap justify-end gap-1.5">
-                          {isPending && safeItemPaymentUrl && (
-                            <a
-                              href={safeItemPaymentUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-500"
+                          {isPending && (
+                            <button
+                              type="button"
+                              disabled={qrisBusy}
+                              onClick={() =>
+                                void handleGenerateDynamicQris({
+                                  orderId: item.merchantOrderId,
+                                  plan: item.plan,
+                                  amount: item.amount,
+                                })
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-teal-700 disabled:opacity-50"
                             >
-                              Bayar <ExternalLink size={12} />
-                            </a>
+                              <QrCode size={12} />
+                              Scan QRIS
+                            </button>
                           )}
+                          {isPending &&
+                            safeItemPaymentUrl &&
+                            item.provider.toUpperCase() === "DUITKU" &&
+                            item.environment.toLowerCase() === "production" && (
+                              <a
+                                href={safeItemPaymentUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                                  isDark
+                                    ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                }`}
+                              >
+                                Duitku <ExternalLink size={12} />
+                              </a>
+                            )}
                           {isPending &&
                             (confirmCancelOrderId === item.merchantOrderId ? (
                               <span

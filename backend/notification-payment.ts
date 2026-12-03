@@ -11,6 +11,8 @@ import {
   resolveTenantReturnUrl,
   settleSubscriptionPayment,
 } from "./duitku-payment.js";
+import { generateDynamicQris, resolveServerStaticQrisPayload } from "./qris-dynamic.js";
+import { syncPaymentToMasterAdmin } from "./master-billing-sync.js";
 
 export const ANNUAL_PLAN_PRICES: Record<TenantPlan, { label: string; amount: number; days: number }> = {
   basic: { label: "Paket Basic (12 Bulan)", amount: 1_500_000, days: 365 },
@@ -195,7 +197,7 @@ export function subscriptionBillingRoutes(
       const ctx = await getAdminSchoolId(req);
       if (!ctx) return res.status(401).json({ error: "Sesi admin sekolah tidak valid." });
 
-      const [school, recentPayments, bankAccounts] = await Promise.all([
+      const [school, recentPayments, bankAccounts, staticQrisPayload] = await Promise.all([
         prisma.sekolah.findUnique({
           where: { id: ctx.sekolahId },
           select: { id: true, nama: true, npsn: true, slug: true, plan: true, status: true, expiresAt: true, adminPhone: true },
@@ -221,6 +223,7 @@ export function subscriptionBillingRoutes(
           },
         }),
         fetchActiveMasterBankAccounts(),
+        resolveServerStaticQrisPayload(),
       ]);
       if (!school) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
 
@@ -231,7 +234,8 @@ export function subscriptionBillingRoutes(
 
       const duitku = getDuitkuConfig();
       const midtransReady = Boolean(process.env.MIDTRANS_SERVER_KEY?.trim());
-      const paymentProvider = duitku.configured ? "duitku" : midtransReady ? "midtrans" : "manual";
+      const qrisDynamicReady = Boolean(staticQrisPayload);
+      const paymentProvider = duitku.configured ? "duitku" : midtransReady ? "midtrans" : qrisDynamicReady ? "qris_dynamic" : "manual";
 
       return res.json({
         sekolah: {
@@ -241,6 +245,8 @@ export function subscriptionBillingRoutes(
           daysRemaining,
         },
         paymentGatewayReady: duitku.configured || midtransReady,
+        qrisDynamicReady,
+        qrisMerchantNmid: process.env.QRIS_MERCHANT_NMID?.trim() || "ID1026653981021",
         paymentProvider,
         duitkuEnv: duitku.configured ? duitku.environment : null,
         duitkuMerchantCode: duitku.configured ? duitku.merchantCode : null,
@@ -269,7 +275,7 @@ export function subscriptionBillingRoutes(
       const pricing = ANNUAL_PLAN_PRICES[requestedPlan];
       const school = await prisma.sekolah.findUnique({
         where: { id: ctx.sekolahId },
-        select: { id: true, nama: true, slug: true, adminPhone: true },
+        select: { id: true, nama: true, npsn: true, slug: true, adminPhone: true },
       });
       if (!school) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
 
@@ -423,6 +429,158 @@ export function subscriptionBillingRoutes(
     }
   });
 
+  // POST /api/sekolah/langganan/qris-dinamis — Converts server-side static merchant QRIS into dynamic QRIS with exact nominal
+  router.post("/qris-dinamis", async (req, res) => {
+    try {
+      const ctx = await getAdminSchoolId(req);
+      if (!ctx) return res.status(401).json({ error: "Sesi admin sekolah tidak valid." });
+
+      const staticPayload = await resolveServerStaticQrisPayload();
+      if (!staticPayload) {
+        return res.status(503).json({
+          error:
+            "QRIS statis merchant belum dikonfigurasi di server. Atur environment variable QRIS_STATIC_PAYLOAD terlebih dahulu.",
+          code: "QRIS_NOT_CONFIGURED",
+        });
+      }
+
+      const school = await prisma.sekolah.findUnique({
+        where: { id: ctx.sekolahId },
+        select: { id: true, nama: true, npsn: true, slug: true, adminPhone: true },
+      });
+      if (!school) return res.status(404).json({ error: "Sekolah tidak ditemukan." });
+
+      const requestedOrderId = cleanText(req.body?.orderId, 120);
+      const requestedPlan = normalizeTenantPlan(cleanText(req.body?.plan, 30) || "pro");
+      const pricing = ANNUAL_PLAN_PRICES[requestedPlan];
+      const rawPaymentType = cleanText(req.body?.paymentType, 20).toUpperCase();
+      const paymentType: "FULL" | "DP" = rawPaymentType === "DP" ? "DP" : "FULL";
+
+      let orderId = requestedOrderId;
+      let finalAmount = pricing.amount;
+      let finalPlan: TenantPlan = requestedPlan;
+      let finalPlanLabel = pricing.label;
+      let expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      let reused = false;
+
+      if (requestedOrderId) {
+        const existing = await prisma.pembayaranLangganan.findUnique({
+          where: { merchantOrderId: requestedOrderId },
+          select: {
+            sekolahId: true,
+            merchantOrderId: true,
+            plan: true,
+            planLabel: true,
+            amount: true,
+            status: true,
+            expiresAt: true,
+          },
+        });
+        if (existing && existing.sekolahId === school.id && existing.status.toUpperCase() === "PENDING") {
+          orderId = existing.merchantOrderId;
+          finalAmount = existing.amount;
+          finalPlan = normalizeTenantPlan(existing.plan);
+          finalPlanLabel = existing.planLabel;
+          expiresAt = existing.expiresAt ?? expiresAt;
+          reused = true;
+        }
+      }
+
+      if (!reused) {
+        const customAmountRaw = req.body?.amount !== undefined ? Number(req.body.amount) : Number.NaN;
+        if (Number.isFinite(customAmountRaw) && customAmountRaw > 0) {
+          const rounded = Math.round(customAmountRaw);
+          if (rounded < 10_000 || rounded > pricing.amount) {
+            return res.status(400).json({
+              error: `Nominal pembayaran harus antara Rp 10.000 hingga Rp ${pricing.amount.toLocaleString("id-ID")}.`,
+            });
+          }
+          finalAmount = rounded;
+        } else if (paymentType === "DP") {
+          finalAmount = Math.round(pricing.amount * 0.5);
+        }
+
+        orderId = buildSubscriptionOrderId(school.slug, finalPlan);
+        const normalizedPhone = normalizeIndonesianPhone(school.adminPhone);
+        const customerEmail = ctx.adminEmail || `admin@${school.slug}.pkbm.siput.id`;
+
+        await prisma.pembayaranLangganan.create({
+          data: {
+            sekolahId: school.id,
+            merchantOrderId: orderId,
+            reference: orderId,
+            provider: "QRIS_DYNAMIC",
+            environment: "production",
+            plan: finalPlan,
+            planLabel: finalAmount < pricing.amount ? `${pricing.label} (DP)` : pricing.label,
+            durationDays: pricing.days,
+            amount: finalAmount,
+            paymentMethod: "QRIS Dinamis",
+            status: "PENDING",
+            customerName: ctx.adminNama,
+            customerEmail,
+            customerPhone: normalizedPhone,
+            expiresAt,
+          },
+        });
+
+        if (finalAmount < pricing.amount) {
+          finalPlanLabel = `${pricing.label} (DP)`;
+        }
+      }
+
+      const dynamicQris = await generateDynamicQris(staticPayload, finalAmount);
+      const resolvedMerchantName = dynamicQris.merchantName || "RASYATECH DIGITAL ZENITH";
+      const resolvedNmid = dynamicQris.nmid || "ID1026653981021";
+
+      // Daftarkan/sinkronkan tagihan PENDING QRIS Dinamis secara idempotent ke antrean Rasyatech Master Admin
+      // agar konfirmasi DP/LUNAS dilakukan terpusat oleh admin Master Admin.
+      const masterSync = await syncPaymentToMasterAdmin({
+        orderId,
+        reference: orderId,
+        npsn: school.npsn,
+        subdomain: school.slug,
+        schoolName: school.nama,
+        amount: dynamicQris.amount,
+        totalAmount: ANNUAL_PLAN_PRICES[finalPlan].amount,
+        paidAt: new Date().toISOString(),
+        method: "QRIS Dinamis",
+        provider: "QRIS_DYNAMIC",
+        merchantName: resolvedMerchantName,
+        nmid: resolvedNmid,
+        plan: finalPlan,
+        planLabel: finalPlanLabel,
+        status: "PENDING",
+      });
+
+      return res.status(reused ? 200 : 201).json({
+        orderId,
+        reference: orderId,
+        plan: finalPlan,
+        planLabel: finalPlanLabel,
+        paymentType: finalAmount < ANNUAL_PLAN_PRICES[finalPlan].amount ? "DP" : "FULL",
+        amount: dynamicQris.amount,
+        merchantName: resolvedMerchantName,
+        merchantCity: dynamicQris.merchantCity,
+        nmid: resolvedNmid,
+        qrDataUrl: dynamicQris.qrDataUrl,
+        qrisPayload: dynamicQris.payload,
+        crc: dynamicQris.crc,
+        expiresAt: expiresAt.toISOString(),
+        reused,
+        status: "PENDING",
+        masterSync: {
+          synced: masterSync.synced,
+        },
+        message: `QRIS Dinamis senilai Rp ${dynamicQris.amount.toLocaleString("id-ID")} siap dipindai. Status akan diperbarui otomatis setelah dikonfirmasi admin di Rasyatech Master Admin.`,
+      });
+    } catch (error) {
+      console.error("Gagal membuat QRIS Dinamis:", error);
+      const message = error instanceof Error ? error.message : "QRIS Dinamis belum dapat dibuat.";
+      return res.status(422).json({ error: message });
+    }
+  });
+
   router.delete("/invoices/:orderId", async (req, res) => {
     try {
       const ctx = await getAdminSchoolId(req);
@@ -511,7 +669,7 @@ export function paymentWebhookRoutes() {
 
       const school = await prisma.sekolah.findUnique({
         where: { slug: parsedOrder.slug },
-        select: { id: true, nama: true, expiresAt: true, adminPhone: true },
+        select: { id: true, nama: true, npsn: true, slug: true, expiresAt: true, adminPhone: true },
       });
       if (!school) {
         return res.status(404).json({ error: "Tenant sekolah tidak ditemukan." });
@@ -528,6 +686,27 @@ export function paymentWebhookRoutes() {
           status: "ACTIVE",
           expiresAt: nextExpiry,
         },
+      });
+
+      const paidAmount = Number(grossAmount);
+      const finalPaidAmount =
+        Number.isFinite(paidAmount) && paidAmount > 0 ? Math.round(paidAmount) : ANNUAL_PLAN_PRICES[parsedOrder.plan].amount;
+
+      void syncPaymentToMasterAdmin({
+        orderId,
+        reference: orderId,
+        npsn: school.npsn,
+        subdomain: school.slug,
+        schoolName: school.nama,
+        amount: finalPaidAmount,
+        totalAmount: ANNUAL_PLAN_PRICES[parsedOrder.plan].amount,
+        paidAt: now.toISOString(),
+        method: typeof req.body?.payment_type === "string" && req.body.payment_type.trim() ? req.body.payment_type.trim() : "Midtrans",
+        provider: "MIDTRANS",
+        plan: parsedOrder.plan,
+        planLabel: ANNUAL_PLAN_PRICES[parsedOrder.plan].label,
+        status: "LUNAS",
+        expiresAt: nextExpiry.toISOString(),
       });
 
       if (school.adminPhone) {

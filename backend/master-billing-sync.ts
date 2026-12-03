@@ -344,6 +344,170 @@ async function buildLocalFallbackBillingData(sekolahId: string): Promise<MasterB
   };
 }
 
+export interface MasterPaymentSyncInput {
+  orderId: string;
+  reference?: string | null;
+  npsn?: string | null;
+  subdomain?: string | null;
+  schoolName?: string | null;
+  amount: number;
+  totalAmount?: number | null;
+  paidAt?: string | Date | null;
+  method?: string | null;
+  provider?: string | null;
+  merchantName?: string | null;
+  nmid?: string | null;
+  plan?: string | null;
+  planLabel?: string | null;
+  status: "PENDING" | "DP" | "LUNAS";
+  expiresAt?: string | Date | null;
+}
+
+export interface MasterPaymentSyncResult {
+  synced: boolean;
+  skipped?: boolean;
+  statusCode?: number;
+  idempotent?: boolean;
+  created?: boolean;
+  updated?: boolean;
+  transactionId?: string | null;
+  error?: string;
+}
+
+function resolveMasterAdminApiKey(): string {
+  return (
+    process.env.RASYATECH_MASTER_API_KEY?.trim() ||
+    process.env.MASTER_PROVISION_SECRET?.trim() ||
+    process.env.MASTER_ADMIN_REGISTRATION_TOKEN?.trim() ||
+    ""
+  );
+}
+
+/**
+ * Mengirim transaksi pembayaran (`PENDING` antrean QRIS Dinamis, maupun `DP`/`LUNAS`
+ * terkonfirmasi dari gateway) secara idempotent ke Rasyatech Master Admin
+ * (`POST /api/ecosystem/payments`).
+ */
+export async function syncPaymentToMasterAdmin(
+  input: MasterPaymentSyncInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<MasterPaymentSyncResult> {
+  const masterBaseUrl = resolveMasterAdminBaseUrl();
+  const apiKey = resolveMasterAdminApiKey();
+  if (!masterBaseUrl || !apiKey) {
+    return {
+      synced: false,
+      skipped: true,
+      error: "MASTER_ADMIN_URL atau RASYATECH_MASTER_API_KEY belum dikonfigurasi.",
+    };
+  }
+
+  const orderId = cleanText(input.orderId, 120);
+  if (!orderId) {
+    return { synced: false, skipped: true, error: "orderId kosong." };
+  }
+
+  const amount = Math.round(Number(input.amount));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { synced: false, skipped: true, error: "Nominal pembayaran tidak valid." };
+  }
+
+  const paidDate =
+    input.paidAt instanceof Date
+      ? input.paidAt
+      : typeof input.paidAt === "string" && input.paidAt.trim()
+        ? new Date(input.paidAt)
+        : new Date();
+  const safePaidDate = Number.isNaN(paidDate.getTime()) ? new Date() : paidDate;
+  const paidAtIso = safePaidDate.toISOString();
+  const dateIso = paidAtIso.slice(0, 10);
+
+  const expiresIso =
+    input.expiresAt instanceof Date
+      ? input.expiresAt.toISOString()
+      : typeof input.expiresAt === "string" && input.expiresAt.trim()
+        ? input.expiresAt.trim()
+        : undefined;
+
+  const provider = cleanText(input.provider, 60).toUpperCase() || "QRIS_DYNAMIC";
+  const method =
+    cleanText(input.method, 80) ||
+    (provider === "QRIS_DYNAMIC"
+      ? "QRIS Dinamis"
+      : provider === "DUITKU"
+        ? "Duitku"
+        : provider === "MIDTRANS"
+          ? "Midtrans"
+          : "Transfer Bank");
+
+  const payload = {
+    orderId,
+    reference: cleanText(input.reference, 120) || orderId,
+    npsn: cleanText(input.npsn, 40) || undefined,
+    subdomain: cleanText(input.subdomain, 100) || undefined,
+    schoolName: cleanText(input.schoolName, 160) || undefined,
+    product: "lms",
+    amount,
+    ...(input.totalAmount && Number.isFinite(input.totalAmount) && input.totalAmount > 0
+      ? { totalAmount: Math.round(input.totalAmount) }
+      : {}),
+    date: dateIso,
+    paidAt: paidAtIso,
+    method,
+    provider,
+    ...(cleanText(input.merchantName, 120) ? { merchantName: cleanText(input.merchantName, 120) } : {}),
+    ...(cleanText(input.nmid, 60) ? { nmid: cleanText(input.nmid, 60) } : {}),
+    plan: cleanText(input.plan, 40) || undefined,
+    planLabel: cleanText(input.planLabel, 120) || undefined,
+    status: input.status,
+    ...(expiresIso ? { expiresAt: expiresIso } : {}),
+  };
+
+  try {
+    const endpoint = `${masterBaseUrl}/api/ecosystem/payments`;
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${apiKey}`,
+        "X-Rasyatech-Master-Key": apiKey,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(MASTER_FETCH_TIMEOUT_MS),
+    });
+
+    const body = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      idempotent?: boolean;
+      created?: boolean;
+      updated?: boolean;
+      transaction?: { id?: string };
+      error?: string;
+    } | null;
+
+    if (!response.ok || body?.success === false) {
+      const errMsg = body?.error || `HTTP ${response.status}`;
+      console.warn(`[MasterPaymentSync] Gagal sinkronisasi ${orderId} (${input.status}): ${errMsg}`);
+      return { synced: false, statusCode: response.status, error: errMsg };
+    }
+
+    return {
+      synced: true,
+      statusCode: response.status,
+      idempotent: Boolean(body?.idempotent),
+      created: Boolean(body?.created),
+      updated: Boolean(body?.updated),
+      transactionId: body?.transaction?.id ?? null,
+    };
+  } catch (error) {
+    const errMsg = error instanceof Error ? error.message : "UnknownError";
+    console.warn(`[MasterPaymentSync] Koneksi ke Master Admin gagal untuk ${orderId}: ${errMsg}`);
+    return { synced: false, error: errMsg };
+  }
+}
+
 export function masterBillingProxyRoutes(
   getAdminSchoolId: (req: Request) => Promise<{ sekolahId: string; adminNama: string; adminEmail: string | null } | null>,
 ) {

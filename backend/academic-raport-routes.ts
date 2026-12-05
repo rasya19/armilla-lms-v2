@@ -53,6 +53,14 @@ type RaportPrestasiItem = {
   keterangan: string;
 };
 
+type RaportWorkflowStatus = "DRAFT" | "SIAP_CETAK";
+
+type RaportAttendanceOverride = {
+  sakit: number | null;
+  izin: number | null;
+  alpa: number | null;
+};
+
 type RaportStudentExtra = {
   biodata: RaportExtraBiodata;
   p5: {
@@ -62,9 +70,41 @@ type RaportStudentExtra = {
   };
   ekstrakurikuler: RaportEkskulItem[];
   prestasi: RaportPrestasiItem[];
+  workflowStatus?: RaportWorkflowStatus;
+  ketidakhadiran?: RaportAttendanceOverride;
 };
 
 const VALID_P5_LEVELS = new Set(["MB", "SB", "BSH", "SAB"]);
+const VALID_WORKFLOW_STATUSES = new Set<RaportWorkflowStatus>(["DRAFT", "SIAP_CETAK"]);
+
+function sanitizeWorkflowStatus(raw: unknown): RaportWorkflowStatus | undefined {
+  if (typeof raw !== "string") return undefined;
+  const normalized = raw.trim().toUpperCase();
+  if (normalized === "SIAP_CETAK" || normalized === "READY") return "SIAP_CETAK";
+  if (normalized === "DRAFT" || normalized === "DRAF") return "DRAFT";
+  return VALID_WORKFLOW_STATUSES.has(normalized as RaportWorkflowStatus)
+    ? (normalized as RaportWorkflowStatus)
+    : undefined;
+}
+
+function sanitizeNullableAttendanceCount(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(0, Math.min(366, Math.round(parsed)));
+}
+
+function sanitizeAttendanceOverride(raw: unknown): RaportAttendanceOverride | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const sakit = sanitizeNullableAttendanceCount(obj.sakit);
+  const izin = sanitizeNullableAttendanceCount(obj.izin);
+  const alpa = sanitizeNullableAttendanceCount(obj.alpa);
+  if (sakit === null && izin === null && alpa === null) {
+    return undefined;
+  }
+  return { sakit, izin, alpa };
+}
 
 function raportBiodataSettingKey(sekolahId: string, siswaId: string): string {
   return `raport_biodata:${sekolahId}:${siswaId}`;
@@ -179,6 +219,9 @@ function sanitizeRaportSemesterExtra(raw: unknown): Omit<RaportStudentExtra, "bi
     });
   }
 
+  const workflowStatus = sanitizeWorkflowStatus(obj.workflowStatus);
+  const ketidakhadiran = sanitizeAttendanceOverride(obj.ketidakhadiran);
+
   return {
     p5: {
       judulTemaUtama: cleanText(rawP5.judulTemaUtama, 200),
@@ -187,6 +230,8 @@ function sanitizeRaportSemesterExtra(raw: unknown): Omit<RaportStudentExtra, "bi
     },
     ekstrakurikuler,
     prestasi,
+    ...(workflowStatus ? { workflowStatus } : {}),
+    ...(ketidakhadiran ? { ketidakhadiran } : {}),
   };
 }
 
@@ -198,7 +243,41 @@ async function saveRaportStudentExtra(
 ): Promise<RaportStudentExtra> {
   const obj = rawExtra && typeof rawExtra === "object" && !Array.isArray(rawExtra) ? (rawExtra as Record<string, unknown>) : {};
   const hasBiodataPayload = obj.biodata !== undefined && obj.biodata !== null && typeof obj.biodata === "object";
-  const semesterExtra = sanitizeRaportSemesterExtra(obj);
+  const hasP5Payload = obj.p5 !== undefined;
+  const hasEkskulPayload = obj.ekstrakurikuler !== undefined;
+  const hasPrestasiPayload = obj.prestasi !== undefined;
+  const hasWorkflowStatusPayload = obj.workflowStatus !== undefined;
+  const hasKetidakhadiranPayload = obj.ketidakhadiran !== undefined;
+
+  let existingSem: Omit<RaportStudentExtra, "biodata"> | null = null;
+  if (tahunAjaranId) {
+    const semKey = raportExtraSettingKey(sekolahId, tahunAjaranId, siswaId);
+    const existingRow = await prisma.platformSetting.findUnique({ where: { key: semKey } }).catch(() => null);
+    if (existingRow?.value) {
+      try {
+        existingSem = sanitizeRaportSemesterExtra(JSON.parse(existingRow.value));
+      } catch {
+        existingSem = null;
+      }
+    }
+  }
+
+  const parsedIncoming = sanitizeRaportSemesterExtra(obj);
+  const semesterExtra: Omit<RaportStudentExtra, "biodata"> = {
+    p5: hasP5Payload ? parsedIncoming.p5 : (existingSem?.p5 ?? parsedIncoming.p5),
+    ekstrakurikuler: hasEkskulPayload ? parsedIncoming.ekstrakurikuler : (existingSem?.ekstrakurikuler ?? parsedIncoming.ekstrakurikuler),
+    prestasi: hasPrestasiPayload ? parsedIncoming.prestasi : (existingSem?.prestasi ?? parsedIncoming.prestasi),
+  };
+
+  const resolvedWorkflowStatus = hasWorkflowStatusPayload ? parsedIncoming.workflowStatus : existingSem?.workflowStatus;
+  if (resolvedWorkflowStatus) {
+    semesterExtra.workflowStatus = resolvedWorkflowStatus;
+  }
+
+  const resolvedKetidakhadiran = hasKetidakhadiranPayload ? parsedIncoming.ketidakhadiran : existingSem?.ketidakhadiran;
+  if (resolvedKetidakhadiran) {
+    semesterExtra.ketidakhadiran = resolvedKetidakhadiran;
+  }
 
   const bioKey = raportBiodataSettingKey(sekolahId, siswaId);
   let biodata: RaportExtraBiodata = {};
@@ -712,7 +791,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         raportBiodataSettingKey(sekolahId, id),
         ...(activeTahun ? [raportExtraSettingKey(sekolahId, activeTahun.id, id)] : []),
       ]);
-      const [nilaiRows, catatanRows, extraSettings] = siswaIds.length
+      const [nilaiRows, catatanRows, extraSettings, presensiGroups] = siswaIds.length
         ? await Promise.all([
             prisma.nilai.findMany({
               where: {
@@ -760,8 +839,33 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
                   })
                   .catch(() => [])
               : Promise.resolve([]),
+            prisma.presensi
+              .groupBy({
+                by: ["siswaId", "status"],
+                where: {
+                  sekolahId,
+                  siswaId: { in: siswaIds },
+                  ...(activeTahun ? { tahunAjaranId: activeTahun.id } : {}),
+                },
+                _count: { _all: true },
+              })
+              .catch(() => []),
           ])
-        : [[], [], []];
+        : [[], [], [], []];
+
+      const attendanceRecap: Record<string, { sakit: number; izin: number; alpa: number; hadir: number }> = {};
+      for (const sId of siswaIds) {
+        attendanceRecap[sId] = { sakit: 0, izin: 0, alpa: 0, hadir: 0 };
+      }
+      for (const row of presensiGroups) {
+        const entry = attendanceRecap[row.siswaId];
+        if (!entry) continue;
+        const count = row._count?._all ?? 0;
+        if (row.status === "SAKIT") entry.sakit += count;
+        else if (row.status === "IZIN") entry.izin += count;
+        else if (row.status === "ALPA") entry.alpa += count;
+        else if (row.status === "HADIR") entry.hadir += count;
+      }
 
       const settingMap = new Map(extraSettings.map((item) => [item.key, item.value]));
       const raportExtras: Record<string, RaportStudentExtra> = {};
@@ -850,6 +954,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         })(),
         catatan: catatanRows,
         raportExtras,
+        attendanceRecap,
       });
     } catch (error) {
       console.error("Gagal memuat E-Raport:", error);
@@ -1243,13 +1348,37 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         }
       }
 
-      if (req.body?.raportExtra && typeof req.body.raportExtra === "object") {
-        await saveRaportStudentExtra(sekolahId, tahunAjaranId, siswaId, req.body.raportExtra);
+      const incomingWorkflowStatus = sanitizeWorkflowStatus(
+        req.body?.workflowStatus ??
+          (req.body?.raportExtra && typeof req.body.raportExtra === "object"
+            ? (req.body.raportExtra as Record<string, unknown>).workflowStatus
+            : undefined),
+      );
+      const hasExtraPayload = req.body?.raportExtra && typeof req.body.raportExtra === "object";
+      let savedExtra: RaportStudentExtra | null = null;
+      if (hasExtraPayload || incomingWorkflowStatus) {
+        const mergedExtraPayload: Record<string, unknown> = hasExtraPayload
+          ? { ...(req.body.raportExtra as Record<string, unknown>) }
+          : {};
+        if (incomingWorkflowStatus) {
+          mergedExtraPayload.workflowStatus = incomingWorkflowStatus;
+        }
+        savedExtra = await saveRaportStudentExtra(sekolahId, tahunAjaranId, siswaId, mergedExtraPayload);
       }
+
+      const finalWorkflowStatus = savedExtra?.workflowStatus ?? incomingWorkflowStatus;
+      const statusLabel =
+        finalWorkflowStatus === "SIAP_CETAK"
+          ? "Status rapor ditandai Siap Cetak."
+          : finalWorkflowStatus === "DRAFT"
+            ? "Tersimpan sebagai Draf."
+            : "";
 
       return res.json({
         savedCount,
-        message: `${savedCount} nilai mata pelajaran, biodata, P5, ekskul & catatan wali berhasil disimpan.`,
+        workflowStatus: finalWorkflowStatus,
+        raportExtra: savedExtra ?? undefined,
+        message: `${savedCount} nilai mata pelajaran, P5, ekskul, kehadiran & catatan wali berhasil disimpan.${statusLabel ? ` ${statusLabel}` : ""}`,
       });
     } catch (error) {
       console.error("Gagal menyimpan nilai raport batch:", error);

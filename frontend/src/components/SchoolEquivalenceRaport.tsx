@@ -4,21 +4,30 @@ import {
   BookOpen,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
+  Eye,
   FileText,
   Layers,
-  Lock,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   Trash2,
   UserCheck,
 } from "lucide-react";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
-import { buildKopSuratProfile, KopSurat } from "./KopSurat";
+import {
+  RaportPreviewSheet,
+  type RaportAttendanceCounts,
+  type RaportAttendanceOverride,
+  type RaportPreviewMapelRow,
+  type RaportWorkflowStatus,
+} from "./RaportPreviewSheet";
 import { RaportLegerPanel } from "./RaportLegerTranscript";
 import { SchoolModal } from "./SchoolModal";
 import type { SchoolProfile } from "./schoolProfile";
@@ -28,11 +37,8 @@ import {
   buildEkskulDescription,
   buildP5DimensionNarrative,
   buildP5ProcessNote,
-  buildRaportCompetencyNarrative,
   computeOverallP5Level,
   EKSKUL_PREDIKAT_OPTIONS,
-  getP5DimensionMeta,
-  getP5LevelLabel,
   P5_DIMENSION_OPTIONS,
   P5_LEVEL_OPTIONS,
   parseRaportCompetencyNote,
@@ -824,6 +830,20 @@ type RaportStudentExtra = {
   };
   ekstrakurikuler: RaportEkskulItem[];
   prestasi: RaportPrestasiItem[];
+  workflowStatus?: RaportWorkflowStatus;
+  ketidakhadiran?: RaportAttendanceOverride;
+};
+
+type InlineGradeCell = { mandiri: string; simulasi: string; catatan: string };
+
+type StudentRaportDraft = {
+  inlineGrades: Record<string, InlineGradeCell>;
+  catatanWali: string;
+  statusKenaikan: string;
+  raportExtra: RaportStudentExtra;
+  workflowStatus: RaportWorkflowStatus;
+  dirty: boolean;
+  updatedAt: number;
 };
 
 type RaportSiswaItem = {
@@ -879,7 +899,67 @@ type RaportPayload = {
     raportDiterbitkanPada?: string | null;
   }>;
   raportExtras?: Record<string, RaportStudentExtra>;
+  attendanceRecap?: Record<string, RaportAttendanceCounts>;
 };
+
+const DEFAULT_CATATAN_WALI = "Terus tingkatkan ketekunan dalam pembelajaran mandiri dan tatap muka.";
+const RAPORT_DRAFT_STORAGE_PREFIX = "siput_raport_drafts_v1";
+
+function raportDraftStorageKey(kId: string, tId: string): string {
+  return `${RAPORT_DRAFT_STORAGE_PREFIX}:${kId}:${tId}`;
+}
+
+function raportDraftEntryKey(kId: string, tId: string, siswaId: string): string {
+  return `${kId}::${tId}::${siswaId}`;
+}
+
+function readStoredRaportDrafts(kId: string, tId: string): Record<string, StudentRaportDraft> {
+  if (!kId || !tId || typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(raportDraftStorageKey(kId, tId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, StudentRaportDraft> = {};
+    for (const [siswaId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const rec = value as Partial<StudentRaportDraft>;
+      if (!rec.dirty || !rec.inlineGrades || typeof rec.inlineGrades !== "object") continue;
+      out[raportDraftEntryKey(kId, tId, siswaId)] = {
+        inlineGrades: rec.inlineGrades,
+        catatanWali: typeof rec.catatanWali === "string" ? rec.catatanWali : DEFAULT_CATATAN_WALI,
+        statusKenaikan: typeof rec.statusKenaikan === "string" ? rec.statusKenaikan : "NAIK_KELAS",
+        raportExtra: rec.raportExtra ?? createEmptyRaportExtra(),
+        workflowStatus: rec.workflowStatus === "SIAP_CETAK" ? "SIAP_CETAK" : "DRAFT",
+        dirty: true,
+        updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredRaportDrafts(kId: string, tId: string, allDrafts: Record<string, StudentRaportDraft>) {
+  if (!kId || !tId || typeof window === "undefined") return;
+  try {
+    const prefix = `${kId}::${tId}::`;
+    const scoped: Record<string, StudentRaportDraft> = {};
+    for (const [entryKey, value] of Object.entries(allDrafts)) {
+      if (!entryKey.startsWith(prefix) || !value.dirty) continue;
+      const siswaId = entryKey.slice(prefix.length);
+      if (siswaId) scoped[siswaId] = value;
+    }
+    if (Object.keys(scoped).length === 0) {
+      window.localStorage.removeItem(raportDraftStorageKey(kId, tId));
+    } else {
+      window.localStorage.setItem(raportDraftStorageKey(kId, tId), JSON.stringify(scoped));
+    }
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
 
 function createEmptyRaportExtra(): RaportStudentExtra {
   return {
@@ -974,18 +1054,81 @@ function isPemberdayaanKeterampilanMapel(mapelNama: string): boolean {
   );
 }
 
-function buildKurikulumMerdekaDescription(
-  mapelNama: string,
-  nilaiAkhir: number | null,
-  customNote: string | null,
-  source?: RaportScoreSource | null,
-): string {
-  return buildRaportCompetencyNarrative({
-    mapelNama,
-    nilaiAkhir,
-    customNote,
-    source,
-  });
+function buildServerDraftForStudent(siswa: RaportSiswaItem, payload: RaportPayload): StudentRaportDraft {
+  const catatanObj = payload.catatan.find((c) => c.siswaId === siswa.id) ?? null;
+  const studentNilaiRows = payload.nilai.filter((n) => n.siswaId === siswa.id);
+  const byMapel = new Map(studentNilaiRows.map((n) => [n.mapelId, n]));
+  const hasTransferScores = studentNilaiRows.some(
+    (n) => parseRaportCompetencyNote(n.catatanKompetensi, n.sumberNilai).isTransferLeger,
+  );
+  const inlineGrades: Record<string, InlineGradeCell> = {};
+  for (const m of payload.mapel) {
+    const existing = byMapel.get(m.id);
+    const parsedNote = parseRaportCompetencyNote(existing?.catatanKompetensi, existing?.sumberNilai);
+    inlineGrades[m.id] = {
+      mandiri: existing ? String(existing.nilaiMandiri) : "",
+      simulasi: existing ? String(existing.nilaiSimulasi) : "",
+      catatan: parsedNote.cleanNote ?? "",
+    };
+  }
+  const savedExtra = payload.raportExtras?.[siswa.id];
+  const workflowStatus: RaportWorkflowStatus =
+    savedExtra?.workflowStatus === "SIAP_CETAK" || savedExtra?.workflowStatus === "DRAFT"
+      ? savedExtra.workflowStatus
+      : catatanObj?.raportDiterbitkan
+        ? "SIAP_CETAK"
+        : "DRAFT";
+
+  const raportExtra: RaportStudentExtra = {
+    biodata: buildDefaultStudentBiodata(siswa, savedExtra?.biodata, hasTransferScores),
+    p5: {
+      judulTemaUtama: savedExtra?.p5?.judulTemaUtama ?? "",
+      catatanProses: savedExtra?.p5?.catatanProses ?? "",
+      items: (savedExtra?.p5?.items ?? []).map((item) => ({
+        ...item,
+        tingkatCapaian: (["MB", "SB", "BSH", "SAB"].includes(item.tingkatCapaian)
+          ? item.tingkatCapaian
+          : "BSH") as P5AchievementLevel,
+      })),
+    },
+    ekstrakurikuler: savedExtra?.ekstrakurikuler ?? [],
+    prestasi: savedExtra?.prestasi ?? [],
+    workflowStatus,
+    ...(savedExtra?.ketidakhadiran ? { ketidakhadiran: savedExtra.ketidakhadiran } : {}),
+  };
+
+  return {
+    inlineGrades,
+    catatanWali: catatanObj?.catatanWali ?? DEFAULT_CATATAN_WALI,
+    statusKenaikan: catatanObj?.statusKenaikan ?? "NAIK_KELAS",
+    raportExtra,
+    workflowStatus,
+    dirty: false,
+    updatedAt: 0,
+  };
+}
+
+function computeLiveFinalScore(cell?: InlineGradeCell): {
+  nilaiMandiri: number | null;
+  nilaiSimulasi: number | null;
+  nilaiAkhir: number | null;
+} {
+  if (!cell) return { nilaiMandiri: null, nilaiSimulasi: null, nilaiAkhir: null };
+  const mTrim = cell.mandiri.trim();
+  const sTrim = cell.simulasi.trim();
+  const mNum = mTrim !== "" ? Number(mTrim) : null;
+  const sNum = sTrim !== "" ? Number(sTrim) : null;
+  const validM = mNum !== null && Number.isFinite(mNum) ? mNum : null;
+  const validS = sNum !== null && Number.isFinite(sNum) ? sNum : null;
+  const nilaiAkhir =
+    validM !== null && validS !== null
+      ? Math.round(((validM + validS) / 2) * 10) / 10
+      : validM !== null
+        ? validM
+        : validS !== null
+          ? validS
+          : null;
+  return { nilaiMandiri: validM, nilaiSimulasi: validS, nilaiAkhir };
 }
 
 export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" } = {}) {
@@ -995,27 +1138,20 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
   const [kelasId, setKelasId] = useState("");
   const [tahunId, setTahunId] = useState("");
   const [selectedSiswaId, setSelectedSiswaId] = useState("");
+  const [expandedInputSiswaId, setExpandedInputSiswaId] = useState<string | null>(null);
+  const [expandedRaportSiswaId, setExpandedRaportSiswaId] = useState<string | null>(null);
+  const [printSiswaId, setPrintSiswaId] = useState<string | null>(null);
+  const [pendingPrint, setPendingPrint] = useState(false);
+  const [studentSearch, setStudentSearch] = useState("");
   const [paketCTrack, setPaketCTrack] = useState<PaketCTrack>(() => detectDefaultPaketCTrack(""));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [savingStudentId, setSavingStudentId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // Inline batch table grades state per mapelId
-  const [inlineGrades, setInlineGrades] = useState<
-    Record<string, { mandiri: string; simulasi: string; catatan: string }>
-  >({});
-
-  // Edit homeroom note & decision state
-  const [catatanWali, setCatatanWali] = useState("");
-  const [statusKenaikan, setStatusKenaikan] = useState("NAIK_KELAS");
-
-  // Biodata tambahan, Mutasi Pindahan, P5, Ekstrakurikuler & Prestasi state
-  const [raportExtra, setRaportExtra] = useState<RaportStudentExtra>(() => createEmptyRaportExtra());
-  const [gradesLocked, setGradesLocked] = useState(false);
-  const [hasSavedGrades, setHasSavedGrades] = useState(false);
-  const [p5EkskulLocked, setP5EkskulLocked] = useState(false);
-  const [hasSavedP5Ekskul, setHasSavedP5Ekskul] = useState(false);
+  // Per-student unsaved draft cache keyed by `${kelasId}::${tahunId}::${siswaId}`
+  const [studentDrafts, setStudentDrafts] = useState<Record<string, StudentRaportDraft>>({});
 
   // Add Tahun Ajaran modal state
   const [addYearOpen, setAddYearOpen] = useState(false);
@@ -1041,6 +1177,23 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       if (body.siswa.length === 0) return "";
       return body.siswa.some((s) => s.id === prev) ? prev : body.siswa[0].id;
     });
+    setExpandedInputSiswaId((prev) => (prev && body.siswa.some((s) => s.id === prev) ? prev : null));
+    setExpandedRaportSiswaId((prev) => (prev && body.siswa.some((s) => s.id === prev) ? prev : null));
+    setPrintSiswaId((prev) => (prev && body.siswa.some((s) => s.id === prev) ? prev : null));
+
+    // Hydrate any locally persisted unsaved drafts for this class & semester
+    const restoredDrafts = readStoredRaportDrafts(body.selectedKelasId, body.selectedTahunId);
+    if (Object.keys(restoredDrafts).length > 0) {
+      setStudentDrafts((prev) => {
+        const next = { ...prev };
+        for (const [entryKey, stored] of Object.entries(restoredDrafts)) {
+          if (!next[entryKey]) {
+            next[entryKey] = stored;
+          }
+        }
+        return next;
+      });
+    }
     setError("");
   }, []);
 
@@ -1120,109 +1273,295 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     };
   }, []);
 
+  // Trigger window.print() setelah React selesai merender lembar .print-only untuk siswa yang dituju
+  useEffect(() => {
+    if (!pendingPrint) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    const handleAfterPrint = () => {
+      setPendingPrint(false);
+    };
+    window.addEventListener("afterprint", handleAfterPrint, { once: true });
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        window.print();
+        setPendingPrint(false);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.removeEventListener("afterprint", handleAfterPrint);
+    };
+  }, [pendingPrint]);
+
+  const effectiveKelasId = data?.selectedKelasId || kelasId;
+  const effectiveTahunId = data?.selectedTahunId || tahunId;
+
+  const activeKelasName = data?.kelasList.find((k) => k.id === effectiveKelasId)?.nama ?? "-";
+  const activeTahunObj = data?.tahunList.find((t) => t.id === effectiveTahunId) ?? data?.tahunList[0];
+  const uniqueYearNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const t of data?.tahunList ?? []) names.add(t.nama);
+    return Array.from(names);
+  }, [data?.tahunList]);
+  const activeYearName = activeTahunObj?.nama ?? uniqueYearNames[0] ?? "";
+  const activeSemesterValue: "Ganjil" | "Genap" =
+    activeTahunObj?.semester?.toLowerCase() === "genap" ? "Genap" : "Ganjil";
+
   const activeSiswa = useMemo(
     () => data?.siswa.find((s) => s.id === selectedSiswaId) ?? data?.siswa[0] ?? null,
     [data, selectedSiswaId],
   );
 
-  const activeCatatanObj = useMemo(
-    () => (data && activeSiswa ? data.catatan.find((c) => c.siswaId === activeSiswa.id) ?? null : null),
-    [data, activeSiswa],
+  const activeProgram = detectKesetaraanProgram(activeKelasName, activeSiswa?.jenjang);
+
+  const filteredMapels = useMemo(
+    () =>
+      filterItemsByKesetaraanTrack(
+        data?.mapel ?? [],
+        (m) => m.nama,
+        activeKelasName,
+        paketCTrack,
+        activeSiswa?.jenjang,
+      ),
+    [data?.mapel, activeKelasName, paketCTrack, activeSiswa?.jenjang],
   );
-  const isRaportPublished = Boolean(activeCatatanObj?.raportDiterbitkan);
 
-  useEffect(() => {
-    if (!data || !activeSiswa) return;
-    setCatatanWali(activeCatatanObj?.catatanWali ?? "Terus tingkatkan ketekunan dalam pembelajaran mandiri dan tatap muka.");
-    setStatusKenaikan(activeCatatanObj?.statusKenaikan ?? "NAIK_KELAS");
-
-    const studentNilaiRows = data.nilai.filter((n) => n.siswaId === activeSiswa.id);
-    const byMapel = new Map(studentNilaiRows.map((n) => [n.mapelId, n]));
-    const hasTransferScores = studentNilaiRows.some(
-      (n) => parseRaportCompetencyNote(n.catatanKompetensi, n.sumberNilai).isTransferLeger,
+  const filteredSiswaList = useMemo(() => {
+    const all = data?.siswa ?? [];
+    const keyword = studentSearch.trim().toLowerCase();
+    if (!keyword) return all;
+    return all.filter(
+      (s) => s.nama.toLowerCase().includes(keyword) || (s.nisn || "").toLowerCase().includes(keyword),
     );
-    const next: Record<string, { mandiri: string; simulasi: string; catatan: string }> = {};
-    for (const m of data.mapel) {
-      const existing = byMapel.get(m.id);
-      const parsedNote = parseRaportCompetencyNote(existing?.catatanKompetensi, existing?.sumberNilai);
-      next[m.id] = {
-        mandiri: existing ? String(existing.nilaiMandiri) : "",
-        simulasi: existing ? String(existing.nilaiSimulasi) : "",
-        catatan: parsedNote.cleanNote ?? "",
-      };
+  }, [data?.siswa, studentSearch]);
+
+  const serverDraftByStudentId = useMemo(() => {
+    const map = new Map<string, StudentRaportDraft>();
+    if (!data) return map;
+    for (const s of data.siswa) {
+      map.set(s.id, buildServerDraftForStudent(s, data));
     }
-    setInlineGrades(next);
-    const alreadyHasGrades = studentNilaiRows.length > 0 || Boolean(activeCatatanObj?.catatanWali);
-    setHasSavedGrades(alreadyHasGrades);
-    setGradesLocked(alreadyHasGrades);
+    return map;
+  }, [data]);
 
-    const savedExtra = data.raportExtras?.[activeSiswa.id];
-    const nextExtra: RaportStudentExtra = {
-      biodata: buildDefaultStudentBiodata(activeSiswa, savedExtra?.biodata, hasTransferScores),
-      p5: {
-        judulTemaUtama: savedExtra?.p5?.judulTemaUtama ?? "",
-        catatanProses: savedExtra?.p5?.catatanProses ?? "",
-        items: (savedExtra?.p5?.items ?? []).map((item) => ({
-          ...item,
-          tingkatCapaian: (["MB", "SB", "BSH", "SAB"].includes(item.tingkatCapaian)
-            ? item.tingkatCapaian
-            : "BSH") as P5AchievementLevel,
-        })),
-      },
-      ekstrakurikuler: savedExtra?.ekstrakurikuler ?? [],
-      prestasi: savedExtra?.prestasi ?? [],
-    };
-    setRaportExtra(nextExtra);
-    const alreadyHasP5Ekskul = Boolean(
-      nextExtra.p5.judulTemaUtama.trim() ||
-        nextExtra.p5.catatanProses.trim() ||
-        nextExtra.p5.items.length > 0 ||
-        nextExtra.ekstrakurikuler.length > 0 ||
-        nextExtra.prestasi.length > 0,
-    );
-    setHasSavedP5Ekskul(alreadyHasP5Ekskul);
-    setP5EkskulLocked(alreadyHasP5Ekskul);
-  }, [data, activeSiswa, activeCatatanObj]);
-
-  function cancelGradesEdit() {
-    if (!data || !activeSiswa) return;
-    setCatatanWali(activeCatatanObj?.catatanWali ?? "Terus tingkatkan ketekunan dalam pembelajaran mandiri dan tatap muka.");
-    setStatusKenaikan(activeCatatanObj?.statusKenaikan ?? "NAIK_KELAS");
-    const byMapel = new Map(data.nilai.filter((n) => n.siswaId === activeSiswa.id).map((n) => [n.mapelId, n]));
-    const next: Record<string, { mandiri: string; simulasi: string; catatan: string }> = {};
-    for (const m of data.mapel) {
-      const existing = byMapel.get(m.id);
-      const parsedNote = parseRaportCompetencyNote(existing?.catatanKompetensi, existing?.sumberNilai);
-      next[m.id] = {
-        mandiri: existing ? String(existing.nilaiMandiri) : "",
-        simulasi: existing ? String(existing.nilaiSimulasi) : "",
-        catatan: parsedNote.cleanNote ?? "",
+  const getStudentDraft = useCallback(
+    (siswa: RaportSiswaItem): StudentRaportDraft => {
+      const entryKey = raportDraftEntryKey(effectiveKelasId, effectiveTahunId, siswa.id);
+      const localDraft = studentDrafts[entryKey];
+      if (localDraft) return localDraft;
+      const serverDraft = serverDraftByStudentId.get(siswa.id);
+      if (serverDraft) return serverDraft;
+      return {
+        inlineGrades: {},
+        catatanWali: DEFAULT_CATATAN_WALI,
+        statusKenaikan: "NAIK_KELAS",
+        raportExtra: createEmptyRaportExtra(),
+        workflowStatus: "DRAFT",
+        dirty: false,
+        updatedAt: 0,
       };
-    }
-    setInlineGrades(next);
-    setGradesLocked(true);
-  }
+    },
+    [effectiveKelasId, effectiveTahunId, studentDrafts, serverDraftByStudentId],
+  );
 
-  function cancelP5EkskulEdit() {
-    if (!data || !activeSiswa) return;
-    const savedExtra = data.raportExtras?.[activeSiswa.id];
-    setRaportExtra((prev) => ({
-      ...prev,
-      p5: {
-        judulTemaUtama: savedExtra?.p5?.judulTemaUtama ?? "",
-        catatanProses: savedExtra?.p5?.catatanProses ?? "",
-        items: (savedExtra?.p5?.items ?? []).map((item) => ({
-          ...item,
-          tingkatCapaian: (["MB", "SB", "BSH", "SAB"].includes(item.tingkatCapaian)
-            ? item.tingkatCapaian
-            : "BSH") as P5AchievementLevel,
-        })),
-      },
-      ekstrakurikuler: savedExtra?.ekstrakurikuler ?? [],
-      prestasi: savedExtra?.prestasi ?? [],
-    }));
-    setP5EkskulLocked(true);
-  }
+  const updateStudentDraft = useCallback(
+    (siswa: RaportSiswaItem, updater: (prev: StudentRaportDraft) => StudentRaportDraft) => {
+      if (!effectiveKelasId || !effectiveTahunId) return;
+      const entryKey = raportDraftEntryKey(effectiveKelasId, effectiveTahunId, siswa.id);
+      setStudentDrafts((prev) => {
+        const base =
+          prev[entryKey] ??
+          serverDraftByStudentId.get(siswa.id) ?? {
+            inlineGrades: {},
+            catatanWali: DEFAULT_CATATAN_WALI,
+            statusKenaikan: "NAIK_KELAS",
+            raportExtra: createEmptyRaportExtra(),
+            workflowStatus: "DRAFT" as RaportWorkflowStatus,
+            dirty: false,
+            updatedAt: 0,
+          };
+        const updated: StudentRaportDraft = {
+          ...updater(base),
+          dirty: true,
+          updatedAt: Date.now(),
+        };
+        const nextAll = { ...prev, [entryKey]: updated };
+        writeStoredRaportDrafts(effectiveKelasId, effectiveTahunId, nextAll);
+        return nextAll;
+      });
+    },
+    [effectiveKelasId, effectiveTahunId, serverDraftByStudentId],
+  );
+
+  const clearStudentLocalDraft = useCallback(
+    (siswaId: string) => {
+      if (!effectiveKelasId || !effectiveTahunId) return;
+      const entryKey = raportDraftEntryKey(effectiveKelasId, effectiveTahunId, siswaId);
+      setStudentDrafts((prev) => {
+        if (!(entryKey in prev)) return prev;
+        const nextAll = { ...prev };
+        delete nextAll[entryKey];
+        writeStoredRaportDrafts(effectiveKelasId, effectiveTahunId, nextAll);
+        return nextAll;
+      });
+    },
+    [effectiveKelasId, effectiveTahunId],
+  );
+
+  const getEffectiveAttendance = useCallback(
+    (siswaId: string, draft: StudentRaportDraft): { sakit: number; izin: number; alpa: number; isManual: boolean } => {
+      const auto = data?.attendanceRecap?.[siswaId] ?? { sakit: 0, izin: 0, alpa: 0, hadir: 0 };
+      const override = draft.raportExtra.ketidakhadiran;
+      const isManual = Boolean(
+        override && (override.sakit !== null || override.izin !== null || override.alpa !== null),
+      );
+      return {
+        sakit: override?.sakit ?? auto.sakit,
+        izin: override?.izin ?? auto.izin,
+        alpa: override?.alpa ?? auto.alpa,
+        isManual,
+      };
+    },
+    [data?.attendanceRecap],
+  );
+
+  const buildStudentPreviewData = useCallback(
+    (siswa: RaportSiswaItem) => {
+      const draft = getStudentDraft(siswa);
+      const serverByMapel = new Map(
+        (data?.nilai ?? []).filter((n) => n.siswaId === siswa.id).map((n) => [n.mapelId, n]),
+      );
+      const scores: RaportPreviewMapelRow[] = filteredMapels.map((m) => {
+        const serverRow = serverByMapel.get(m.id);
+        const parsedServer = parseRaportCompetencyNote(serverRow?.catatanKompetensi, serverRow?.sumberNilai);
+        const cell = draft.inlineGrades[m.id];
+        if (draft.dirty && cell) {
+          const live = computeLiveFinalScore(cell);
+          return {
+            mapel: m,
+            nilaiMandiri: live.nilaiMandiri,
+            nilaiSimulasi: live.nilaiSimulasi,
+            nilaiAkhir: live.nilaiAkhir,
+            catatan: cell.catatan.trim() || null,
+            sumberNilai: (parsedServer.isTransferLeger ? "pindahan" : "raport") as RaportScoreSource,
+          };
+        }
+        return {
+          mapel: m,
+          nilaiMandiri: serverRow?.nilaiMandiri ?? null,
+          nilaiSimulasi: serverRow?.nilaiSimulasi ?? null,
+          nilaiAkhir: serverRow?.nilaiAkhir ?? null,
+          catatan: parsedServer.cleanNote,
+          sumberNilai: (parsedServer.isTransferLeger ? "pindahan" : "raport") as RaportScoreSource,
+        };
+      });
+      const kelompokUmumScores = scores.filter((row) => !isPemberdayaanKeterampilanMapel(row.mapel.nama));
+      const kelompokKeterampilanScores = scores.filter((row) => isPemberdayaanKeterampilanMapel(row.mapel.nama));
+      const totalSkk = scores.reduce((sum, row) => sum + (row.mapel.skk || 0), 0);
+      const filledScores = scores.filter((row) => row.nilaiAkhir !== null);
+      const hasTransferScoresInSemester = filledScores.some((row) => row.sumberNilai === "pindahan");
+      const isAllTransferSemester =
+        filledScores.length > 0 && filledScores.every((row) => row.sumberNilai === "pindahan");
+      const catatanObj = data?.catatan.find((c) => c.siswaId === siswa.id) ?? null;
+      const isPublished = Boolean(catatanObj?.raportDiterbitkan);
+      const attendance = getEffectiveAttendance(siswa.id, draft);
+      const phaseInfo = detectKurikulumMerdekaPhase(activeKelasName, siswa.jenjang);
+      const programDisplayLabel =
+        detectKesetaraanProgram(activeKelasName, siswa.jenjang) === "PAKET_C"
+          ? `${phaseInfo.program} · Jurusan ${paketCTrack}`
+          : phaseInfo.program;
+
+      return {
+        draft,
+        scores,
+        kelompokUmumScores,
+        kelompokKeterampilanScores,
+        totalSkk,
+        filledCount: filledScores.length,
+        hasTransferScoresInSemester,
+        isAllTransferSemester,
+        isPublished,
+        attendance,
+        phaseInfo,
+        programDisplayLabel,
+      };
+    },
+    [data?.nilai, data?.catatan, filteredMapels, getStudentDraft, getEffectiveAttendance, activeKelasName, paketCTrack],
+  );
+
+  // Ringkasan ringan per siswa untuk baris tabel (tanpa merender konten pratinjau penuh)
+  const studentRowSummaries = useMemo(() => {
+    const summaryMap = new Map<
+      string,
+      {
+        workflowStatus: RaportWorkflowStatus;
+        dirty: boolean;
+        filledCount: number;
+        totalMapel: number;
+        isPublished: boolean;
+        isAllTransfer: boolean;
+        attendance: { sakit: number; izin: number; alpa: number; isManual: boolean };
+      }
+    >();
+    if (!data) return summaryMap;
+    const totalMapel = filteredMapels.length;
+    const mapelIds = new Set(filteredMapels.map((m) => m.id));
+    const catatanBySiswa = new Map(data.catatan.map((c) => [c.siswaId, c]));
+    const nilaiBySiswa = new Map<string, Array<(typeof data.nilai)[number]>>();
+    for (const row of data.nilai) {
+      if (!mapelIds.has(row.mapelId)) continue;
+      const list = nilaiBySiswa.get(row.siswaId) ?? [];
+      list.push(row);
+      nilaiBySiswa.set(row.siswaId, list);
+    }
+
+    for (const s of data.siswa) {
+      const draft = getStudentDraft(s);
+      const serverRows = nilaiBySiswa.get(s.id) ?? [];
+      let filledCount = 0;
+      let transferCount = 0;
+      if (draft.dirty) {
+        for (const m of filteredMapels) {
+          const live = computeLiveFinalScore(draft.inlineGrades[m.id]);
+          if (live.nilaiAkhir !== null) filledCount += 1;
+        }
+        transferCount = serverRows.filter(
+          (n) => parseRaportCompetencyNote(n.catatanKompetensi, n.sumberNilai).isTransferLeger,
+        ).length;
+      } else {
+        filledCount = serverRows.length;
+        transferCount = serverRows.filter(
+          (n) => parseRaportCompetencyNote(n.catatanKompetensi, n.sumberNilai).isTransferLeger,
+        ).length;
+      }
+      const isPublished = Boolean(catatanBySiswa.get(s.id)?.raportDiterbitkan);
+      const attendance = getEffectiveAttendance(s.id, draft);
+      summaryMap.set(s.id, {
+        workflowStatus: draft.workflowStatus,
+        dirty: draft.dirty,
+        filledCount,
+        totalMapel,
+        isPublished,
+        isAllTransfer: filledCount > 0 && transferCount === filledCount,
+        attendance,
+      });
+    }
+    return summaryMap;
+  }, [data, filteredMapels, getStudentDraft, getEffectiveAttendance]);
+
+  const classWorkflowStats = useMemo(() => {
+    let readyCount = 0;
+    let draftCount = 0;
+    let dirtyCount = 0;
+    for (const info of studentRowSummaries.values()) {
+      if (info.workflowStatus === "SIAP_CETAK") readyCount += 1;
+      else draftCount += 1;
+      if (info.dirty) dirtyCount += 1;
+    }
+    return { readyCount, draftCount, dirtyCount, total: studentRowSummaries.size };
+  }, [studentRowSummaries]);
 
   async function handleCreateTahunAjaran(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1285,24 +1624,16 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
   }
 
-  function updateInlineGrade(mapelId: string, field: "mandiri" | "simulasi" | "catatan", value: string) {
-    setInlineGrades((prev) => ({
-      ...prev,
-      [mapelId]: {
-        ...(prev[mapelId] ?? { mandiri: "", simulasi: "", catatan: "" }),
-        [field]: value,
-      },
-    }));
-  }
-
-  async function saveInlineGrades(goToReview: boolean) {
-    if (!activeSiswa || busy) return;
+  async function saveStudentRaport(siswa: RaportSiswaItem, targetStatus: RaportWorkflowStatus) {
+    if (busy) return;
+    const draft = getStudentDraft(siswa);
     setBusy(true);
+    setSavingStudentId(siswa.id);
     setError("");
     setNotice("");
     try {
       const entries = filteredMapels.map((m) => {
-        const row = inlineGrades[m.id] ?? { mandiri: "", simulasi: "", catatan: "" };
+        const row = draft.inlineGrades[m.id] ?? { mandiri: "", simulasi: "", catatan: "" };
         return {
           mapelId: m.id,
           nilaiMandiri: row.mandiri.trim() === "" ? null : Number(row.mandiri),
@@ -1317,195 +1648,44 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
         },
         body: JSON.stringify({
-          siswaId: activeSiswa.id,
-          kelasId,
-          tahunAjaranId: tahunId || undefined,
+          siswaId: siswa.id,
+          kelasId: effectiveKelasId,
+          tahunAjaranId: effectiveTahunId || undefined,
           entries,
-          catatanWali,
-          statusKenaikan,
+          catatanWali: draft.catatanWali,
+          statusKenaikan: draft.statusKenaikan,
+          workflowStatus: targetStatus,
           raportExtra: {
-            p5: raportExtra.p5,
-            ekstrakurikuler: raportExtra.ekstrakurikuler,
-            prestasi: raportExtra.prestasi,
+            p5: draft.raportExtra.p5,
+            ekstrakurikuler: draft.raportExtra.ekstrakurikuler,
+            prestasi: draft.raportExtra.prestasi,
+            workflowStatus: targetStatus,
+            ketidakhadiran: draft.raportExtra.ketidakhadiran ?? { sakit: null, izin: null, alpa: null },
           },
         }),
       });
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
-      if (!res.ok) throw new Error(body?.error || "Gagal menyimpan nilai raport.");
-      setNotice(body?.message || "Semua nilai berhasil disimpan.");
-      setHasSavedGrades(true);
-      setGradesLocked(true);
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
-      if (goToReview) {
-        setRaportSubTab("raport");
-      }
+      if (!res.ok) throw new Error(body?.error || "Gagal menyimpan data rapor.");
+
+      clearStudentLocalDraft(siswa.id);
+      setSelectedSiswaId(siswa.id);
+      setNotice(
+        body?.message ||
+          (targetStatus === "SIAP_CETAK"
+            ? `Rapor ${siswa.nama} berhasil disimpan dan ditandai Siap Cetak.`
+            : `Draf rapor ${siswa.nama} berhasil disimpan.`),
+      );
+      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
     } catch (failure) {
-      setError(describeFetchError(failure, "Nilai raport belum dapat disimpan."));
+      setError(describeFetchError(failure, "Data rapor belum dapat disimpan."));
     } finally {
       setBusy(false);
+      setSavingStudentId(null);
     }
   }
 
-  async function saveRaportExtraOnly() {
-    if (!activeSiswa || busy) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const res = await fetchWithTimeout("/api/sekolah/raport/extra", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
-        },
-        body: JSON.stringify({
-          siswaId: activeSiswa.id,
-          tahunAjaranId: tahunId || undefined,
-          raportExtra: {
-            p5: raportExtra.p5,
-            ekstrakurikuler: raportExtra.ekstrakurikuler,
-            prestasi: raportExtra.prestasi,
-          },
-        }),
-      });
-      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
-      if (!res.ok) throw new Error(body?.error || "Gagal menyimpan capaian P5 dan ekstrakurikuler.");
-      setNotice(body?.message || "Capaian P5, ekstrakurikuler, dan prestasi tersimpan.");
-      setHasSavedP5Ekskul(true);
-      setP5EkskulLocked(true);
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
-    } catch (failure) {
-      setError(describeFetchError(failure, "Data tambahan rapor belum dapat disimpan."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function addP5Item() {
-    const usedKeys = new Set(raportExtra.p5.items.map((item) => item.dimensi));
-    const nextDim = P5_DIMENSION_OPTIONS.find((d) => !usedKeys.has(d.key)) ?? P5_DIMENSION_OPTIONS[0];
-    const newItem: RaportP5Item = {
-      id: `p5-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      dimensi: nextDim.key,
-      judulProjek: raportExtra.p5.judulTemaUtama,
-      tingkatCapaian: "BSH",
-      deskripsi: buildP5DimensionNarrative({
-        dimensi: nextDim.key,
-        judulProjek: raportExtra.p5.judulTemaUtama,
-        tingkatCapaian: "BSH",
-      }),
-    };
-    setRaportExtra((prev) => ({
-      ...prev,
-      p5: { ...prev.p5, items: [...prev.p5.items, newItem] },
-    }));
-  }
-
-  function updateP5Item(id: string, patch: Partial<RaportP5Item>, regenerateNarrative = false) {
-    setRaportExtra((prev) => ({
-      ...prev,
-      p5: {
-        ...prev.p5,
-        items: prev.p5.items.map((item) => {
-          if (item.id !== id) return item;
-          const next = { ...item, ...patch };
-          if (regenerateNarrative) {
-            next.deskripsi = buildP5DimensionNarrative({
-              dimensi: next.dimensi,
-              judulProjek: next.judulProjek || prev.p5.judulTemaUtama,
-              tingkatCapaian: next.tingkatCapaian,
-            });
-          }
-          return next;
-        }),
-      },
-    }));
-  }
-
-  function removeP5Item(id: string) {
-    setRaportExtra((prev) => ({
-      ...prev,
-      p5: { ...prev.p5, items: prev.p5.items.filter((item) => item.id !== id) },
-    }));
-  }
-
-  function regenerateP5ProcessNote() {
-    const overall = computeOverallP5Level(raportExtra.p5.items.map((item) => item.tingkatCapaian));
-    const generated = buildP5ProcessNote({
-      tingkatKeseluruhan: overall,
-      judulProjek: raportExtra.p5.judulTemaUtama || raportExtra.p5.items[0]?.judulProjek,
-    });
-    setRaportExtra((prev) => ({
-      ...prev,
-      p5: { ...prev.p5, catatanProses: generated },
-    }));
-  }
-
-  function addEkskulItem() {
-    const newItem: RaportEkskulItem = {
-      id: `eks-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      kegiatan: "",
-      predikat: "Baik",
-      keterangan: "",
-    };
-    setRaportExtra((prev) => ({
-      ...prev,
-      ekstrakurikuler: [...prev.ekstrakurikuler, newItem],
-    }));
-  }
-
-  function updateEkskulItem(id: string, patch: Partial<RaportEkskulItem>, regenerateNote = false) {
-    setRaportExtra((prev) => ({
-      ...prev,
-      ekstrakurikuler: prev.ekstrakurikuler.map((item) => {
-        if (item.id !== id) return item;
-        const next = { ...item, ...patch };
-        if (regenerateNote) {
-          next.keterangan = buildEkskulDescription({
-            kegiatan: next.kegiatan,
-            predikat: next.predikat,
-          });
-        }
-        return next;
-      }),
-    }));
-  }
-
-  function removeEkskulItem(id: string) {
-    setRaportExtra((prev) => ({
-      ...prev,
-      ekstrakurikuler: prev.ekstrakurikuler.filter((item) => item.id !== id),
-    }));
-  }
-
-  function addPrestasiItem() {
-    const newItem: RaportPrestasiItem = {
-      id: `prs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      jenis: "",
-      keterangan: "",
-    };
-    setRaportExtra((prev) => ({
-      ...prev,
-      prestasi: [...prev.prestasi, newItem],
-    }));
-  }
-
-  function updatePrestasiItem(id: string, patch: Partial<RaportPrestasiItem>) {
-    setRaportExtra((prev) => ({
-      ...prev,
-      prestasi: prev.prestasi.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-    }));
-  }
-
-  function removePrestasiItem(id: string) {
-    setRaportExtra((prev) => ({
-      ...prev,
-      prestasi: prev.prestasi.filter((item) => item.id !== id),
-    }));
-  }
-
-  async function switchSemesterSourceMode(targetMode: "raport" | "pindahan") {
-    if (!activeSiswa || !tahunId || busy) return;
+  async function switchSemesterSourceMode(siswaId: string, targetMode: "raport" | "pindahan") {
+    if (!effectiveTahunId || busy) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -1517,15 +1697,15 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
         },
         body: JSON.stringify({
-          siswaId: activeSiswa.id,
-          tahunAjaranId: tahunId,
+          siswaId,
+          tahunAjaranId: effectiveTahunId,
           sourceMode: targetMode,
         }),
       });
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memperbarui sumber nilai semester.");
       setNotice(body?.message || "Sumber nilai semester berhasil diperbarui.");
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
+      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Sumber nilai semester belum dapat diperbarui."));
     } finally {
@@ -1533,8 +1713,9 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
   }
 
-  async function togglePublishRaport(diterbitkan: boolean, publishAllInClass = false) {
-    if (!kelasId || !tahunId || (!activeSiswa && !publishAllInClass) || busy) return;
+  async function togglePublishRaport(diterbitkan: boolean, publishAllInClass = false, targetSiswaId?: string) {
+    const resolvedSiswaId = targetSiswaId ?? activeSiswa?.id;
+    if (!effectiveKelasId || !effectiveTahunId || (!resolvedSiswaId && !publishAllInClass) || busy) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -1546,9 +1727,9 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
         },
         body: JSON.stringify({
-          tahunAjaranId: tahunId,
-          kelasId,
-          siswaId: activeSiswa?.id,
+          tahunAjaranId: effectiveTahunId,
+          kelasId: effectiveKelasId,
+          siswaId: resolvedSiswaId,
           publishAllInClass,
           diterbitkan,
         }),
@@ -1556,7 +1737,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memperbarui status terbit raport.");
       setNotice(body?.message || (diterbitkan ? "Raport Digital diterbitkan." : "Terbitan Raport Digital ditarik."));
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
+      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Status terbit Raport Digital belum dapat diperbarui."));
     } finally {
@@ -1565,7 +1746,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
   }
 
   async function syncGradesFromTasksAndCbt() {
-    if (busy || !kelasId || !tahunId) return;
+    if (busy || !effectiveKelasId || !effectiveTahunId) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -1576,63 +1757,18 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           "Content-Type": "application/json",
           ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
         },
-        body: JSON.stringify({ kelasId, tahunAjaranId: tahunId }),
+        body: JSON.stringify({ kelasId: effectiveKelasId, tahunAjaranId: effectiveTahunId }),
       });
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyinkronkan nilai otomatis.");
       setNotice(body?.message || "Sinkronisasi nilai selesai.");
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
+      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Sinkronisasi nilai otomatis gagal."));
     } finally {
       setBusy(false);
     }
   }
-
-  async function saveHomeroomNote(event: React.FormEvent) {
-    event.preventDefault();
-    if (!activeSiswa || !kelasId || !tahunId) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const res = await fetchWithTimeout("/api/sekolah/raport/catatan", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
-        },
-        body: JSON.stringify({
-          tahunAjaranId: tahunId,
-          kelasId,
-          siswaId: activeSiswa.id,
-          catatanWali,
-          statusKenaikan,
-        }),
-      });
-      const body = (await res.json()) as { message?: string; error?: string };
-      if (!res.ok) throw new Error(body.error || "Gagal menyimpan catatan wali kelas.");
-      setNotice(body.message || "Catatan wali kelas diperbarui.");
-      setHasSavedGrades(true);
-      setGradesLocked(true);
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
-    } catch (failure) {
-      setError(describeFetchError(failure, "Catatan wali kelas belum dapat disimpan."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const activeKelasName = data?.kelasList.find((k) => k.id === kelasId)?.nama ?? "-";
-  const activeTahunObj = data?.tahunList.find((t) => t.id === tahunId) ?? data?.tahunList[0];
-  const uniqueYearNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const t of data?.tahunList ?? []) names.add(t.nama);
-    return Array.from(names);
-  }, [data?.tahunList]);
-  const activeYearName = activeTahunObj?.nama ?? uniqueYearNames[0] ?? "";
-  const activeSemesterValue: "Ganjil" | "Genap" =
-    activeTahunObj?.semester?.toLowerCase() === "genap" ? "Genap" : "Ganjil";
 
   async function selectYearAndSemester(targetNama: string, targetSemester: "Ganjil" | "Genap") {
     if (!targetNama) return;
@@ -1643,7 +1779,6 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       setTahunId(match.id);
       return;
     }
-    // Auto-create missing semester pair in database so selection always persists across logout
     setBusy(true);
     setError("");
     try {
@@ -1663,14 +1798,13 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         throw new Error(body?.error || "Semester belum dapat disiapkan.");
       }
       setTahunId(body.tahunAjaran.id);
-      await loadRaport(kelasId, body.tahunAjaran.id, { force: true, silent: true, clearAllCache: true });
+      await loadRaport(effectiveKelasId, body.tahunAjaran.id, { force: true, silent: true, clearAllCache: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Gagal berpindah semester."));
     } finally {
       setBusy(false);
     }
   }
-  const activeProgram = detectKesetaraanProgram(activeKelasName, activeSiswa?.jenjang);
 
   function handleSelectPaketCTrack(next: PaketCTrack) {
     setPaketCTrack(next);
@@ -1695,7 +1829,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal memuat mapel standar.");
       setNotice(body?.message || "Mapel standar berhasil dimuat.");
-      await loadRaport(kelasId, tahunId, { force: true, silent: true });
+      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Mapel standar belum dapat dimuat."));
     } finally {
@@ -1703,62 +1837,266 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
   }
 
-  const filteredMapels = useMemo(
-    () =>
-      filterItemsByKesetaraanTrack(
-        data?.mapel ?? [],
-        (m) => m.nama,
-        activeKelasName,
-        paketCTrack,
-        activeSiswa?.jenjang,
-      ),
-    [data?.mapel, activeKelasName, paketCTrack, activeSiswa?.jenjang],
-  );
+  function handlePrintStudent(siswaId: string) {
+    setSelectedSiswaId(siswaId);
+    setPrintSiswaId(siswaId);
+    setPendingPrint(true);
+  }
 
-  const studentScores = useMemo(() => {
-    if (!data || !activeSiswa) return [];
-    const byMapel = new Map(data.nilai.filter((n) => n.siswaId === activeSiswa.id).map((n) => [n.mapelId, n]));
-    return filteredMapels.map((m) => {
-      const row = byMapel.get(m.id);
-      const parsedNote = parseRaportCompetencyNote(row?.catatanKompetensi, row?.sumberNilai);
-      return {
-        mapel: m,
-        nilaiMandiri: row?.nilaiMandiri ?? null,
-        nilaiSimulasi: row?.nilaiSimulasi ?? null,
-        nilaiAkhir: row?.nilaiAkhir ?? null,
-        catatan: parsedNote.cleanNote,
-        sumberNilai: (parsedNote.isTransferLeger ? "pindahan" : "raport") as RaportScoreSource,
-      };
-    });
-  }, [data, activeSiswa, filteredMapels]);
+  function toggleInputRow(siswa: RaportSiswaItem) {
+    setSelectedSiswaId(siswa.id);
+    setExpandedInputSiswaId((prev) => (prev === siswa.id ? null : siswa.id));
+  }
+
+  function toggleRaportPreviewRow(siswa: RaportSiswaItem) {
+    setSelectedSiswaId(siswa.id);
+    setPrintSiswaId(siswa.id);
+    setExpandedRaportSiswaId((prev) => (prev === siswa.id ? null : siswa.id));
+  }
+
+  function openStudentInInputTab(siswaId: string) {
+    setSelectedSiswaId(siswaId);
+    setExpandedInputSiswaId(siswaId);
+    setRaportSubTab("input");
+  }
+
+  function openStudentInRaportTab(siswaId: string) {
+    setSelectedSiswaId(siswaId);
+    setExpandedRaportSiswaId(siswaId);
+    setPrintSiswaId(siswaId);
+    setRaportSubTab("raport");
+  }
 
   const phaseInfo = detectKurikulumMerdekaPhase(activeKelasName, activeSiswa?.jenjang);
-  const programDisplayLabel =
-    activeProgram === "PAKET_C" ? `${phaseInfo.program} · Jurusan ${paketCTrack}` : phaseInfo.program;
-  const kelompokUmumScores = useMemo(
-    () => studentScores.filter((row) => !isPemberdayaanKeterampilanMapel(row.mapel.nama)),
-    [studentScores],
+
+  // Tentukan satu siswa target untuk kontainer .print-only agar cetak tetap bersih & ringan
+  const printTargetSiswa = useMemo(() => {
+    if (!data || raportSubTab !== "raport") return null;
+    const targetId = printSiswaId ?? expandedRaportSiswaId ?? activeSiswa?.id ?? data.siswa[0]?.id ?? null;
+    if (!targetId) return null;
+    return data.siswa.find((s) => s.id === targetId) ?? null;
+  }, [data, raportSubTab, printSiswaId, expandedRaportSiswaId, activeSiswa]);
+
+  const printTargetPreview = useMemo(
+    () => (printTargetSiswa ? buildStudentPreviewData(printTargetSiswa) : null),
+    [printTargetSiswa, buildStudentPreviewData],
   );
-  const kelompokKeterampilanScores = useMemo(
-    () => studentScores.filter((row) => isPemberdayaanKeterampilanMapel(row.mapel.nama)),
-    [studentScores],
-  );
-  const totalSkkRaport = useMemo(
-    () => studentScores.reduce((sum, row) => sum + (row.mapel.skk || 0), 0),
-    [studentScores],
-  );
-  const filledStudentScores = useMemo(
-    () => studentScores.filter((row) => row.nilaiAkhir !== null),
-    [studentScores],
-  );
-  const hasTransferScoresInSemester = useMemo(
-    () => filledStudentScores.some((row) => row.sumberNilai === "pindahan"),
-    [filledStudentScores],
-  );
-  const isAllTransferSemester = useMemo(
-    () => filledStudentScores.length > 0 && filledStudentScores.every((row) => row.sumberNilai === "pindahan"),
-    [filledStudentScores],
-  );
+
+  // Helper pembaruan draf per siswa pada panel collapse Tab Input
+  function updateGradeField(siswa: RaportSiswaItem, mapelId: string, field: keyof InlineGradeCell, value: string) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      inlineGrades: {
+        ...prev.inlineGrades,
+        [mapelId]: {
+          ...(prev.inlineGrades[mapelId] ?? { mandiri: "", simulasi: "", catatan: "" }),
+          [field]: value,
+        },
+      },
+    }));
+  }
+
+  function updateAttendanceField(siswa: RaportSiswaItem, field: "sakit" | "izin" | "alpa", rawValue: string) {
+    const trimmed = rawValue.trim();
+    const parsed = trimmed === "" ? null : Math.max(0, Math.min(366, Math.round(Number(trimmed))));
+    if (trimmed !== "" && !Number.isFinite(parsed)) return;
+    updateStudentDraft(siswa, (prev) => {
+      const current = prev.raportExtra.ketidakhadiran ?? { sakit: null, izin: null, alpa: null };
+      const nextAttendance: RaportAttendanceOverride = { ...current, [field]: parsed };
+      const hasAny = nextAttendance.sakit !== null || nextAttendance.izin !== null || nextAttendance.alpa !== null;
+      return {
+        ...prev,
+        raportExtra: {
+          ...prev.raportExtra,
+          ketidakhadiran: hasAny ? nextAttendance : undefined,
+        },
+      };
+    });
+  }
+
+  function resetAttendanceToAuto(siswa: RaportSiswaItem) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        ketidakhadiran: undefined,
+      },
+    }));
+  }
+
+  function addP5ItemForStudent(siswa: RaportSiswaItem) {
+    updateStudentDraft(siswa, (prev) => {
+      const usedKeys = new Set(prev.raportExtra.p5.items.map((item) => item.dimensi));
+      const nextDim = P5_DIMENSION_OPTIONS.find((d) => !usedKeys.has(d.key)) ?? P5_DIMENSION_OPTIONS[0];
+      const newItem: RaportP5Item = {
+        id: `p5-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        dimensi: nextDim.key,
+        judulProjek: prev.raportExtra.p5.judulTemaUtama,
+        tingkatCapaian: "BSH",
+        deskripsi: buildP5DimensionNarrative({
+          dimensi: nextDim.key,
+          judulProjek: prev.raportExtra.p5.judulTemaUtama,
+          tingkatCapaian: "BSH",
+        }),
+      };
+      return {
+        ...prev,
+        raportExtra: {
+          ...prev.raportExtra,
+          p5: { ...prev.raportExtra.p5, items: [...prev.raportExtra.p5.items, newItem] },
+        },
+      };
+    });
+  }
+
+  function updateP5ItemForStudent(
+    siswa: RaportSiswaItem,
+    id: string,
+    patch: Partial<RaportP5Item>,
+    regenerateNarrative = false,
+  ) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        p5: {
+          ...prev.raportExtra.p5,
+          items: prev.raportExtra.p5.items.map((item) => {
+            if (item.id !== id) return item;
+            const next = { ...item, ...patch };
+            if (regenerateNarrative) {
+              next.deskripsi = buildP5DimensionNarrative({
+                dimensi: next.dimensi,
+                judulProjek: next.judulProjek || prev.raportExtra.p5.judulTemaUtama,
+                tingkatCapaian: next.tingkatCapaian,
+              });
+            }
+            return next;
+          }),
+        },
+      },
+    }));
+  }
+
+  function removeP5ItemForStudent(siswa: RaportSiswaItem, id: string) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        p5: {
+          ...prev.raportExtra.p5,
+          items: prev.raportExtra.p5.items.filter((item) => item.id !== id),
+        },
+      },
+    }));
+  }
+
+  function regenerateP5ProcessNoteForStudent(siswa: RaportSiswaItem) {
+    updateStudentDraft(siswa, (prev) => {
+      const overall = computeOverallP5Level(prev.raportExtra.p5.items.map((item) => item.tingkatCapaian));
+      const generated = buildP5ProcessNote({
+        tingkatKeseluruhan: overall,
+        judulProjek: prev.raportExtra.p5.judulTemaUtama || prev.raportExtra.p5.items[0]?.judulProjek,
+      });
+      return {
+        ...prev,
+        raportExtra: {
+          ...prev.raportExtra,
+          p5: { ...prev.raportExtra.p5, catatanProses: generated },
+        },
+      };
+    });
+  }
+
+  function addEkskulItemForStudent(siswa: RaportSiswaItem) {
+    updateStudentDraft(siswa, (prev) => {
+      const newItem: RaportEkskulItem = {
+        id: `eks-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kegiatan: "",
+        predikat: "Baik",
+        keterangan: "",
+      };
+      return {
+        ...prev,
+        raportExtra: {
+          ...prev.raportExtra,
+          ekstrakurikuler: [...prev.raportExtra.ekstrakurikuler, newItem],
+        },
+      };
+    });
+  }
+
+  function updateEkskulItemForStudent(
+    siswa: RaportSiswaItem,
+    id: string,
+    patch: Partial<RaportEkskulItem>,
+    regenerateNote = false,
+  ) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        ekstrakurikuler: prev.raportExtra.ekstrakurikuler.map((item) => {
+          if (item.id !== id) return item;
+          const next = { ...item, ...patch };
+          if (regenerateNote) {
+            next.keterangan = buildEkskulDescription({
+              kegiatan: next.kegiatan,
+              predikat: next.predikat,
+            });
+          }
+          return next;
+        }),
+      },
+    }));
+  }
+
+  function removeEkskulItemForStudent(siswa: RaportSiswaItem, id: string) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        ekstrakurikuler: prev.raportExtra.ekstrakurikuler.filter((item) => item.id !== id),
+      },
+    }));
+  }
+
+  function addPrestasiItemForStudent(siswa: RaportSiswaItem) {
+    updateStudentDraft(siswa, (prev) => {
+      const newItem: RaportPrestasiItem = {
+        id: `prs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        jenis: "",
+        keterangan: "",
+      };
+      return {
+        ...prev,
+        raportExtra: {
+          ...prev.raportExtra,
+          prestasi: [...prev.raportExtra.prestasi, newItem],
+        },
+      };
+    });
+  }
+
+  function updatePrestasiItemForStudent(siswa: RaportSiswaItem, id: string, patch: Partial<RaportPrestasiItem>) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        prestasi: prev.raportExtra.prestasi.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      },
+    }));
+  }
+
+  function removePrestasiItemForStudent(siswa: RaportSiswaItem, id: string) {
+    updateStudentDraft(siswa, (prev) => ({
+      ...prev,
+      raportExtra: {
+        ...prev.raportExtra,
+        prestasi: prev.raportExtra.prestasi.filter((item) => item.id !== id),
+      },
+    }));
+  }
 
   return (
     <section className="dashboard-glass space-y-6 rounded-2xl p-6">
@@ -1766,89 +2104,99 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         <DashboardHero
           eyebrow="Evaluasi & Rapor Kesetaraan · Kurikulum Merdeka"
           title="E-Raport & Leger Semester"
-          description="Kelola input nilai, laporan hasil belajar E-Raport Kurikulum Merdeka Pendidikan Kesetaraan, serta leger nilai per semester siap cetak."
+          description="Kelola input nilai per warga belajar, simpan draf atau tandai siap cetak, serta pratinjau dan cetak E-Raport maupun Leger semester dalam satu alur terpadu."
           action={
             raportSubTab === "input" ? (
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={busy || !kelasId || !tahunId}
+                  disabled={busy || !effectiveKelasId || !effectiveTahunId}
                   onClick={() => void syncGradesFromTasksAndCbt()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
                 >
                   <CheckCircle2 size={15} />
-                  {busy ? "Menyinkronkan..." : "Sinkron Nilai Tugas & CBT"}
+                  {busy && !savingStudentId ? "Menyinkronkan..." : "Sinkron Nilai Tugas & CBT"}
                 </button>
-                {gradesLocked ? (
-                  <button
-                    type="button"
-                    disabled={!activeSiswa}
-                    onClick={() => setRaportSubTab("raport")}
-                    className="dashboard-hero-action"
-                  >
-                    <Printer size={16} />
-                    Review Raport →
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy || !activeSiswa}
-                    onClick={() => void saveInlineGrades(true)}
-                    className="dashboard-hero-action"
-                  >
-                    <Printer size={16} />
-                    Simpan &amp; Review Raport →
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={!data?.siswa.length}
+                  onClick={() => setRaportSubTab("raport")}
+                  className="dashboard-hero-action"
+                >
+                  <Printer size={16} />
+                  Tab Raport Digital →
+                </button>
               </div>
             ) : raportSubTab === "raport" ? (
               <div className="flex flex-wrap gap-2">
-                {(!isAllTransferSemester || isRaportPublished) && (
-                  <button
-                    type="button"
-                    disabled={busy || !activeSiswa || !tahunId}
-                    onClick={() => void togglePublishRaport(!isRaportPublished, false)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
-                      isRaportPublished ? "bg-amber-600 hover:bg-amber-500" : "bg-emerald-600 hover:bg-emerald-500"
-                    }`}
-                  >
-                    <CheckCircle2 size={15} />
-                    {isRaportPublished ? "Tarik Terbitan Raport" : "Terbitkan Raport Digital"}
-                  </button>
-                )}
-                <button type="button" onClick={() => window.print()} disabled={!activeSiswa} className="dashboard-hero-action">
+                <button
+                  type="button"
+                  disabled={busy || !effectiveTahunId || !effectiveKelasId || !data?.siswa.length}
+                  onClick={() => void togglePublishRaport(true, true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  <CheckCircle2 size={15} />
+                  Terbitkan 1 Kelas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (printTargetSiswa) handlePrintStudent(printTargetSiswa.id);
+                  }}
+                  disabled={!printTargetSiswa}
+                  className="dashboard-hero-action"
+                >
                   <Printer size={16} />
-                  {isAllTransferSemester ? "Cetak / PDF Rekap Pindahan" : "Cetak / PDF E-Raport"}
+                  Cetak / PDF E-Raport
                 </button>
               </div>
             ) : undefined
           }
         />
 
-        <div className={`flex flex-wrap gap-2 rounded-2xl p-1.5 ${panelClass(isDark)}`}>
-          {([
-            { id: "input" as const, label: "Input Nilai" },
-            { id: "raport" as const, label: "Raport Digital" },
-            { id: "leger" as const, label: "Leger Raport" },
-          ]).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-pressed={raportSubTab === tab.id}
-              onClick={() => setRaportSubTab(tab.id)}
-              className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                raportSubTab === tab.id
-                  ? isDark
-                    ? "bg-amber-400 text-slate-950"
-                    : "bg-sky-700 text-white shadow-xs"
-                  : isDark
-                    ? "text-slate-300 hover:bg-slate-800"
-                    : "text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl p-1.5 ${panelClass(isDark)}`}>
+          <div className="flex flex-wrap gap-2">
+            {([
+              { id: "input" as const, label: "Input Nilai" },
+              { id: "raport" as const, label: "Raport Digital" },
+              { id: "leger" as const, label: "Leger Raport" },
+            ]).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={raportSubTab === tab.id}
+                onClick={() => setRaportSubTab(tab.id)}
+                className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                  raportSubTab === tab.id
+                    ? isDark
+                      ? "bg-amber-400 text-slate-950"
+                      : "bg-sky-700 text-white shadow-xs"
+                    : isDark
+                      ? "text-slate-300 hover:bg-slate-800"
+                      : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {data && (raportSubTab === "input" || raportSubTab === "raport") && (
+            <div className="flex flex-wrap items-center gap-2 px-2 text-[11px] font-bold">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-emerald-800">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Siap Cetak: {classWorkflowStats.readyCount}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-amber-900">
+                <span className="h-2 w-2 rounded-full bg-amber-400" />
+                Simpan Draf: {classWorkflowStats.draftCount}
+              </span>
+              {classWorkflowStats.dirtyCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-sky-900">
+                  {classWorkflowStats.dirtyCount} draf lokal belum disimpan
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">{error}</p>}
@@ -1908,17 +2256,28 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             </label>
             <label className="block text-xs font-bold">
               Kelas / Rombel
-              <select value={kelasId} onChange={(e) => setKelasId(e.target.value)} className={inputClass(isDark)}>
+              <select value={effectiveKelasId} onChange={(e) => setKelasId(e.target.value)} className={inputClass(isDark)}>
                 {data?.kelasList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
               </select>
             </label>
             {(raportSubTab === "input" || raportSubTab === "raport") && (
-            <label className="block text-xs font-bold">
-              Pilih Warga Belajar
-              <select value={activeSiswa?.id ?? ""} onChange={(e) => setSelectedSiswaId(e.target.value)} className={inputClass(isDark)}>
-                {data?.siswa.map((s) => <option key={s.id} value={s.id}>{s.nama} ({s.nisn})</option>)}
-              </select>
-            </label>
+              <label className="block text-xs font-bold">
+                Cari Warga Belajar
+                <div className="relative mt-1">
+                  <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Nama atau NISN..."
+                    className={
+                      isDark
+                        ? "w-full rounded-xl border border-slate-700 bg-slate-950/75 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-400"
+                        : "glass-input w-full rounded-xl py-2.5 pr-3 pl-9 text-sm text-slate-900"
+                    }
+                  />
+                </div>
+              </label>
             )}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/60 pt-3 text-xs">
@@ -1963,720 +2322,1029 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           </div>
         </div>
 
-        {raportSubTab === "raport" && activeSiswa && (
-          <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 ${panelClass(isDark)}`}>
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <span className="font-bold">Status Akses Siswa (Raport Digital):</span>
-              {isAllTransferSemester && !isRaportPublished ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
-                  Semester Leger Pindahan — Arsip Internal (Tidak Diterbitkan sebagai Rapor Asli)
-                </span>
-              ) : (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold ${
-                    isRaportPublished
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-900"
-                  }`}
-                >
-                  {isRaportPublished ? "Sudah Diterbitkan ke Siswa" : "Belum Diterbitkan (Disembunyikan dari Siswa)"}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isAllTransferSemester && (
-                <button
-                  type="button"
-                  disabled={busy || !tahunId}
-                  onClick={() => void switchSemesterSourceMode("raport")}
-                  className="rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-extrabold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
-                >
-                  Ubah ke Rapor Reguler
-                </button>
-              )}
-              {(!isAllTransferSemester || isRaportPublished) && (
-                <button
-                  type="button"
-                  disabled={busy || !tahunId}
-                  onClick={() => void togglePublishRaport(!isRaportPublished, false)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-extrabold text-white transition disabled:opacity-50 ${
-                    isRaportPublished ? "bg-amber-600 hover:bg-amber-500" : "bg-emerald-600 hover:bg-emerald-500"
-                  }`}
-                >
-                  {isRaportPublished ? "Tarik Terbitan Siswa Ini" : "Terbitkan Raport Siswa Ini"}
-                </button>
-              )}
-              {!isAllTransferSemester && (
-                <button
-                  type="button"
-                  disabled={busy || !tahunId || !kelasId}
-                  onClick={() => void togglePublishRaport(true, true)}
-                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
-                >
-                  Terbitkan 1 Kelas
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setRaportSubTab("input")}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                ← Edit Nilai
-              </button>
-            </div>
-          </div>
-        )}
-
-        {raportSubTab === "input" && (loading && !data ? (
-          <CardGridSkeleton count={2} columns={2} />
-        ) : !activeSiswa ? (
-          <EmptyState title="Belum ada warga belajar di kelas terpilih" description="Pastikan kelas memiliki warga belajar aktif melalui menu Penempatan / Kenaikan Kelas." />
-        ) : (
-          <div className="space-y-5">
-            <div className={`rounded-2xl p-5 ${panelClass(isDark)}`}>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        {/* ============================================================
+            TAB INPUT: TABEL DAFTAR SISWA + INLINE COLLAPSE FORM INPUT
+            ============================================================ */}
+        {raportSubTab === "input" &&
+          (loading && !data ? (
+            <CardGridSkeleton count={2} columns={2} />
+          ) : !data || data.siswa.length === 0 ? (
+            <EmptyState
+              title="Belum ada warga belajar di kelas terpilih"
+              description="Pastikan kelas memiliki warga belajar aktif melalui menu Penempatan / Kenaikan Kelas."
+            />
+          ) : (
+            <div className={`overflow-hidden rounded-2xl ${panelClass(isDark)}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 px-5 py-3.5">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="flex items-center gap-2 text-sm font-extrabold">
-                      <Award size={17} className="text-sky-600" />
-                      Input Nilai Langsung Per Mata Pelajaran — {activeSiswa.nama}
-                    </h3>
-                    {gradesLocked ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-600">
-                        <Lock size={11} /> Tersimpan · Terkunci
-                      </span>
-                    ) : hasSavedGrades ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
-                        <Pencil size={11} /> Mode Edit
-                      </span>
-                    ) : null}
-                  </div>
+                  <h3 className="flex items-center gap-2 text-sm font-extrabold">
+                    <Award size={17} className="text-sky-600" />
+                    Daftar Warga Belajar — Input Rapor ({filteredSiswaList.length} siswa)
+                  </h3>
                   <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                    Isi nilai Mandiri &amp; Simulasi/CBT langsung pada tabel di bawah. Jika kolom Deskripsi dikosongkan, narasi Capaian Kompetensi Kurikulum Merdeka terisi otomatis.
+                    Klik tombol <strong>Input Rapor</strong> di sebelah kanan tiap baris untuk membuka form input tepat di bawah siswa terkait.
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {gradesLocked ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setGradesLocked(false)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-extrabold text-indigo-900 hover:bg-indigo-100"
-                      >
-                        <Pencil size={13} /> Edit Nilai
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRaportSubTab("raport")}
-                        className="master-primary px-4 py-2 text-xs"
-                      >
-                        Review Raport Cetak →
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {hasSavedGrades && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={cancelGradesEdit}
-                          className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          Batal
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void saveInlineGrades(false)}
-                        className="rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-extrabold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
-                      >
-                        {busy ? "Menyimpan..." : "Simpan Semua Nilai"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void saveInlineGrades(true)}
-                        className="master-primary px-4 py-2 text-xs disabled:opacity-50"
-                      >
-                        {busy ? "Menyimpan..." : "Simpan & Review Raport Cetak →"}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="mb-4 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs leading-relaxed text-sky-950">
-                <p className="font-extrabold text-sky-900">
-                  Dasar Regulasi Narasi Capaian Kompetensi E-Raport:
-                </p>
-                <p className="mt-1">
-                  Format dan narasi otomatis Capaian Kompetensi disusun mengacu pada{" "}
-                  <strong>Permendikbudristek No. 21 Tahun 2022</strong> (Standar Penilaian Pendidikan),{" "}
-                  <strong>Permendikbudristek No. 12 Tahun 2024</strong> (Kurikulum Pendidikan Kesetaraan), serta{" "}
-                  <strong>Panduan Pembelajaran dan Asesmen (PPA) BSKAP Kemendikbudristek</strong> berbasis KKTP. Tutor/Wali Kelas tetap dapat menyesuaikan deskripsi tiap mata pelajaran sesuai kondisi warga belajar.
-                </p>
+                <span className={`text-xs font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                  Kelas {activeKelasName} · {activeTahunObj ? `${activeTahunObj.nama} (${activeTahunObj.semester})` : "-"}
+                </span>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[780px] border-collapse border border-slate-300 text-left text-xs">
+                <table className="w-full min-w-[740px] border-collapse text-left text-xs">
                   <thead>
-                    <tr className={isDark ? "bg-slate-800 text-slate-200" : "bg-slate-100 font-extrabold text-slate-900"}>
-                      <th className="w-10 border border-slate-300 px-2 py-2 text-center">No</th>
-                      <th className="w-56 border border-slate-300 px-3 py-2">Mata Pelajaran</th>
-                      <th className="w-14 border border-slate-300 px-2 py-2 text-center">SKK</th>
-                      <th className="w-24 border border-slate-300 px-2 py-2 text-center">Mandiri</th>
-                      <th className="w-24 border border-slate-300 px-2 py-2 text-center">Simulasi/CBT</th>
-                      <th className="w-20 border border-slate-300 px-2 py-2 text-center">Nilai Akhir</th>
-                      <th className="border border-slate-300 px-3 py-2">Capaian Kompetensi (Opsional)</th>
+                    <tr className={isDark ? "border-b border-slate-700 bg-slate-800/80 text-slate-200" : "border-b border-slate-200 bg-slate-50 font-extrabold text-slate-800"}>
+                      <th className="w-12 px-4 py-3 text-center">No</th>
+                      <th className="px-4 py-3">Nama Warga Belajar / NISN</th>
+                      <th className="w-36 px-3 py-3 text-center">Nilai Terisi</th>
+                      <th className="w-40 px-3 py-3 text-center">Kehadiran (S/I/A)</th>
+                      <th className="w-36 px-3 py-3 text-center">Status Rapor</th>
+                      <th className="w-44 px-4 py-3 text-right">Aksi</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {[
-                      {
-                        label: "A. Kelompok Mata Pelajaran Umum",
-                        rows: kelompokUmumScores.length > 0 ? kelompokUmumScores : studentScores,
-                      },
-                      ...(kelompokKeterampilanScores.length > 0
-                        ? [{ label: "B. Kelompok Pemberdayaan dan Keterampilan (Integrasi P5)", rows: kelompokKeterampilanScores }]
-                        : []),
-                    ].map((section) => (
-                      <Fragment key={section.label}>
-                        <tr className={isDark ? "bg-slate-800/70 font-bold text-slate-200" : "bg-slate-50 font-bold text-slate-900"}>
-                          <td colSpan={7} className="border border-slate-300 px-3 py-1.5 text-[11px] uppercase tracking-wide">
-                            {section.label}
-                          </td>
-                        </tr>
-                        {section.rows.map((row, idx) => {
-                          const cell = inlineGrades[row.mapel.id] ?? { mandiri: "", simulasi: "", catatan: "" };
-                          const mNum = cell.mandiri.trim() !== "" ? Number(cell.mandiri) : null;
-                          const sNum = cell.simulasi.trim() !== "" ? Number(cell.simulasi) : null;
-                          const liveAkhir =
-                            mNum !== null && sNum !== null && Number.isFinite(mNum) && Number.isFinite(sNum)
-                              ? Math.round(((mNum + sNum) / 2) * 10) / 10
-                              : mNum !== null && Number.isFinite(mNum)
-                                ? mNum
-                                : sNum !== null && Number.isFinite(sNum)
-                                  ? sNum
-                                  : null;
-                          return (
-                            <tr key={row.mapel.id}>
-                              <td className="border border-slate-300 px-2 py-1.5 text-center tabular-nums">{idx + 1}</td>
-                              <td className="border border-slate-300 px-3 py-1.5 font-semibold">
-                                {row.mapel.nama}
-                                <span className="ml-1.5 text-[10px] font-normal text-slate-500">(KKM {row.mapel.kkm})</span>
+                  <tbody className={isDark ? "divide-y divide-slate-800" : "divide-y divide-slate-200/80"}>
+                    {filteredSiswaList.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                          Tidak ada warga belajar yang cocok dengan pencarian &ldquo;{studentSearch}&rdquo;.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredSiswaList.map((siswa, idx) => {
+                        const summary = studentRowSummaries.get(siswa.id);
+                        const isExpanded = expandedInputSiswaId === siswa.id;
+                        const isReady = summary?.workflowStatus === "SIAP_CETAK";
+                        const isDirty = Boolean(summary?.dirty);
+                        const isSavingThis = savingStudentId === siswa.id;
+
+                        return (
+                          <Fragment key={siswa.id}>
+                            <tr
+                              className={`transition ${
+                                isExpanded
+                                  ? isDark
+                                    ? "bg-sky-950/45"
+                                    : "bg-sky-50/90"
+                                  : isDark
+                                    ? "hover:bg-slate-800/40"
+                                    : "hover:bg-slate-50/90"
+                              }`}
+                            >
+                              <td className="px-4 py-3 text-center font-bold tabular-nums">{idx + 1}</td>
+                              <td className="px-4 py-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-bold">{siswa.nama}</span>
+                                  {isDirty && (
+                                    <span className="rounded-md border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-900">
+                                      Draf lokal
+                                    </span>
+                                  )}
+                                </div>
+                                <p className={`mt-0.5 font-mono text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                                  NISN: {siswa.nisn || "-"}
+                                </p>
                               </td>
-                              <td className="border border-slate-300 px-2 py-1.5 text-center tabular-nums">{row.mapel.skk}</td>
-                              <td className="border border-slate-300 px-1.5 py-1 text-center">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={100}
-                                  disabled={gradesLocked}
-                                  aria-label={`Nilai Mandiri ${row.mapel.nama}`}
-                                  value={cell.mandiri}
-                                  onChange={(e) => updateInlineGrade(row.mapel.id, "mandiri", e.target.value)}
-                                  placeholder="-"
-                                  className={
-                                    gradesLocked
-                                      ? "w-16 cursor-not-allowed rounded-lg border border-slate-300 bg-slate-200 px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-600"
-                                      : "w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
-                                  }
-                                />
+                              <td className="px-3 py-3 text-center tabular-nums">
+                                <span className="font-extrabold">{summary?.filledCount ?? 0}</span>
+                                <span className={isDark ? "text-slate-400" : "text-slate-500"}>
+                                  {" "}
+                                  / {summary?.totalMapel ?? filteredMapels.length} mapel
+                                </span>
                               </td>
-                              <td className="border border-slate-300 px-1.5 py-1 text-center">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={100}
-                                  disabled={gradesLocked}
-                                  aria-label={`Nilai Simulasi ${row.mapel.nama}`}
-                                  value={cell.simulasi}
-                                  onChange={(e) => updateInlineGrade(row.mapel.id, "simulasi", e.target.value)}
-                                  placeholder="-"
-                                  className={
-                                    gradesLocked
-                                      ? "w-16 cursor-not-allowed rounded-lg border border-slate-300 bg-slate-200 px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-600"
-                                      : "w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
-                                  }
-                                />
+                              <td className="px-3 py-3 text-center font-mono text-[11px] tabular-nums">
+                                S:{summary?.attendance.sakit ?? 0} · I:{summary?.attendance.izin ?? 0} · A:{summary?.attendance.alpa ?? 0}
                               </td>
-                              <td className="border border-slate-300 px-2 py-1.5 text-center text-sm font-extrabold tabular-nums text-sky-800">
-                                {liveAkhir !== null ? liveAkhir : "-"}
+                              <td className="px-3 py-3 text-center">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                                    isReady
+                                      ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
+                                      : "border border-amber-300 bg-amber-100 text-amber-950"
+                                  }`}
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${isReady ? "bg-emerald-600" : "bg-amber-500"}`} />
+                                  {isReady ? "Siap Cetak" : "Simpan Draf"}
+                                </span>
                               </td>
-                              <td className="border border-slate-300 px-2 py-1">
-                                <input
-                                  type="text"
-                                  disabled={gradesLocked}
-                                  aria-label={`Deskripsi ${row.mapel.nama}`}
-                                  value={cell.catatan}
-                                  onChange={(e) => updateInlineGrade(row.mapel.id, "catatan", e.target.value)}
-                                  placeholder="Kosongkan untuk narasi KKTP otomatis..."
-                                  className={
-                                    gradesLocked
-                                      ? "w-full cursor-not-allowed rounded-lg border border-slate-300 bg-slate-200 px-2.5 py-1 text-xs text-slate-600"
-                                      : "w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800 focus:border-sky-600 focus:outline-none"
-                                  }
-                                />
+                              <td className="px-4 py-3 text-right">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  onClick={() => toggleInputRow(siswa)}
+                                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                                    isExpanded
+                                      ? "border border-sky-600 bg-sky-700 text-white shadow-xs hover:bg-sky-600"
+                                      : isDark
+                                        ? "border border-sky-400/50 bg-sky-900/50 text-sky-100 hover:bg-sky-800/70"
+                                        : "border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
+                                  }`}
+                                >
+                                  <Pencil size={13} />
+                                  {isExpanded ? "Tutup Form" : "Input Rapor"}
+                                  {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                </button>
                               </td>
                             </tr>
-                          );
-                        })}
-                      </Fragment>
-                    ))}
+
+                            {isExpanded && (() => {
+                              const draft = getStudentDraft(siswa);
+                              const effectiveAttendance = getEffectiveAttendance(siswa.id, draft);
+                              const autoRecap = data.attendanceRecap?.[siswa.id] ?? { sakit: 0, izin: 0, alpa: 0, hadir: 0 };
+                              const umumMapels = filteredMapels.filter((m) => !isPemberdayaanKeterampilanMapel(m.nama));
+                              const keterampilanMapels = filteredMapels.filter((m) => isPemberdayaanKeterampilanMapel(m.nama));
+
+                              return (
+                                <tr className={isDark ? "bg-slate-950/70" : "bg-slate-50/90"}>
+                                  <td colSpan={6} className="border-t border-sky-200/80 p-4 sm:p-5">
+                                    <div className="space-y-5">
+                                      {/* Header Panel Collapse Input Rapor */}
+                                      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${isDark ? "border-slate-700 bg-slate-900/90" : "border-sky-200 bg-white"}`}>
+                                        <div>
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <h4 className="text-sm font-extrabold">
+                                              Form Input Rapor — {siswa.nama}
+                                            </h4>
+                                            <span
+                                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                                                draft.workflowStatus === "SIAP_CETAK"
+                                                  ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
+                                                  : "border border-amber-300 bg-amber-100 text-amber-950"
+                                              }`}
+                                            >
+                                              {draft.workflowStatus === "SIAP_CETAK" ? "Status: Siap Cetak" : "Status: Simpan Draf"}
+                                            </span>
+                                            {draft.dirty && (
+                                              <span className="rounded-full border border-sky-300 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-900">
+                                                Perubahan belum disimpan ke server
+                                              </span>
+                                            )}
+                                          </div>
+                                          <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                                            Draf input tersimpan otomatis per siswa saat pindah baris atau pindah tab. Gunakan tombol <strong>Simpan Draf</strong> (sedang dikerjakan) atau <strong>Siap Cetak</strong> (selesai).
+                                          </p>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          {draft.dirty && (
+                                            <button
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() => clearStudentLocalDraft(siswa.id)}
+                                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                            >
+                                              Reset Perubahan
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => void saveStudentRaport(siswa, "DRAFT")}
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/70 bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-xs transition hover:bg-amber-300 disabled:opacity-50"
+                                          >
+                                            <Save size={14} />
+                                            {isSavingThis ? "Menyimpan..." : "Simpan Draf"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => void saveStudentRaport(siswa, "SIAP_CETAK")}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
+                                          >
+                                            <CheckCircle2 size={14} />
+                                            {isSavingThis ? "Menyimpan..." : "Siap Cetak"}
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {/* Dasar Regulasi */}
+                                      <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs leading-relaxed text-sky-950">
+                                        <p className="font-extrabold text-sky-900">
+                                          Dasar Regulasi Narasi Capaian Kompetensi E-Raport:
+                                        </p>
+                                        <p className="mt-1">
+                                          Format dan narasi otomatis Capaian Kompetensi disusun mengacu pada{" "}
+                                          <strong>Permendikbudristek No. 21 Tahun 2022</strong> (Standar Penilaian Pendidikan),{" "}
+                                          <strong>Permendikbudristek No. 12 Tahun 2024</strong> (Kurikulum Pendidikan Kesetaraan), serta{" "}
+                                          <strong>Panduan Pembelajaran dan Asesmen (PPA) BSKAP Kemendikbudristek</strong> berbasis KKTP. Jika kolom Deskripsi dikosongkan, narasi otomatis terisi saat pratinjau &amp; cetak.
+                                        </p>
+                                      </div>
+
+                                      {/* Tabel Input Nilai Per Mapel */}
+                                      <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white/95">
+                                        <table className="w-full min-w-[760px] border-collapse text-left text-xs text-slate-900">
+                                          <thead>
+                                            <tr className="bg-slate-100 font-extrabold text-slate-900">
+                                              <th className="w-10 border border-slate-300 px-2 py-2 text-center">No</th>
+                                              <th className="w-56 border border-slate-300 px-3 py-2">Mata Pelajaran</th>
+                                              <th className="w-14 border border-slate-300 px-2 py-2 text-center">SKK</th>
+                                              <th className="w-24 border border-slate-300 px-2 py-2 text-center">Mandiri</th>
+                                              <th className="w-24 border border-slate-300 px-2 py-2 text-center">Simulasi/CBT</th>
+                                              <th className="w-20 border border-slate-300 px-2 py-2 text-center">Nilai Akhir</th>
+                                              <th className="border border-slate-300 px-3 py-2">Capaian Kompetensi (Opsional)</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {[
+                                              {
+                                                label: "A. Kelompok Mata Pelajaran Umum",
+                                                rows: umumMapels.length > 0 ? umumMapels : filteredMapels,
+                                              },
+                                              ...(keterampilanMapels.length > 0
+                                                ? [{ label: "B. Kelompok Pemberdayaan dan Keterampilan (Integrasi P5)", rows: keterampilanMapels }]
+                                                : []),
+                                            ].map((section) => (
+                                              <Fragment key={section.label}>
+                                                <tr className="bg-slate-50 font-bold text-slate-900">
+                                                  <td colSpan={7} className="border border-slate-300 px-3 py-1.5 text-[11px] uppercase tracking-wide">
+                                                    {section.label}
+                                                  </td>
+                                                </tr>
+                                                {section.rows.map((mapel, mapelIdx) => {
+                                                  const cell = draft.inlineGrades[mapel.id] ?? { mandiri: "", simulasi: "", catatan: "" };
+                                                  const { nilaiAkhir: liveAkhir } = computeLiveFinalScore(cell);
+                                                  return (
+                                                    <tr key={mapel.id}>
+                                                      <td className="border border-slate-300 px-2 py-1.5 text-center tabular-nums">{mapelIdx + 1}</td>
+                                                      <td className="border border-slate-300 px-3 py-1.5 font-semibold">
+                                                        {mapel.nama}
+                                                        <span className="ml-1.5 text-[10px] font-normal text-slate-500">(KKM {mapel.kkm})</span>
+                                                      </td>
+                                                      <td className="border border-slate-300 px-2 py-1.5 text-center tabular-nums">{mapel.skk}</td>
+                                                      <td className="border border-slate-300 px-1.5 py-1 text-center">
+                                                        <input
+                                                          type="number"
+                                                          min={0}
+                                                          max={100}
+                                                          aria-label={`Nilai Mandiri ${mapel.nama} ${siswa.nama}`}
+                                                          value={cell.mandiri}
+                                                          onChange={(e) => updateGradeField(siswa, mapel.id, "mandiri", e.target.value)}
+                                                          placeholder="-"
+                                                          className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+                                                        />
+                                                      </td>
+                                                      <td className="border border-slate-300 px-1.5 py-1 text-center">
+                                                        <input
+                                                          type="number"
+                                                          min={0}
+                                                          max={100}
+                                                          aria-label={`Nilai Simulasi ${mapel.nama} ${siswa.nama}`}
+                                                          value={cell.simulasi}
+                                                          onChange={(e) => updateGradeField(siswa, mapel.id, "simulasi", e.target.value)}
+                                                          placeholder="-"
+                                                          className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-900 focus:border-sky-600 focus:outline-none"
+                                                        />
+                                                      </td>
+                                                      <td className="border border-slate-300 px-2 py-1.5 text-center text-sm font-extrabold tabular-nums text-sky-800">
+                                                        {liveAkhir !== null ? liveAkhir : "-"}
+                                                      </td>
+                                                      <td className="border border-slate-300 px-2 py-1">
+                                                        <input
+                                                          type="text"
+                                                          aria-label={`Deskripsi ${mapel.nama} ${siswa.nama}`}
+                                                          value={cell.catatan}
+                                                          onChange={(e) => updateGradeField(siswa, mapel.id, "catatan", e.target.value)}
+                                                          placeholder="Kosongkan untuk narasi KKTP otomatis..."
+                                                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800 focus:border-sky-600 focus:outline-none"
+                                                        />
+                                                      </td>
+                                                    </tr>
+                                                  );
+                                                })}
+                                              </Fragment>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+
+                                      {/* Info Pemisahan Biodata */}
+                                      <div className={`rounded-xl border px-4 py-2.5 text-xs ${isDark ? "border-sky-500/30 bg-sky-950/30 text-sky-200" : "border-sky-200 bg-sky-50/80 text-sky-900"}`}>
+                                        <strong>Biodata Lengkap, Pas Foto &amp; Riwayat Mutasi</strong> dikelola di <strong>Data Siswa → tombol Biodata</strong>.
+                                      </div>
+
+                                      {/* Capaian Projek / Karakter (P5) */}
+                                      <div className={`space-y-4 rounded-xl border p-4 ${isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white"}`}>
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div>
+                                            <h5 className="flex items-center gap-2 text-sm font-extrabold">
+                                              <Sparkles size={16} className="text-amber-500" />
+                                              Capaian Projek / Karakter (P5 / Pemberdayaan &amp; Keterampilan)
+                                            </h5>
+                                            <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                                              Pilih Dimensi/Elemen P5 dan Tingkat Capaian (MB, SB, BSH, SAB) untuk menghasilkan narasi otomatis.
+                                            </p>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => addP5ItemForStudent(siswa)}
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-extrabold text-amber-900 hover:bg-amber-100"
+                                          >
+                                            <Plus size={14} />
+                                            Tambah Dimensi P5
+                                          </button>
+                                        </div>
+
+                                        <label className="block text-xs font-bold">
+                                          Judul / Tema Projek Utama Semester Ini (Opsional)
+                                          <input
+                                            type="text"
+                                            value={draft.raportExtra.p5.judulTemaUtama}
+                                            onChange={(e) =>
+                                              updateStudentDraft(siswa, (prev) => ({
+                                                ...prev,
+                                                raportExtra: {
+                                                  ...prev.raportExtra,
+                                                  p5: { ...prev.raportExtra.p5, judulTemaUtama: e.target.value },
+                                                },
+                                              }))
+                                            }
+                                            placeholder="Contoh: Kewirausahaan Produk Lokal Berkelanjutan / Gaya Hidup Berkelanjutan"
+                                            className={inputClass(isDark)}
+                                          />
+                                        </label>
+
+                                        {draft.raportExtra.p5.items.length === 0 ? (
+                                          <div className={`rounded-xl border border-dashed p-3.5 text-xs ${isDark ? "border-slate-700 text-slate-400" : "border-slate-300 bg-slate-50/70 text-slate-600"}`}>
+                                            Belum ada dimensi projek P5 yang ditambahkan untuk semester ini.
+                                          </div>
+                                        ) : (
+                                          <div className="space-y-3">
+                                            {draft.raportExtra.p5.items.map((item, p5Idx) => (
+                                              <div
+                                                key={item.id}
+                                                className={`space-y-2.5 rounded-xl border p-3.5 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}
+                                              >
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                  <span className="text-xs font-extrabold text-amber-700">Dimensi Projek #{p5Idx + 1}</span>
+                                                  <div className="flex flex-wrap items-center gap-2">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => updateP5ItemForStudent(siswa, item.id, {}, true)}
+                                                      className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                                                    >
+                                                      <RefreshCw size={11} />
+                                                      Generate Narasi Otomatis
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => removeP5ItemForStudent(siswa, item.id)}
+                                                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                                                    >
+                                                      <Trash2 size={11} />
+                                                      Hapus
+                                                    </button>
+                                                  </div>
+                                                </div>
+                                                <div className="grid gap-3 md:grid-cols-3">
+                                                  <label className="block text-xs font-bold">
+                                                    Dimensi / Elemen P5
+                                                    <select
+                                                      value={item.dimensi}
+                                                      onChange={(e) => updateP5ItemForStudent(siswa, item.id, { dimensi: e.target.value }, true)}
+                                                      className={inputClass(isDark)}
+                                                    >
+                                                      {P5_DIMENSION_OPTIONS.map((opt) => (
+                                                        <option key={opt.key} value={opt.key}>
+                                                          {opt.label}
+                                                        </option>
+                                                      ))}
+                                                    </select>
+                                                  </label>
+                                                  <label className="block text-xs font-bold">
+                                                    Judul / Sub-Tema Projek
+                                                    <input
+                                                      type="text"
+                                                      value={item.judulProjek}
+                                                      onChange={(e) => updateP5ItemForStudent(siswa, item.id, { judulProjek: e.target.value })}
+                                                      placeholder={draft.raportExtra.p5.judulTemaUtama || "Judul projek spesifik"}
+                                                      className={inputClass(isDark)}
+                                                    />
+                                                  </label>
+                                                  <label className="block text-xs font-bold">
+                                                    Tingkat Capaian
+                                                    <select
+                                                      value={item.tingkatCapaian}
+                                                      onChange={(e) =>
+                                                        updateP5ItemForStudent(
+                                                          siswa,
+                                                          item.id,
+                                                          { tingkatCapaian: e.target.value as P5AchievementLevel },
+                                                          true,
+                                                        )
+                                                      }
+                                                      className={inputClass(isDark)}
+                                                    >
+                                                      {P5_LEVEL_OPTIONS.map((lvl) => (
+                                                        <option key={lvl.code} value={lvl.code}>
+                                                          {lvl.label}
+                                                        </option>
+                                                      ))}
+                                                    </select>
+                                                  </label>
+                                                </div>
+                                                <label className="block text-xs font-bold">
+                                                  Deskripsi Capaian (Otomatis / Dapat Diedit Manual)
+                                                  <textarea
+                                                    rows={2}
+                                                    value={item.deskripsi}
+                                                    onChange={(e) => updateP5ItemForStudent(siswa, item.id, { deskripsi: e.target.value })}
+                                                    placeholder="Kosongkan untuk mengisi narasi otomatis sesuai dimensi & tingkat capaian..."
+                                                    className={inputClass(isDark)}
+                                                  />
+                                                </label>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        <div className="space-y-1.5">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <label className="text-xs font-bold">Catatan Umum Projek (Catatan Proses)</label>
+                                            <button
+                                              type="button"
+                                              onClick={() => regenerateP5ProcessNoteForStudent(siswa)}
+                                              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                                            >
+                                              <Sparkles size={11} />
+                                              Generate Catatan Proses Otomatis
+                                            </button>
+                                          </div>
+                                          <textarea
+                                            rows={2}
+                                            value={draft.raportExtra.p5.catatanProses}
+                                            onChange={(e) =>
+                                              updateStudentDraft(siswa, (prev) => ({
+                                                ...prev,
+                                                raportExtra: {
+                                                  ...prev.raportExtra,
+                                                  p5: { ...prev.raportExtra.p5, catatanProses: e.target.value },
+                                                },
+                                              }))
+                                            }
+                                            placeholder="Kosongkan untuk template otomatis sesuai predikat keseluruhan dimensi P5..."
+                                            className={inputClass(isDark)}
+                                          />
+                                        </div>
+                                      </div>
+
+                                      {/* Ekstrakurikuler & Prestasi */}
+                                      <div className={`space-y-4 rounded-xl border p-4 ${isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white"}`}>
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <h5 className="flex items-center gap-2 text-sm font-extrabold">
+                                            <Layers size={16} className="text-emerald-600" />
+                                            Kegiatan Ekstrakurikuler / Pengembangan Diri &amp; Prestasi
+                                          </h5>
+                                          <div className="flex flex-wrap gap-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => addEkskulItemForStudent(siswa)}
+                                              className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100"
+                                            >
+                                              <Plus size={14} />
+                                              Tambah Ekskul
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => addPrestasiItemForStudent(siswa)}
+                                              className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-extrabold text-sky-900 hover:bg-sky-100"
+                                            >
+                                              <Plus size={14} />
+                                              Tambah Prestasi
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        <div className="grid gap-4 lg:grid-cols-2">
+                                          <div className="space-y-2.5">
+                                            <p className="text-xs font-extrabold uppercase tracking-wide text-emerald-700">
+                                              1. Ekstrakurikuler / Pengembangan Diri
+                                            </p>
+                                            {draft.raportExtra.ekstrakurikuler.length === 0 ? (
+                                              <p className={`rounded-xl border border-dashed p-3 text-xs ${isDark ? "border-slate-700 text-slate-400" : "border-slate-300 bg-slate-50/70 text-slate-600"}`}>
+                                                Belum ada kegiatan ekstrakurikuler tercatat.
+                                              </p>
+                                            ) : (
+                                              draft.raportExtra.ekstrakurikuler.map((item) => (
+                                                <div
+                                                  key={item.id}
+                                                  className={`space-y-2 rounded-xl border p-3 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}
+                                                >
+                                                  <div className="grid gap-2 sm:grid-cols-3">
+                                                    <input
+                                                      type="text"
+                                                      value={item.kegiatan}
+                                                      onChange={(e) => updateEkskulItemForStudent(siswa, item.id, { kegiatan: e.target.value })}
+                                                      placeholder="Nama kegiatan (misal: Pramuka)"
+                                                      className={`sm:col-span-2 ${inputClass(isDark)}`}
+                                                    />
+                                                    <select
+                                                      value={item.predikat}
+                                                      onChange={(e) => updateEkskulItemForStudent(siswa, item.id, { predikat: e.target.value }, true)}
+                                                      className={inputClass(isDark)}
+                                                    >
+                                                      {EKSKUL_PREDIKAT_OPTIONS.map((pred) => (
+                                                        <option key={pred} value={pred}>
+                                                          {pred}
+                                                        </option>
+                                                      ))}
+                                                    </select>
+                                                  </div>
+                                                  <textarea
+                                                    rows={2}
+                                                    value={item.keterangan}
+                                                    onChange={(e) => updateEkskulItemForStudent(siswa, item.id, { keterangan: e.target.value })}
+                                                    placeholder="Kosongkan untuk deskripsi otomatis berdasarkan predikat..."
+                                                    className={inputClass(isDark)}
+                                                  />
+                                                  <div className="flex justify-end gap-2">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => updateEkskulItemForStudent(siswa, item.id, {}, true)}
+                                                      className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                                                    >
+                                                      <RefreshCw size={11} />
+                                                      Isi Template
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => removeEkskulItemForStudent(siswa, item.id)}
+                                                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                                                    >
+                                                      <Trash2 size={11} />
+                                                      Hapus
+                                                    </button>
+                                                  </div>
+                                                </div>
+                                              ))
+                                            )}
+                                          </div>
+
+                                          <div className="space-y-2.5">
+                                            <p className="text-xs font-extrabold uppercase tracking-wide text-sky-700">
+                                              2. Prestasi yang Diraih
+                                            </p>
+                                            {draft.raportExtra.prestasi.length === 0 ? (
+                                              <p className={`rounded-xl border border-dashed p-3 text-xs ${isDark ? "border-slate-700 text-slate-400" : "border-slate-300 bg-slate-50/70 text-slate-600"}`}>
+                                                Belum ada catatan prestasi.
+                                              </p>
+                                            ) : (
+                                              draft.raportExtra.prestasi.map((item) => (
+                                                <div
+                                                  key={item.id}
+                                                  className={`space-y-2 rounded-xl border p-3 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}
+                                                >
+                                                  <input
+                                                    type="text"
+                                                    value={item.jenis}
+                                                    onChange={(e) => updatePrestasiItemForStudent(siswa, item.id, { jenis: e.target.value })}
+                                                    placeholder="Jenis / Nama Prestasi (misal: Juara 2 Lomba Keterampilan PKBM)"
+                                                    className={inputClass(isDark)}
+                                                  />
+                                                  <input
+                                                    type="text"
+                                                    value={item.keterangan}
+                                                    onChange={(e) => updatePrestasiItemForStudent(siswa, item.id, { keterangan: e.target.value })}
+                                                    placeholder="Keterangan / Tingkat (misal: Tingkat Kabupaten, Tahun 2026)"
+                                                    className={inputClass(isDark)}
+                                                  />
+                                                  <div className="flex justify-end">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => removePrestasiItemForStudent(siswa, item.id)}
+                                                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                                                    >
+                                                      <Trash2 size={11} />
+                                                      Hapus
+                                                    </button>
+                                                  </div>
+                                                </div>
+                                              ))
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      {/* Rekap Ketidakhadiran (Sakit/Izin/Alpa) + Catatan Wali Kelas */}
+                                      <div className="grid gap-4 lg:grid-cols-3">
+                                        <div className={`space-y-3 rounded-xl border p-4 ${isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white"}`}>
+                                          <div className="flex items-center justify-between gap-2">
+                                            <h5 className="text-sm font-extrabold">Rekap Ketidakhadiran</h5>
+                                            {effectiveAttendance.isManual && (
+                                              <button
+                                                type="button"
+                                                onClick={() => resetAttendanceToAuto(siswa)}
+                                                className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                                              >
+                                                <RefreshCw size={11} />
+                                                Gunakan Absensi
+                                              </button>
+                                            )}
+                                          </div>
+                                          <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                                            Rekap otomatis absensi semester ini: <strong>S: {autoRecap.sakit}</strong> · <strong>I: {autoRecap.izin}</strong> · <strong>A: {autoRecap.alpa}</strong> hari.
+                                          </p>
+                                          <div className="grid grid-cols-3 gap-2">
+                                            <label className="block text-xs font-bold">
+                                              Sakit
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                max={366}
+                                                value={draft.raportExtra.ketidakhadiran?.sakit ?? autoRecap.sakit}
+                                                onChange={(e) => updateAttendanceField(siswa, "sakit", e.target.value)}
+                                                className={inputClass(isDark)}
+                                              />
+                                            </label>
+                                            <label className="block text-xs font-bold">
+                                              Izin
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                max={366}
+                                                value={draft.raportExtra.ketidakhadiran?.izin ?? autoRecap.izin}
+                                                onChange={(e) => updateAttendanceField(siswa, "izin", e.target.value)}
+                                                className={inputClass(isDark)}
+                                              />
+                                            </label>
+                                            <label className="block text-xs font-bold">
+                                              Alpa
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                max={366}
+                                                value={draft.raportExtra.ketidakhadiran?.alpa ?? autoRecap.alpa}
+                                                onChange={(e) => updateAttendanceField(siswa, "alpa", e.target.value)}
+                                                className={inputClass(isDark)}
+                                              />
+                                            </label>
+                                          </div>
+                                        </div>
+
+                                        <div className={`space-y-3 rounded-xl border p-4 lg:col-span-2 ${isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white"}`}>
+                                          <h5 className="flex items-center gap-2 text-sm font-extrabold">
+                                            <UserCheck size={16} className="text-emerald-600" />
+                                            Catatan Wali Kelas &amp; Keputusan Semester
+                                          </h5>
+                                          <div className="grid gap-3 md:grid-cols-3">
+                                            <label className="block text-xs font-bold">
+                                              Status Kenaikan / Kelulusan
+                                              <select
+                                                value={draft.statusKenaikan}
+                                                onChange={(e) =>
+                                                  updateStudentDraft(siswa, (prev) => ({
+                                                    ...prev,
+                                                    statusKenaikan: e.target.value,
+                                                  }))
+                                                }
+                                                className={inputClass(isDark)}
+                                              >
+                                                <option value="PROSES">Proses Penilaian Semester</option>
+                                                <option value="NAIK_KELAS">Naik ke Tingkat Berikutnya</option>
+                                                <option value="LULUS">Lulus Pendidikan Kesetaraan</option>
+                                                <option value="TINGGAL_KELAS">Perlu Pengulangan Modul</option>
+                                              </select>
+                                            </label>
+                                            <label className="block text-xs font-bold md:col-span-2">
+                                              Catatan Wali Kelas / Tutor Pembimbing
+                                              <textarea
+                                                rows={2}
+                                                value={draft.catatanWali}
+                                                onChange={(e) =>
+                                                  updateStudentDraft(siswa, (prev) => ({
+                                                    ...prev,
+                                                    catatanWali: e.target.value,
+                                                  }))
+                                                }
+                                                className={inputClass(isDark)}
+                                              />
+                                            </label>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      {/* Footer Action Bar Collapse Input */}
+                                      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${isDark ? "border-slate-700 bg-slate-900/90" : "border-slate-200 bg-white"}`}>
+                                        <button
+                                          type="button"
+                                          onClick={() => openStudentInRaportTab(siswa.id)}
+                                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Eye size={14} />
+                                          Pratinjau di Tab Rapor →
+                                        </button>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => void saveStudentRaport(siswa, "DRAFT")}
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/70 bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-xs transition hover:bg-amber-300 disabled:opacity-50"
+                                          >
+                                            <Save size={14} />
+                                            {isSavingThis ? "Menyimpan..." : "Simpan Draf"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => void saveStudentRaport(siswa, "SIAP_CETAK")}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
+                                          >
+                                            <CheckCircle2 size={14} />
+                                            {isSavingThis ? "Menyimpan..." : "Siap Cetak"}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })()}
+                          </Fragment>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
             </div>
+          ))}
 
-            {/* Info Pemisahan Biodata + Kontrol Kunci P5 & Ekskul */}
-            <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${isDark ? "border-sky-500/30 bg-sky-950/30 text-sky-200" : "border-sky-200 bg-sky-50/80 text-sky-900"}`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span>
-                  <strong>Biodata Lengkap, Pas Foto &amp; Riwayat Mutasi</strong> dikelola di <strong>Data Siswa → tombol Biodata</strong>.
+        {/* ============================================================
+            TAB RAPOR: TABEL SISWA + TOMBOL KUNING/HIJAU + EXPANDABLE PRATINJAU
+            ============================================================ */}
+        {raportSubTab === "raport" &&
+          (loading && !data ? (
+            <CardGridSkeleton count={2} columns={2} />
+          ) : !data || data.siswa.length === 0 ? (
+            <EmptyState
+              title="Belum ada warga belajar di kelas terpilih"
+              description="Pastikan kelas memiliki warga belajar aktif melalui menu Penempatan / Kenaikan Kelas."
+            />
+          ) : (
+            <div className={`overflow-hidden rounded-2xl ${panelClass(isDark)}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 px-5 py-3.5">
+                <div>
+                  <h3 className="flex items-center gap-2 text-sm font-extrabold">
+                    <Printer size={17} className="text-sky-600" />
+                    Daftar Rapor Warga Belajar ({filteredSiswaList.length} siswa)
+                  </h3>
+                  <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                    Tombol <strong className="text-amber-700">Cetak (Kuning)</strong> menandakan status masih <strong>Simpan Draf</strong>; tombol <strong className="text-emerald-700">Cetak (Hijau)</strong> menandakan status sudah <strong>Siap Cetak</strong>. Klik <strong>Pratinjau</strong> untuk membuka dokumen rapor di bawah baris siswa.
+                  </p>
+                </div>
+                <span className={`text-xs font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                  Kelas {activeKelasName} · {activeTahunObj ? `${activeTahunObj.nama} (${activeTahunObj.semester})` : "-"}
                 </span>
-                {p5EkskulLocked ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-600">
-                    <Lock size={11} /> P5 &amp; Ekskul Tersimpan · Terkunci
-                  </span>
-                ) : hasSavedP5Ekskul ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
-                    <Pencil size={11} /> Mode Edit P5 &amp; Ekskul
-                  </span>
-                ) : null}
               </div>
-              <div className="flex flex-wrap gap-2">
-                {p5EkskulLocked ? (
-                  <button
-                    type="button"
-                    onClick={() => setP5EkskulLocked(false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-extrabold text-indigo-900 hover:bg-indigo-100"
-                  >
-                    <Pencil size={13} /> Edit P5 &amp; Ekskul
-                  </button>
-                ) : (
-                  <>
-                    {hasSavedP5Ekskul && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={cancelP5EkskulEdit}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        Batal
-                      </button>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className={isDark ? "border-b border-slate-700 bg-slate-800/80 text-slate-200" : "border-b border-slate-200 bg-slate-50 font-extrabold text-slate-800"}>
+                      <th className="w-12 px-4 py-3 text-center">No</th>
+                      <th className="px-4 py-3">Nama Warga Belajar / NISN</th>
+                      <th className="w-44 px-3 py-3 text-center">Nilai &amp; Kehadiran</th>
+                      <th className="w-32 px-3 py-3 text-center">Status Rapor</th>
+                      <th className="w-36 px-3 py-3 text-center">Portal Siswa</th>
+                      <th className="w-60 px-4 py-3 text-right">Pratinjau &amp; Cetak</th>
+                    </tr>
+                  </thead>
+                  <tbody className={isDark ? "divide-y divide-slate-800" : "divide-y divide-slate-200/80"}>
+                    {filteredSiswaList.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                          Tidak ada warga belajar yang cocok dengan pencarian &ldquo;{studentSearch}&rdquo;.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredSiswaList.map((siswa, idx) => {
+                        const summary = studentRowSummaries.get(siswa.id);
+                        const isExpanded = expandedRaportSiswaId === siswa.id;
+                        const isReady = summary?.workflowStatus === "SIAP_CETAK";
+                        const isPublished = Boolean(summary?.isPublished);
+                        const isAllTransfer = Boolean(summary?.isAllTransfer);
+
+                        return (
+                          <Fragment key={siswa.id}>
+                            <tr
+                              className={`transition ${
+                                isExpanded
+                                  ? isDark
+                                    ? "bg-sky-950/45"
+                                    : "bg-sky-50/90"
+                                  : isDark
+                                    ? "hover:bg-slate-800/40"
+                                    : "hover:bg-slate-50/90"
+                              }`}
+                            >
+                              <td className="px-4 py-3 text-center font-bold tabular-nums">{idx + 1}</td>
+                              <td className="px-4 py-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-bold">{siswa.nama}</span>
+                                  {summary?.dirty && (
+                                    <span className="rounded-md border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-900">
+                                      Draf lokal
+                                    </span>
+                                  )}
+                                </div>
+                                <p className={`mt-0.5 font-mono text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                                  NISN: {siswa.nisn || "-"}
+                                </p>
+                              </td>
+                              <td className="px-3 py-3 text-center tabular-nums">
+                                <p className="font-bold">
+                                  {summary?.filledCount ?? 0}/{summary?.totalMapel ?? filteredMapels.length} mapel
+                                </p>
+                                <p className={`mt-0.5 font-mono text-[10px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                                  S:{summary?.attendance.sakit ?? 0} · I:{summary?.attendance.izin ?? 0} · A:{summary?.attendance.alpa ?? 0}
+                                </p>
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                                    isReady
+                                      ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
+                                      : "border border-amber-300 bg-amber-100 text-amber-950"
+                                  }`}
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${isReady ? "bg-emerald-600" : "bg-amber-500"}`} />
+                                  {isReady ? "Siap Cetak" : "Simpan Draf"}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                {isAllTransfer && !isPublished ? (
+                                  <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                                    Arsip Pindahan
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                      isPublished ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"
+                                    }`}
+                                  >
+                                    {isPublished ? "Terbit" : "Belum Terbit"}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    onClick={() => toggleRaportPreviewRow(siswa)}
+                                    className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                                      isExpanded
+                                        ? "border-sky-600 bg-sky-700 text-white hover:bg-sky-600"
+                                        : isDark
+                                          ? "border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700"
+                                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                    }`}
+                                  >
+                                    <Eye size={13} />
+                                    {isExpanded ? "Tutup" : "Pratinjau"}
+                                    {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title={isReady ? "Cetak Rapor (Status: Siap Cetak)" : "Cetak Rapor (Status: Simpan Draf)"}
+                                    onClick={() => handlePrintStudent(siswa.id)}
+                                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold shadow-xs transition ${
+                                      isReady
+                                        ? "border border-emerald-700/40 bg-emerald-600 text-white hover:bg-emerald-500"
+                                        : "border border-amber-500/70 bg-amber-400 text-slate-950 hover:bg-amber-300"
+                                    }`}
+                                  >
+                                    <Printer size={13} />
+                                    Cetak
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+
+                            {/* Lazy-rendered inline Rapor preview tepat di bawah baris siswa yang diperluas */}
+                            {isExpanded && (() => {
+                              const preview = buildStudentPreviewData(siswa);
+                              const previewReady = preview.draft.workflowStatus === "SIAP_CETAK";
+
+                              return (
+                                <tr className={isDark ? "bg-slate-950/75" : "bg-slate-100/80"}>
+                                  <td colSpan={6} className="border-t border-sky-200/80 p-4 sm:p-5">
+                                    <div className="space-y-4">
+                                      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${isDark ? "border-slate-700 bg-slate-900/90" : "border-slate-200 bg-white"}`}>
+                                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                                          <span className="font-extrabold">Pratinjau Rapor — {siswa.nama}</span>
+                                          <span
+                                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                                              previewReady
+                                                ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
+                                                : "border border-amber-300 bg-amber-100 text-amber-950"
+                                            }`}
+                                          >
+                                            {previewReady ? "Siap Cetak" : "Simpan Draf"}
+                                          </span>
+                                          {preview.isAllTransferSemester && !preview.isPublished ? (
+                                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                                              Arsip Leger Pindahan
+                                            </span>
+                                          ) : (
+                                            <span
+                                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                                preview.isPublished ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"
+                                              }`}
+                                            >
+                                              {preview.isPublished ? "Sudah Diterbitkan ke Siswa" : "Belum Diterbitkan ke Siswa"}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          {preview.isAllTransferSemester && (
+                                            <button
+                                              type="button"
+                                              disabled={busy || !effectiveTahunId}
+                                              onClick={() => void switchSemesterSourceMode(siswa.id, "raport")}
+                                              className="rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-extrabold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                                            >
+                                              Ubah ke Rapor Reguler
+                                            </button>
+                                          )}
+                                          {(!preview.isAllTransferSemester || preview.isPublished) && (
+                                            <button
+                                              type="button"
+                                              disabled={busy || !effectiveTahunId}
+                                              onClick={() => void togglePublishRaport(!preview.isPublished, false, siswa.id)}
+                                              className={`rounded-xl px-3 py-1.5 text-xs font-extrabold text-white transition disabled:opacity-50 ${
+                                                preview.isPublished ? "bg-amber-600 hover:bg-amber-500" : "bg-sky-700 hover:bg-sky-600"
+                                              }`}
+                                            >
+                                              {preview.isPublished ? "Tarik Terbitan" : "Terbitkan ke Siswa"}
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => openStudentInInputTab(siswa.id)}
+                                            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                                          >
+                                            ← Edit Input Rapor
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handlePrintStudent(siswa.id)}
+                                            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-extrabold shadow-xs transition ${
+                                              previewReady
+                                                ? "border border-emerald-700/40 bg-emerald-600 text-white hover:bg-emerald-500"
+                                                : "border border-amber-500/70 bg-amber-400 text-slate-950 hover:bg-amber-300"
+                                            }`}
+                                          >
+                                            <Printer size={14} />
+                                            {preview.isAllTransferSemester ? "Cetak Rekap Pindahan" : "Cetak / PDF Rapor"}
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      <div className="mx-auto max-w-[920px]">
+                                        <RaportPreviewSheet
+                                          sekolah={data.sekolah}
+                                          kopSurat={data.kopSurat}
+                                          waliKelasNama={data.waliKelasNama}
+                                          kelasName={activeKelasName}
+                                          faseLabel={preview.phaseInfo.fase}
+                                          programDisplayLabel={preview.programDisplayLabel}
+                                          tahunLabel={
+                                            activeTahunObj
+                                              ? `${activeTahunObj.nama} (${activeTahunObj.semester})`
+                                              : "2026/2027"
+                                          }
+                                          semesterLabel={activeTahunObj?.semester ?? ""}
+                                          tahunNama={activeTahunObj?.nama ?? ""}
+                                          siswa={siswa}
+                                          kelompokUmumScores={preview.kelompokUmumScores}
+                                          kelompokKeterampilanScores={preview.kelompokKeterampilanScores}
+                                          allScores={preview.scores}
+                                          totalSkk={preview.totalSkk}
+                                          isAllTransferSemester={preview.isAllTransferSemester}
+                                          hasTransferScoresInSemester={preview.hasTransferScoresInSemester}
+                                          raportExtra={preview.draft.raportExtra}
+                                          catatanWali={preview.draft.catatanWali}
+                                          statusKenaikanLabel={
+                                            STATUS_KENAIKAN_LABELS[preview.draft.statusKenaikan] ??
+                                            preview.draft.statusKenaikan
+                                          }
+                                          attendance={preview.attendance}
+                                          sheetClassName="rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
+                                        />
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })()}
+                          </Fragment>
+                        );
+                      })
                     )}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void saveRaportExtraOnly()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-extrabold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
-                    >
-                      <Save size={13} />
-                      {busy ? "Menyimpan..." : "Simpan P5 & Ekskul"}
-                    </button>
-                  </>
-                )}
+                  </tbody>
+                </table>
               </div>
             </div>
-
-            <fieldset disabled={p5EkskulLocked} className={`space-y-5 ${p5EkskulLocked ? "opacity-80 [&_input]:cursor-not-allowed [&_input]:border-slate-200 [&_input]:bg-slate-100 [&_input]:text-slate-500 [&_select]:cursor-not-allowed [&_select]:border-slate-200 [&_select]:bg-slate-100 [&_select]:text-slate-500 [&_textarea]:cursor-not-allowed [&_textarea]:border-slate-200 [&_textarea]:bg-slate-100 [&_textarea]:text-slate-500 [&_button]:cursor-not-allowed [&_button]:opacity-50" : ""}`}>
-            {/* Capaian Projek / Karakter (P5 / Pemberdayaan & Keterampilan) + Generator Narasi Otomatis */}
-            <div className={`space-y-4 rounded-2xl p-5 ${panelClass(isDark)}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="flex items-center gap-2 text-sm font-extrabold">
-                    <Sparkles size={17} className="text-amber-500" />
-                    Capaian Projek / Karakter (P5 / Pemberdayaan &amp; Keterampilan)
-                  </h3>
-                  <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                    Pilih Dimensi/Elemen P5 dan Tingkat Capaian (MB, SB, BSH, SAB) untuk menghasilkan narasi otomatis yang tetap dapat disesuaikan secara manual.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={addP5Item}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-extrabold text-amber-900 hover:bg-amber-100"
-                >
-                  <Plus size={14} />
-                  Tambah Dimensi P5
-                </button>
-              </div>
-
-              <label className="block text-xs font-bold">
-                Judul / Tema Projek Utama Semester Ini (Opsional)
-                <input
-                  type="text"
-                  value={raportExtra.p5.judulTemaUtama}
-                  onChange={(e) =>
-                    setRaportExtra((prev) => ({
-                      ...prev,
-                      p5: { ...prev.p5, judulTemaUtama: e.target.value },
-                    }))
-                  }
-                  placeholder="Contoh: Kewirausahaan Produk Lokal Berkelanjutan / Gaya Hidup Berkelanjutan"
-                  className={inputClass(isDark)}
-                />
-              </label>
-
-              {raportExtra.p5.items.length === 0 ? (
-                <div className={`rounded-xl border border-dashed p-4 text-xs ${isDark ? "border-slate-700 text-slate-400" : "border-slate-300 bg-slate-50/70 text-slate-600"}`}>
-                  Belum ada dimensi projek P5 yang ditambahkan untuk semester ini. Klik <strong>+ Tambah Dimensi P5</strong> jika ingin menyertakan capaian projek pada rapor, atau biarkan kosong untuk menampilkan fallback bersih secara otomatis.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {raportExtra.p5.items.map((item, idx) => (
-                    <div
-                      key={item.id}
-                      className={`space-y-2.5 rounded-xl border p-3.5 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-amber-700">Dimensi Projek #{idx + 1}</span>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => updateP5Item(item.id, {}, true)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
-                          >
-                            <RefreshCw size={11} />
-                            Generate Narasi Otomatis
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeP5Item(item.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
-                          >
-                            <Trash2 size={11} />
-                            Hapus
-                          </button>
-                        </div>
-                      </div>
-                      <div className="grid gap-3 md:grid-cols-3">
-                        <label className="block text-xs font-bold">
-                          Dimensi / Elemen P5
-                          <select
-                            value={item.dimensi}
-                            onChange={(e) => updateP5Item(item.id, { dimensi: e.target.value }, true)}
-                            className={inputClass(isDark)}
-                          >
-                            {P5_DIMENSION_OPTIONS.map((opt) => (
-                              <option key={opt.key} value={opt.key}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="block text-xs font-bold">
-                          Judul / Sub-Tema Projek
-                          <input
-                            type="text"
-                            value={item.judulProjek}
-                            onChange={(e) => updateP5Item(item.id, { judulProjek: e.target.value })}
-                            placeholder={raportExtra.p5.judulTemaUtama || "Judul projek spesifik"}
-                            className={inputClass(isDark)}
-                          />
-                        </label>
-                        <label className="block text-xs font-bold">
-                          Tingkat Capaian
-                          <select
-                            value={item.tingkatCapaian}
-                            onChange={(e) =>
-                              updateP5Item(item.id, { tingkatCapaian: e.target.value as P5AchievementLevel }, true)
-                            }
-                            className={inputClass(isDark)}
-                          >
-                            {P5_LEVEL_OPTIONS.map((lvl) => (
-                              <option key={lvl.code} value={lvl.code}>
-                                {lvl.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                      <label className="block text-xs font-bold">
-                        Deskripsi Capaian (Otomatis / Dapat Diedit Manual)
-                        <textarea
-                          rows={2}
-                          value={item.deskripsi}
-                          onChange={(e) => updateP5Item(item.id, { deskripsi: e.target.value })}
-                          placeholder="Kosongkan untuk mengisi narasi otomatis sesuai dimensi & tingkat capaian..."
-                          className={inputClass(isDark)}
-                        />
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-bold">Catatan Umum Projek (Catatan Proses)</label>
-                  <button
-                    type="button"
-                    onClick={regenerateP5ProcessNote}
-                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
-                  >
-                    <Sparkles size={11} />
-                    Generate Catatan Proses Otomatis
-                  </button>
-                </div>
-                <textarea
-                  rows={2}
-                  value={raportExtra.p5.catatanProses}
-                  onChange={(e) =>
-                    setRaportExtra((prev) => ({
-                      ...prev,
-                      p5: { ...prev.p5, catatanProses: e.target.value },
-                    }))
-                  }
-                  placeholder="Kosongkan untuk template otomatis sesuai predikat keseluruhan dimensi P5..."
-                  className={inputClass(isDark)}
-                />
-              </div>
-            </div>
-
-            {/* Kegiatan Ekstrakurikuler / Pengembangan Diri & Prestasi */}
-            <div className={`space-y-4 rounded-2xl p-5 ${panelClass(isDark)}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="flex items-center gap-2 text-sm font-extrabold">
-                    <Layers size={17} className="text-emerald-600" />
-                    Kegiatan Ekstrakurikuler / Pengembangan Diri &amp; Prestasi
-                  </h3>
-                  <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                    Catat keikutsertaan kegiatan pengembangan diri (pramuka, kewirausahaan, komputer, olahraga, seni, dll.) beserta prestasi bila ada.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={addEkskulItem}
-                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100"
-                  >
-                    <Plus size={14} />
-                    Tambah Ekskul
-                  </button>
-                  <button
-                    type="button"
-                    onClick={addPrestasiItem}
-                    className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-extrabold text-sky-900 hover:bg-sky-100"
-                  >
-                    <Plus size={14} />
-                    Tambah Prestasi
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-2.5">
-                  <p className="text-xs font-extrabold uppercase tracking-wide text-emerald-700">
-                    1. Ekstrakurikuler / Pengembangan Diri
-                  </p>
-                  {raportExtra.ekstrakurikuler.length === 0 ? (
-                    <p className={`rounded-xl border border-dashed p-3 text-xs ${isDark ? "border-slate-700 text-slate-400" : "border-slate-300 bg-slate-50/70 text-slate-600"}`}>
-                      Belum ada kegiatan ekstrakurikuler tercatat. Klik <strong>+ Tambah Ekskul</strong> bila peserta didik mengikuti kegiatan pengembangan diri.
-                    </p>
-                  ) : (
-                    raportExtra.ekstrakurikuler.map((item) => (
-                      <div
-                        key={item.id}
-                        className={`space-y-2 rounded-xl border p-3 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}
-                      >
-                        <div className="grid gap-2 sm:grid-cols-3">
-                          <input
-                            type="text"
-                            value={item.kegiatan}
-                            onChange={(e) => updateEkskulItem(item.id, { kegiatan: e.target.value })}
-                            placeholder="Nama kegiatan (misal: Pramuka)"
-                            className={`sm:col-span-2 ${inputClass(isDark)}`}
-                          />
-                          <select
-                            value={item.predikat}
-                            onChange={(e) => updateEkskulItem(item.id, { predikat: e.target.value }, true)}
-                            className={inputClass(isDark)}
-                          >
-                            {EKSKUL_PREDIKAT_OPTIONS.map((pred) => (
-                              <option key={pred} value={pred}>
-                                {pred}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={item.keterangan}
-                          onChange={(e) => updateEkskulItem(item.id, { keterangan: e.target.value })}
-                          placeholder="Kosongkan untuk deskripsi otomatis berdasarkan predikat..."
-                          className={inputClass(isDark)}
-                        />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => updateEkskulItem(item.id, {}, true)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
-                          >
-                            <RefreshCw size={11} />
-                            Isi Template
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeEkskulItem(item.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
-                          >
-                            <Trash2 size={11} />
-                            Hapus
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="space-y-2.5">
-                  <p className="text-xs font-extrabold uppercase tracking-wide text-sky-700">
-                    2. Prestasi yang Diraih
-                  </p>
-                  {raportExtra.prestasi.length === 0 ? (
-                    <p className={`rounded-xl border border-dashed p-3 text-xs ${isDark ? "border-slate-700 text-slate-400" : "border-slate-300 bg-slate-50/70 text-slate-600"}`}>
-                      Belum ada catatan prestasi. Klik <strong>+ Tambah Prestasi</strong> bila peserta didik meraih prestasi akademik atau non-akademik.
-                    </p>
-                  ) : (
-                    raportExtra.prestasi.map((item) => (
-                      <div
-                        key={item.id}
-                        className={`space-y-2 rounded-xl border p-3 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}
-                      >
-                        <input
-                          type="text"
-                          value={item.jenis}
-                          onChange={(e) => updatePrestasiItem(item.id, { jenis: e.target.value })}
-                          placeholder="Jenis / Nama Prestasi (misal: Juara 2 Lomba Keterampilan PKBM)"
-                          className={inputClass(isDark)}
-                        />
-                        <input
-                          type="text"
-                          value={item.keterangan}
-                          onChange={(e) => updatePrestasiItem(item.id, { keterangan: e.target.value })}
-                          placeholder="Keterangan / Tingkat (misal: Tingkat Kabupaten, Tahun 2026)"
-                          className={inputClass(isDark)}
-                        />
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => removePrestasiItem(item.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
-                          >
-                            <Trash2 size={11} />
-                            Hapus
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-
-            </fieldset>
-
-            <form onSubmit={saveHomeroomNote} className={`space-y-3 rounded-2xl p-5 ${panelClass(isDark)}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-bold">
-                  <UserCheck size={17} className="text-emerald-600" />
-                  Catatan Wali Kelas &amp; Keputusan Semester
-                </h3>
-                {gradesLocked && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-600">
-                    <Lock size={11} /> Tersimpan · Terkunci
-                  </span>
-                )}
-              </div>
-              <div className="grid gap-3 md:grid-cols-3">
-                <label className="block text-xs font-bold">
-                  Status Kenaikan / Kelulusan
-                  <select
-                    disabled={gradesLocked}
-                    value={statusKenaikan}
-                    onChange={(e) => setStatusKenaikan(e.target.value)}
-                    className={
-                      gradesLocked
-                        ? "mt-1 w-full cursor-not-allowed rounded-xl border border-slate-300 bg-slate-200 px-3.5 py-2.5 text-sm text-slate-600"
-                        : inputClass(isDark)
-                    }
-                  >
-                    <option value="PROSES">Proses Penilaian Semester</option>
-                    <option value="NAIK_KELAS">Naik ke Tingkat Berikutnya</option>
-                    <option value="LULUS">Lulus Pendidikan Kesetaraan</option>
-                    <option value="TINGGAL_KELAS">Perlu Pengulangan Modul</option>
-                  </select>
-                </label>
-                <label className="block text-xs font-bold md:col-span-2">
-                  Catatan Wali Kelas / Tutor Pembimbing
-                  <textarea
-                    rows={2}
-                    disabled={gradesLocked}
-                    value={catatanWali}
-                    onChange={(e) => setCatatanWali(e.target.value)}
-                    className={
-                      gradesLocked
-                        ? "mt-1 w-full cursor-not-allowed rounded-xl border border-slate-300 bg-slate-200 px-3.5 py-2.5 text-sm text-slate-600"
-                        : inputClass(isDark)
-                    }
-                  />
-                </label>
-              </div>
-              <div className="flex flex-wrap justify-end gap-2">
-                {gradesLocked ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setGradesLocked(false)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2 text-xs font-extrabold text-indigo-900 hover:bg-indigo-100"
-                    >
-                      <Pencil size={13} /> Edit Nilai &amp; Catatan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRaportSubTab("raport")}
-                      className="master-primary px-5 py-2 text-xs"
-                    >
-                      Review Raport Cetak →
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {hasSavedGrades && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={cancelGradesEdit}
-                        className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        Batal
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void saveInlineGrades(false)}
-                      className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-2 text-xs font-extrabold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
-                    >
-                      {busy ? "Menyimpan..." : "Simpan Semua Nilai & Catatan"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void saveInlineGrades(true)}
-                      className="master-primary px-5 py-2 text-xs disabled:opacity-50"
-                    >
-                      {busy ? "Menyimpan..." : "Simpan & Review Raport Cetak →"}
-                    </button>
-                  </>
-                )}
-              </div>
-            </form>
-          </div>
-        ))}
+          ))}
       </div>
 
       {raportSubTab === "leger" && data && (
@@ -2694,368 +3362,36 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         />
       )}
 
-      {raportSubTab === "raport" && activeSiswa && data && (() => {
-        const schoolName = data.kopSurat?.nama || data.sekolah.nama || "-";
-        const schoolNpsn = data.kopSurat?.npsn || data.sekolah.npsn || "-";
-        const overallP5Level = computeOverallP5Level(raportExtra.p5.items.map((item) => item.tingkatCapaian));
-        const p5ProcessText =
-          raportExtra.p5.items.length > 0 || raportExtra.p5.catatanProses.trim()
-            ? buildP5ProcessNote({
-                tingkatKeseluruhan: overallP5Level,
-                judulProjek: raportExtra.p5.judulTemaUtama || raportExtra.p5.items[0]?.judulProjek,
-                customNote: raportExtra.p5.catatanProses,
-              })
-            : "";
-
-        return (
-        <article className="print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8">
-          {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
-          <KopSurat profile={buildKopSuratProfile(data.kopSurat, data.sekolah)} />
-
-          <div className="mt-6 space-y-1.5 text-center">
-            <h3 className="text-sm font-black uppercase tracking-wide leading-snug text-slate-950 sm:text-base">
-              {isAllTransferSemester
-                ? "Rekap Konversi Nilai Leger Pindahan Pendidikan Kesetaraan"
-                : "Laporan Hasil Belajar (Rapor) Pendidikan Kesetaraan"}
-            </h3>
-            {isAllTransferSemester && (
-              <p className="mt-1 inline-block rounded-md border border-amber-400 bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-amber-900">
-                Salinan Konversi Nilai Sekolah Asal · Arsip Kelengkapan Transkrip
-              </p>
-            )}
-            {!isAllTransferSemester && hasTransferScoresInSemester && (
-              <p className="mt-1 text-[11px] font-semibold text-amber-800">
-                * Memuat sebagian mata pelajaran hasil konversi nilai leger pindahan
-              </p>
-            )}
-            <p className="mt-1 text-xs font-semibold text-slate-700">
-              Kurikulum Merdeka · {programDisplayLabel} · Tahun Pelajaran {activeTahunObj ? `${activeTahunObj.nama} (${activeTahunObj.semester})` : "2026/2027"}
-            </p>
-          </div>
-
-          {/* Identitas Pokok Rapor (Simetris & Presisi — Titik Dua Lurus Vertikal) */}
-          <div className="print-avoid-break mt-4 grid gap-x-8 gap-y-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-3 text-xs sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
-                <span className="text-slate-600">Nama Peserta Didik</span>
-                <span className="text-center font-semibold text-slate-600">:</span>
-                <span className="font-bold text-slate-950">{activeSiswa.nama.trim()}</span>
-              </div>
-              <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
-                <span className="text-slate-600">NISN / No. Induk</span>
-                <span className="text-center font-semibold text-slate-600">:</span>
-                <span className="font-mono font-bold text-slate-950">{(activeSiswa.nisn || "-").trim()}</span>
-              </div>
-              <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
-                <span className="text-slate-600">Satuan Pendidikan</span>
-                <span className="text-center font-semibold text-slate-600">:</span>
-                <span className="font-semibold text-slate-900">{schoolName.trim()}</span>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-[108px_12px_minmax(0,1fr)] items-baseline">
-                <span className="text-slate-600">Kelas / Fase</span>
-                <span className="text-center font-semibold text-slate-600">:</span>
-                <span className="font-bold text-slate-950">{`${activeKelasName} / ${phaseInfo.fase}`.trim()}</span>
-              </div>
-              <div className="grid grid-cols-[108px_12px_minmax(0,1fr)] items-baseline">
-                <span className="text-slate-600">Semester / TA</span>
-                <span className="text-center font-semibold text-slate-600">:</span>
-                <span className="font-semibold text-slate-900">
-                  {activeTahunObj ? `${activeTahunObj.semester} / ${activeTahunObj.nama}` : "-"}
-                </span>
-              </div>
-              <div className="grid grid-cols-[108px_12px_minmax(0,1fr)] items-baseline">
-                <span className="text-slate-600">NPSN</span>
-                <span className="text-center font-semibold text-slate-600">:</span>
-                <span className="font-mono font-semibold text-slate-900">{schoolNpsn.trim()}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Tabel Capaian Intrakurikuler Kurikulum Merdeka Kesetaraan */}
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[620px] table-fixed border-collapse border border-slate-400 text-left text-xs">
-              <colgroup>
-                <col className="w-[5%]" />
-                <col className="w-[23%]" />
-                <col className="w-[8%]" />
-                <col className="w-[9%]" />
-                <col className="w-[55%]" />
-              </colgroup>
-              <thead>
-                <tr className="bg-slate-100 font-extrabold text-slate-900">
-                  <th className="border border-slate-400 px-1.5 py-2 text-center">No</th>
-                  <th className="border border-slate-400 px-2.5 py-2">Mata Pelajaran</th>
-                  <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Bobot SKK</th>
-                  <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Nilai Akhir</th>
-                  <th className="border border-slate-400 px-3 py-2">Capaian Kompetensi</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="bg-slate-50 font-bold text-slate-900">
-                  <td colSpan={5} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
-                    A. Kelompok Mata Pelajaran Umum
-                  </td>
-                </tr>
-                {(kelompokUmumScores.length > 0 ? kelompokUmumScores : studentScores).map((row, index) => (
-                  <tr key={row.mapel.id}>
-                    <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{index + 1}</td>
-                    <td className="break-words border border-slate-400 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">{row.mapel.nama}</td>
-                    <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
-                    <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
-                      {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
-                    </td>
-                    <td className="break-words border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
-                      {buildKurikulumMerdekaDescription(row.mapel.nama, row.nilaiAkhir, row.catatan, row.sumberNilai)}
-                    </td>
-                  </tr>
-                ))}
-
-                {kelompokKeterampilanScores.length > 0 && (
-                  <>
-                    <tr className="bg-slate-50 font-bold text-slate-900">
-                      <td colSpan={5} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
-                        B. Kelompok Pemberdayaan dan Keterampilan (Integrasi P5)
-                      </td>
-                    </tr>
-                    {kelompokKeterampilanScores.map((row, index) => (
-                      <tr key={row.mapel.id}>
-                        <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{index + 1}</td>
-                        <td className="break-words border border-slate-400 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">{row.mapel.nama}</td>
-                        <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
-                        <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
-                          {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
-                        </td>
-                        <td className="break-words border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
-                          {buildKurikulumMerdekaDescription(row.mapel.nama, row.nilaiAkhir, row.catatan, row.sumberNilai)}
-                        </td>
-                      </tr>
-                    ))}
-                  </>
-                )}
-              </tbody>
-              <tfoot>
-                <tr className="bg-slate-100 font-extrabold text-slate-900">
-                  <td colSpan={2} className="border border-slate-400 px-3 py-2 text-right">
-                    Total Bobot SKK Semester Ini
-                  </td>
-                  <td className="border border-slate-400 px-2 py-2 text-center tabular-nums">{totalSkkRaport} SKK</td>
-                  <td colSpan={2} className="border border-slate-400 px-3 py-2 text-[11px] font-medium text-slate-600">
-                    1 SKK setara 1 JP Tatap Muka / 2 JP Tutorial / 3 JP Mandiri (Permendikbudristek No. 12 Tahun 2024). Deskripsi capaian kompetensi mengacu pada Permendikbudristek No. 21 Tahun 2022 &amp; Panduan Pembelajaran dan Asesmen Kemendikbudristek.
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-
-          {/* C. Capaian Projek / Karakter (P5 / Pemberdayaan & Keterampilan) */}
-          <div className="print-avoid-break mt-4 space-y-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h4 className="text-xs font-extrabold uppercase tracking-wide text-slate-900">
-                C. Capaian Projek / Karakter (P5 / Pemberdayaan &amp; Keterampilan)
-              </h4>
-              {raportExtra.p5.judulTemaUtama.trim() && (
-                <span className="text-[11px] font-semibold text-slate-700">
-                  Tema / Judul Projek: <strong className="text-slate-950">{raportExtra.p5.judulTemaUtama.trim()}</strong>
-                </span>
-              )}
-            </div>
-            <table className="w-full border-collapse border border-slate-400 text-left text-xs">
-              <thead>
-                <tr className="bg-slate-100 font-extrabold text-slate-900">
-                  <th className="w-10 border border-slate-400 px-2 py-1.5 text-center">No</th>
-                  <th className="w-56 border border-slate-400 px-3 py-1.5">Dimensi / Elemen &amp; Projek</th>
-                  <th className="w-36 border border-slate-400 px-2.5 py-1.5 text-center">Tingkat Capaian</th>
-                  <th className="border border-slate-400 px-3 py-1.5">Deskripsi Capaian</th>
-                </tr>
-              </thead>
-              <tbody>
-                {raportExtra.p5.items.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="border border-slate-400 px-3 py-2 text-center italic text-slate-500">
-                      Belum ada catatan capaian projek P5 / pemberdayaan &amp; keterampilan pada semester berjalan.
-                    </td>
-                  </tr>
-                ) : (
-                  raportExtra.p5.items.map((item, idx) => {
-                    const dimMeta = getP5DimensionMeta(item.dimensi);
-                    const projekTitle = item.judulProjek.trim() || raportExtra.p5.judulTemaUtama.trim();
-                    const narrative = buildP5DimensionNarrative({
-                      dimensi: item.dimensi,
-                      judulProjek: projekTitle,
-                      tingkatCapaian: item.tingkatCapaian,
-                      customNote: item.deskripsi,
-                    });
-                    return (
-                      <tr key={item.id}>
-                        <td className="border border-slate-400 px-2 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
-                        <td className="border border-slate-400 px-3 py-1.5 align-top">
-                          <p className="font-semibold text-slate-900">{dimMeta.label}</p>
-                          {projekTitle && (
-                            <p className="mt-0.5 text-[11px] text-slate-600">Projek: {projekTitle}</p>
-                          )}
-                        </td>
-                        <td className="border border-slate-400 px-2 py-1.5 text-center align-top font-bold text-slate-900">
-                          {getP5LevelLabel(item.tingkatCapaian)}
-                        </td>
-                        <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
-                          {narrative}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-            {p5ProcessText && (
-              <div className="rounded-lg border border-slate-400 bg-slate-50/70 px-3 py-2 text-xs">
-                <span className="font-extrabold text-slate-900">Catatan Proses Projek: </span>
-                <span className="leading-[1.3] text-slate-700">{p5ProcessText}</span>
-              </div>
-            )}
-          </div>
-
-          {/* D. Kegiatan Ekstrakurikuler / Pengembangan Diri (Full-Width) */}
-          <div className="print-avoid-break mt-4">
-            <h4 className="mb-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-900">
-              D. Ekstrakurikuler / Pengembangan Diri
-            </h4>
-            <table className="w-full border-collapse border border-slate-400 text-left text-xs">
-              <thead>
-                <tr className="bg-slate-100 font-extrabold text-slate-900">
-                  <th className="w-10 border border-slate-400 px-2.5 py-1.5 text-center">No</th>
-                  <th className="w-52 border border-slate-400 px-3 py-1.5">Kegiatan</th>
-                  <th className="w-28 border border-slate-400 px-2.5 py-1.5 text-center">Predikat</th>
-                  <th className="border border-slate-400 px-3 py-1.5">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {raportExtra.ekstrakurikuler.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="border border-slate-400 px-3 py-2 text-center italic text-slate-500">
-                      Belum ada kegiatan ekstrakurikuler pada semester berjalan.
-                    </td>
-                  </tr>
-                ) : (
-                  raportExtra.ekstrakurikuler.map((item, idx) => (
-                    <tr key={item.id}>
-                      <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
-                      <td className="border border-slate-400 px-3 py-1.5 align-top font-semibold text-slate-900">
-                        {item.kegiatan || "-"}
-                      </td>
-                      <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top font-bold text-slate-900">
-                        {item.predikat || "Baik"}
-                      </td>
-                      <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
-                        {buildEkskulDescription({
-                          kegiatan: item.kegiatan,
-                          predikat: item.predikat,
-                          customNote: item.keterangan,
-                        })}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* E. Prestasi (Full-Width, di bawah Ekstrakurikuler) */}
-          <div className="print-avoid-break mt-4">
-            <h4 className="mb-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-900">
-              E. Prestasi
-            </h4>
-            <table className="w-full border-collapse border border-slate-400 text-left text-xs">
-              <thead>
-                <tr className="bg-slate-100 font-extrabold text-slate-900">
-                  <th className="w-10 border border-slate-400 px-2.5 py-1.5 text-center">No</th>
-                  <th className="w-60 border border-slate-400 px-3 py-1.5">Jenis Prestasi</th>
-                  <th className="border border-slate-400 px-3 py-1.5">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {raportExtra.prestasi.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="border border-slate-400 px-3 py-2 text-center italic text-slate-500">
-                      Belum ada catatan prestasi pada semester berjalan.
-                    </td>
-                  </tr>
-                ) : (
-                  raportExtra.prestasi.map((item, idx) => (
-                    <tr key={item.id}>
-                      <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
-                      <td className="border border-slate-400 px-3 py-1.5 align-top font-semibold text-slate-900">
-                        {item.jenis || "-"}
-                      </td>
-                      <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
-                        {item.keterangan || "-"}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Catatan Wali Kelas, Ketidakhadiran & Keputusan */}
-          <div className="print-avoid-break mt-4 grid gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-slate-400 p-3 text-xs sm:col-span-2">
-              <p className="font-extrabold text-slate-900">Catatan Wali Kelas / Tutor Pembimbing</p>
-              <p className="mt-1 leading-[1.3] text-slate-700">{catatanWali}</p>
-              <p className="mt-3 border-t border-slate-200 pt-2 text-xs">
-                <span className="font-bold text-slate-700">Keputusan Semester:</span>{" "}
-                <strong className="text-slate-950">{STATUS_KENAIKAN_LABELS[statusKenaikan] ?? statusKenaikan}</strong>
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-400 p-3 text-xs">
-              <p className="font-extrabold text-slate-900">Ketidakhadiran</p>
-              <table className="mt-2 w-full text-xs">
-                <tbody>
-                  <tr className="border-b border-slate-200">
-                    <td className="py-1 text-slate-600">Sakit</td>
-                    <td className="py-1 text-right font-semibold">: .... hari</td>
-                  </tr>
-                  <tr className="border-b border-slate-200">
-                    <td className="py-1 text-slate-600">Izin</td>
-                    <td className="py-1 text-right font-semibold">: .... hari</td>
-                  </tr>
-                  <tr>
-                    <td className="py-1 text-slate-600">Tanpa Keterangan</td>
-                    <td className="py-1 text-right font-semibold">: .... hari</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Blok Pengesahan Tanda Tangan Siap Cetak */}
-          <div className="print-avoid-break mt-8 grid grid-cols-3 items-end gap-4 text-center text-xs">
-            <div>
-              <p className="text-slate-600">Mengetahui,</p>
-              <p className="font-bold text-slate-900">Orang Tua / Wali</p>
-              <div className="h-16" />
-              <p className="mx-auto w-40 border-b border-slate-800 pb-0.5 font-semibold text-slate-700">&nbsp;</p>
-            </div>
-            <div className="flex flex-col items-center justify-end">
-              <p className="text-slate-600">Mengetahui,</p>
-              <p className="font-bold text-slate-900">Kepala {schoolName}</p>
-              <div className="h-16" />
-              <p className="font-bold underline">{data.sekolah.kepalaSekolah || "Kepala PKBM"}</p>
-            </div>
-            <div>
-              <p className="text-slate-600">
-                {data.sekolah.kabupatenKota || "Setempat"},{" "}
-                {new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}
-              </p>
-              <p className="font-bold text-slate-900">Wali Kelas / Tutor</p>
-              <div className="h-16" />
-              <p className="font-bold underline">{data.waliKelasNama || "Wali Kelas"}</p>
-            </div>
-          </div>
-        </article>
-        );
-      })()}
+      {/* Kontainer cetak khusus (.print-only) di luar tabel agar bingkai, margin, dan pembersihan footer cetak tetap identik & utuh */}
+      {raportSubTab === "raport" && data && printTargetSiswa && printTargetPreview && (
+        <div className="print-only">
+          <RaportPreviewSheet
+            sekolah={data.sekolah}
+            kopSurat={data.kopSurat}
+            waliKelasNama={data.waliKelasNama}
+            kelasName={activeKelasName}
+            faseLabel={printTargetPreview.phaseInfo.fase}
+            programDisplayLabel={printTargetPreview.programDisplayLabel}
+            tahunLabel={activeTahunObj ? `${activeTahunObj.nama} (${activeTahunObj.semester})` : "2026/2027"}
+            semesterLabel={activeTahunObj?.semester ?? ""}
+            tahunNama={activeTahunObj?.nama ?? ""}
+            siswa={printTargetSiswa}
+            kelompokUmumScores={printTargetPreview.kelompokUmumScores}
+            kelompokKeterampilanScores={printTargetPreview.kelompokKeterampilanScores}
+            allScores={printTargetPreview.scores}
+            totalSkk={printTargetPreview.totalSkk}
+            isAllTransferSemester={printTargetPreview.isAllTransferSemester}
+            hasTransferScoresInSemester={printTargetPreview.hasTransferScoresInSemester}
+            raportExtra={printTargetPreview.draft.raportExtra}
+            catatanWali={printTargetPreview.draft.catatanWali}
+            statusKenaikanLabel={
+              STATUS_KENAIKAN_LABELS[printTargetPreview.draft.statusKenaikan] ??
+              printTargetPreview.draft.statusKenaikan
+            }
+            attendance={printTargetPreview.attendance}
+          />
+        </div>
+      )}
 
       {addYearOpen && (
         <SchoolModal

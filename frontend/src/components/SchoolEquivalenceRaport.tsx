@@ -1676,6 +1676,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             : `Draf rapor ${siswa.nama} berhasil disimpan.`),
       );
       await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
+      setExpandedInputSiswaId((prev) => (prev === siswa.id ? null : prev));
     } catch (failure) {
       setError(describeFetchError(failure, "Data rapor belum dapat disimpan."));
     } finally {
@@ -3330,6 +3331,38 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                                           attendance={preview.attendance}
                                           sheetClassName="rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
                                         />
+                                      </div>
+
+                                      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${isDark ? "border-slate-700 bg-slate-900/90" : "border-slate-200 bg-white"}`}>
+                                        <span className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                                          Akhir pratinjau rapor — <strong className={isDark ? "text-white" : "text-slate-900"}>{siswa.nama}</strong>
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => handlePrintStudent(siswa.id)}
+                                            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-extrabold shadow-xs transition ${
+                                              previewReady
+                                                ? "border border-emerald-700/40 bg-emerald-600 text-white hover:bg-emerald-500"
+                                                : "border border-amber-500/70 bg-amber-400 text-slate-950 hover:bg-amber-300"
+                                            }`}
+                                          >
+                                            <Printer size={14} />
+                                            {preview.isAllTransferSemester ? "Cetak Rekap Pindahan" : "Cetak / PDF Rapor"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setExpandedRaportSiswaId((prev) => (prev === siswa.id ? null : prev))}
+                                            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-1.5 text-xs font-extrabold transition ${
+                                              isDark
+                                                ? "border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700"
+                                                : "border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200"
+                                            }`}
+                                          >
+                                            <ChevronUp size={14} />
+                                            Tutup
+                                          </button>
+                                        </div>
                                       </div>
                                     </div>
                                   </td>

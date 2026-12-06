@@ -73,9 +73,11 @@ import {
   fetchWithTimeout,
   isCallerAborted,
   isTenantBlockedPayload,
+  LOGIN_FETCH_TIMEOUT_MS,
   readApiErrorMessage,
   TENANT_BLOCKED_EVENT,
   type TenantBlockedDetail,
+  verifyLoginSession,
 } from "./fetchWithTimeout";
 import { getPlanBySlug, hasPlanAccess, resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { formatEndDateId, getTrialCountdown, isTenantTrialStatus } from "./trialDates";
@@ -601,7 +603,7 @@ export function SchoolLogin() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
-      });
+      }, LOGIN_FETCH_TIMEOUT_MS);
       if (!response.ok) {
         let message = "Layanan login sekolah tidak tersedia.";
         if (response.headers.get("content-type")?.includes("application/json")) {
@@ -614,6 +616,8 @@ export function SchoolLogin() {
         }
         throw new Error(message);
       }
+      await verifyLoginSession("sekolah");
+      invalidateCache();
       try {
         const data: unknown = await response.json();
         if (typeof data === "object" && data !== null) {
@@ -663,7 +667,7 @@ export function SchoolLogin() {
         // Session cookie is already active even if optional JSON hydration fails
       }
       setPassword("");
-      navigate("/sekolah");
+      navigate("/sekolah", { replace: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Login gagal."));
     } finally {
@@ -706,10 +710,7 @@ export function SchoolHome() {
   if (fallbackSlug) {
     setCacheScope(fallbackSlug);
   }
-  // Never render operational dashboard optimistically from localStorage when tenant has an expiry date (e.g. trial); always verify against server time first.
-  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">(() =>
-    initialAuth && !initialAuth.expiresAt ? "ready" : "loading",
-  );
+  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">("loading");
   const [school, setSchool] = useState(() => initialAuth?.sekolah || formatSlugDisplayName(fallbackSlug));
   const [slug, setSlug] = useState(() => fallbackSlug);
   const [plan, setPlan] = useState<PlanSlug>(() => (initialAuth ? resolvePlanSlug(initialAuth.plan ?? initialAuth.rawPlan ?? null) : "basic"));
@@ -870,12 +871,8 @@ export function SchoolHome() {
     } catch (failure: unknown) {
       if (!isCallerAborted(failure, options?.signal)) {
         const message = describeFetchError(failure, "Sesi sekolah belum dapat diverifikasi.");
-        if (!initialAuth && status !== "ready") {
-          setError(message);
-          setStatus("error");
-        } else if (options?.manual) {
-          setError(message);
-        }
+        setError(message);
+        setStatus((current) => current === "ready" ? current : "error");
       }
     } finally {
       if (options?.manual && !options?.signal?.aborted) {
@@ -1074,7 +1071,7 @@ export function SchoolHome() {
     );
   }
   if (status === "loading") return <PortalSpinner label="Memuat portal sekolah" />;
-  if (status !== "ready") return <main className="school-dashboard min-h-screen bg-slate-950 p-8 text-white">{error || "Sesi tidak tersedia. Muat ulang halaman."}</main>;
+  if (status !== "ready") return <main className="school-dashboard min-h-screen bg-slate-950 p-8 text-white"><p role="alert">{error || "Sesi tidak tersedia."}</p><button type="button" className="mt-4 rounded-xl border border-white px-4 py-2" onClick={() => window.location.reload()}>Coba lagi</button></main>;
 
   return <TenantThemeProvider scope="sekolah" initialTheme={cachedTheme} plan={plan} onRequireUpgrade={openUpgradePrompt}>
     <MandatoryNotificationGate

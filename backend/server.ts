@@ -1171,6 +1171,7 @@ async function inspectExpiredSessionBlock(req: express.Request, role: "ADMIN" | 
 }
 
 app.post("/api/auth/sekolah/login", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const { email, password } = req.body || {};
   if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 1024) return res.status(400).json({ error: "Email dan kata sandi wajib diisi." });
   const clientIp = loginIp(req);
@@ -1185,6 +1186,8 @@ app.post("/api/auth/sekolah/login", async (req, res) => {
           blockedReason: "EXPIRED" | "SUSPENDED";
           expiresAt: string | null;
         }
+      | { blockedReason: "ACCOUNT" }
+      | { blockedReason: "SESSION" }
       | {
           token: string;
           nama: string;
@@ -1200,15 +1203,15 @@ app.post("/api/auth/sekolah/login", async (req, res) => {
     >(clientIp, email, async () => {
       const account = await prisma.akun.findUnique({ where: { email: email.trim().toLowerCase() } });
       const valid = await verifyPassword(password, account?.passwordHash || dummyHash);
-      if (!account || !valid || !account.aktif || account.peran !== "ADMIN" || !account.sekolahId || (req.tenant?.kind === "school" && account.sekolahId !== req.tenant.id)) return { kind: "failure" };
+      if (!account || !valid || account.peran !== "ADMIN" || (req.tenant?.kind === "school" && account.sekolahId && account.sekolahId !== req.tenant.id)) return { kind: "failure" };
+      if (!account.aktif || !account.sekolahId) return { kind: "success", value: { blockedReason: "ACCOUNT" } };
       const [token, schoolInfo] = await Promise.all([
         createLoginSession(account, new Date(Date.now() + sessionDurationMs)),
         prisma.sekolah
           .findUnique({
             where: { id: account.sekolahId },
             select: { nama: true, slug: true, plan: true, themeKey: true, status: true, expiresAt: true },
-          })
-          .catch(() => null),
+          }),
       ]);
       if (!token) {
         const reason = tenantBlockReason(schoolInfo);
@@ -1221,7 +1224,7 @@ app.post("/api/auth/sekolah/login", async (req, res) => {
             },
           };
         }
-        return { kind: "failure" };
+        return { kind: "success", value: { blockedReason: "SESSION" } };
       }
       const themeKey = await getGlobalTheme(prisma, schoolInfo?.themeKey);
       return {
@@ -1251,6 +1254,8 @@ app.post("/api/auth/sekolah/login", async (req, res) => {
     const loginVal = result.value;
     if (!("token" in loginVal)) {
       res.setHeader("Cache-Control", "no-store");
+      if (loginVal.blockedReason === "ACCOUNT") return res.status(403).json({ error: "Akun belum aktif atau belum terhubung ke sekolah. Hubungi pengelola." });
+      if (loginVal.blockedReason === "SESSION") return res.status(503).json({ error: "Sesi login belum dapat dibuat. Silakan coba lagi." });
       if (loginVal.blockedReason === "EXPIRED") {
         return res.status(403).json(buildTrialExpiredPayload(loginVal.expiresAt));
       }
@@ -1626,6 +1631,7 @@ app.get("/api/tenant/theme", async (req, res) => {
 });
 
 app.post("/api/auth/lms/login", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const { identitas, password, peran } = req.body || {};
   if (typeof identitas !== "string" || identitas.length > 254 || typeof password !== "string" || password.length > 1024 || (peran !== "SISWA" && peran !== "GURU")) return res.status(400).json({ error: "Periksa identitas, peran, dan kata sandi." });
   const clientIp = loginIp(req);
@@ -1640,6 +1646,8 @@ app.post("/api/auth/lms/login", async (req, res) => {
           blockedReason: "EXPIRED" | "SUSPENDED";
           expiresAt: string | null;
         }
+      | { blockedReason: "ACCOUNT" }
+      | { blockedReason: "SESSION" }
       | {
           token: string;
           nama: string;
@@ -1672,15 +1680,17 @@ app.post("/api/auth/lms/login", async (req, res) => {
           });
       const valid = await verifyPassword(password, account?.passwordHash || dummyHash);
       const related = account?.peran === "SISWA" ? account.siswa : account?.peran === "GURU" ? account.guru : null;
-      if (!account || !valid || account.peran !== peran || !account.aktif || !account.sekolahId || (req.tenant?.kind === "school" && account.sekolahId !== req.tenant.id) || !related || related.sekolahId !== account.sekolahId || related.status !== "Aktif" || (peran === "SISWA" ? !!account.guruId : !!account.siswaId)) return { kind: "failure" };
+      if (!account || !valid || account.peran !== peran || (req.tenant?.kind === "school" && account.sekolahId && account.sekolahId !== req.tenant.id)) return { kind: "failure" };
+      if (!account.aktif || !account.sekolahId || !related || related.sekolahId !== account.sekolahId || related.status !== "Aktif" || (peran === "SISWA" ? !!account.guruId : !!account.siswaId)) {
+        return { kind: "success", value: { blockedReason: "ACCOUNT" } };
+      }
       const token = await createLoginSession(account, new Date(Date.now() + sessionDurationMs));
       if (!token) {
         const schoolInfo = await prisma.sekolah
           .findUnique({
             where: { id: account.sekolahId },
             select: { status: true, plan: true, expiresAt: true },
-          })
-          .catch(() => null);
+          });
         const reason = tenantBlockReason(schoolInfo);
         if (reason === "EXPIRED" || reason === "SUSPENDED") {
           return {
@@ -1691,7 +1701,7 @@ app.post("/api/auth/lms/login", async (req, res) => {
             },
           };
         }
-        return { kind: "failure" };
+        return { kind: "success", value: { blockedReason: "SESSION" } };
       }
       return {
         kind: "success",
@@ -1717,6 +1727,8 @@ app.post("/api/auth/lms/login", async (req, res) => {
     const lmsVal = result.value;
     if (!("token" in lmsVal)) {
       res.setHeader("Cache-Control", "no-store");
+      if (lmsVal.blockedReason === "ACCOUNT") return res.status(403).json({ error: "Akun belum aktif atau belum terhubung ke sekolah. Hubungi admin sekolah." });
+      if (lmsVal.blockedReason === "SESSION") return res.status(503).json({ error: "Sesi login belum dapat dibuat. Silakan coba lagi." });
       if (lmsVal.blockedReason === "EXPIRED") {
         return res.status(403).json(buildTrialExpiredPayload(lmsVal.expiresAt));
       }

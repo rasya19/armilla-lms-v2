@@ -26,9 +26,11 @@ import {
   fetchWithTimeout,
   isCallerAborted,
   isTenantBlockedPayload,
+  LOGIN_FETCH_TIMEOUT_MS,
   readApiErrorMessage,
   TENANT_BLOCKED_EVENT,
   type TenantBlockedDetail,
+  verifyLoginSession,
 } from "./fetchWithTimeout";
 import { resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { TeacherPortal } from "./TeacherPortal";
@@ -68,7 +70,7 @@ async function post<T = unknown>(url: string, body?: object): Promise<T | null> 
   const response = await fetchWithTimeout(url, {
     method: "POST",
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
-  });
+  }, url === "/api/auth/lms/login" ? LOGIN_FETCH_TIMEOUT_MS : undefined);
   if (!response.ok) {
     let message = `Permintaan gagal (status ${response.status}).`;
     if (response.headers.get("content-type")?.includes("application/json")) {
@@ -171,6 +173,10 @@ export function LmsLogin() {
         wajibGantiPassword?: boolean;
         user?: { nama?: string; peran?: "SISWA" | "GURU"; wajibGantiPassword?: boolean };
       }>("/api/auth/lms/login", { peran, identitas, password });
+      if (!data || typeof data.nama !== "string" || data.peran !== peran || typeof data.wajibGantiPassword !== "boolean") {
+        throw new Error("Respons login tidak valid. Silakan coba lagi.");
+      }
+      await verifyLoginSession("lms", peran);
       if (data && typeof data.nama === "string" && (data.peran === "SISWA" || data.peran === "GURU")) {
         saveAuthCache<LmsAuthCache>("lms", {
           token: data.token,
@@ -182,7 +188,7 @@ export function LmsLogin() {
         });
       }
       setPassword("");
-      navigate("/lms");
+      navigate("/lms", { replace: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Login gagal."));
     } finally {
@@ -215,6 +221,8 @@ export function LmsLogin() {
         }
         setPeran(role);
         setIdentitas("");
+        setPassword("");
+        setShowPassword(false);
         setError("");
       }}
     />
@@ -268,10 +276,7 @@ export function LmsHome() {
       ? { nama: initialCache.nama, peran: initialCache.peran, wajibGantiPassword: Boolean(initialCache.wajibGantiPassword) }
       : null,
   );
-  // Never render LMS portal optimistically from localStorage when tenant has an expiry date (e.g. trial); always verify against server time first.
-  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">(() =>
-    initialCache && !initialCache.expiresAt ? "ready" : "loading",
-  );
+  const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "blocked" | "error">("loading");
   const [blockedMessage, setBlockedMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -376,12 +381,8 @@ export function LmsHome() {
         })
         .catch((failure: unknown) => {
           if (!isCallerAborted(failure, controller.signal)) {
-            if (!initialCache || initialCache.expiresAt) {
-              setError(describeFetchError(failure, "Layanan sesi LMS tidak tersedia."));
-              setStatus("error");
-            } else {
-              setError(describeFetchError(failure, "Koneksi ke server LMS lambat."));
-            }
+            setError(describeFetchError(failure, "Layanan sesi LMS tidak tersedia."));
+            setStatus((current) => current === "ready" ? current : "error");
           }
         });
     };
@@ -458,7 +459,7 @@ export function LmsHome() {
     );
   }
   if (status === "loading") return <PortalSpinner label="Memuat portal LMS" />;
-  if (status !== "ready" || !session) return <main className="min-h-screen bg-slate-950 p-8 text-white">{error || "Layanan sesi tidak tersedia. Muat ulang halaman."}</main>;
+  if (status !== "ready" || !session) return <main className="min-h-screen bg-slate-950 p-8 text-white"><p role="alert">{error || "Layanan sesi tidak tersedia."}</p><button type="button" className="mt-4 rounded-xl border border-white px-4 py-2" onClick={() => window.location.reload()}>Coba lagi</button></main>;
   return (
     <TenantThemeProvider scope="lms" plan={session.plan}>
       <MandatoryNotificationGate

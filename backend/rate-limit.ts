@@ -86,6 +86,7 @@ export function createMemoryRateLimiter(options: {
 }
 
 export const LOGIN_MAX_FAILURES = 10;
+export const LOGIN_MAX_IP_FAILURES = 500;
 export const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 
 export const PPDB_MAX_SUBMISSIONS = 5;
@@ -97,7 +98,7 @@ export function createLoginFailureLimiter(options?: {
 }) {
   const maxAttempts = options?.maxFailures ?? LOGIN_MAX_FAILURES;
   const windowMs = options?.windowMs ?? LOGIN_WINDOW_MS;
-  const byIp = createMemoryRateLimiter({ windowMs, maxAttempts });
+  const byIp = createMemoryRateLimiter({ windowMs, maxAttempts: LOGIN_MAX_IP_FAILURES });
   const byIdentity = createMemoryRateLimiter({ windowMs, maxAttempts });
 
   const normIp = (ip: string) => `ip:${(ip || "unknown").trim().toLowerCase()}`;

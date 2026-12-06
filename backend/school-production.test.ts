@@ -18,6 +18,7 @@ test("production routes work without an opt-in while enforcing authentication an
   const passwordHash = await hashPassword("test-password");
   let schoolStatus = "ACTIVE";
   let schoolLookupFails = false;
+  let sessionRace = false;
   let summaryFails = false;
   let sessions = 0;
   const account = { id: "account-id", nama: "Penguji", email: "test@example.invalid", passwordHash, aktif: true, peran: "ADMIN", sekolahId: "school-id" };
@@ -39,7 +40,7 @@ test("production routes work without an opt-in while enforcing authentication an
     value: async (fn: (tx: object) => Promise<unknown>) => {
       let queryCount = 0;
       return fn({
-        $queryRaw: async () => ++queryCount === 1 ? [loginAccount] : [{ status: schoolStatus, expiresAt: null }],
+        $queryRaw: async () => ++queryCount === 1 ? [sessionRace ? { ...loginAccount, passwordHash: "changed" } : loginAccount] : [{ status: schoolStatus, expiresAt: null }],
         sesiAkun: { create: async () => { sessions++; } },
         sekolah: { findUnique: async () => null, create: async () => ({ id: "school-id" }) },
         akun: {
@@ -185,6 +186,7 @@ test("production routes work without an opt-in while enforcing authentication an
     sessions = 0;
     const authenticated = await login();
     assert.equal(authenticated.status, 200);
+    assert.equal(authenticated.headers.get("cache-control"), "no-store");
     assert.match(authenticated.headers.get("set-cookie") ?? "", /HttpOnly; Secure; SameSite=Strict/);
     const cookie = (authenticated.headers.get("set-cookie") ?? "").split(";")[0];
     assert.equal((await request("GET", "/api/auth/sekolah/session", { cookie })).status, 200);
@@ -454,6 +456,16 @@ test("production routes work without an opt-in while enforcing authentication an
     assert.equal((await login()).status, 403);
     assert.equal(sessions, 1);
     schoolStatus = "ACTIVE";
+    loginAccount = { ...account, aktif: false };
+    const inactiveAdmin = await login();
+    assert.equal(inactiveAdmin.status, 403);
+    assert.match((await inactiveAdmin.json()).error, /belum aktif/);
+    loginAccount = account;
+    sessionRace = true;
+    const racedLogin = await login();
+    assert.equal(racedLogin.status, 503);
+    assert.match((await racedLogin.json()).error, /Sesi login/);
+    sessionRace = false;
     loginAccount = { ...account, peran: "GURU", guruId: "teacher-id", siswaId: null, guru: { sekolahId: "school-id", status: "Aktif" }, siswa: null, wajibGantiPassword: true };
     const lmsLogin = await fetch(base + "/api/auth/lms/login", {
       method: "POST",
@@ -463,6 +475,22 @@ test("production routes work without an opt-in while enforcing authentication an
     assert.equal(lmsLogin.status, 200);
     assert.equal((await lmsLogin.json()).wajibGantiPassword, true);
     assert.equal(sessions, 2);
+    const teacherAccount = loginAccount;
+    loginAccount = { ...teacherAccount, guru: null };
+    const unlinkedTeacher = await fetch(base + "/api/auth/lms/login", {
+      method: "POST",
+      headers: { "x-test-host": schoolHost, origin: `https://${schoolHost}`, "content-type": "application/json", "x-vercel-forwarded-for": "192.0.2.1" },
+      body: JSON.stringify({ identitas: account.email, password: "test-password", peran: "GURU" }),
+    });
+    assert.equal(unlinkedTeacher.status, 403);
+    assert.match((await unlinkedTeacher.json()).error, /belum terhubung/);
+    const wrongPassword = await fetch(base + "/api/auth/lms/login", {
+      method: "POST",
+      headers: { "x-test-host": schoolHost, origin: `https://${schoolHost}`, "content-type": "application/json", "x-vercel-forwarded-for": "192.0.2.1" },
+      body: JSON.stringify({ identitas: account.email, password: "wrong-password", peran: "GURU" }),
+    });
+    assert.equal(wrongPassword.status, 401);
+    loginAccount = teacherAccount;
     const wrongTeacher = await fetch(base + "/api/auth/lms/login", {
       method: "POST",
       headers: { "x-test-host": "lain.rsch.my.id", origin: "https://lain.rsch.my.id", "content-type": "application/json", "x-vercel-forwarded-for": "192.0.2.1" },

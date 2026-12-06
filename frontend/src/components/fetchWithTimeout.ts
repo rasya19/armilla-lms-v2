@@ -2,6 +2,7 @@ import { clearAuthCache } from "./authSessionCache";
 import { invalidateCache } from "./schoolCache";
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+export const LOGIN_FETCH_TIMEOUT_MS = 30_000;
 export const TENANT_BLOCKED_EVENT = "siput:tenant-blocked";
 
 export type TenantBlockedDetail = {
@@ -95,6 +96,22 @@ export function describeFetchError(
     return error.message;
   }
   return fallback;
+}
+
+export async function verifyLoginSession(scope: "sekolah" | "lms", expectedRole?: "SISWA" | "GURU"): Promise<void> {
+  const response = await fetchWithTimeout(`/api/auth/${scope}/session`, { cache: "no-store" }, LOGIN_FETCH_TIMEOUT_MS);
+  if (response.status === 401) {
+    throw new Error("Login berhasil, tetapi sesi tidak tersimpan. Periksa pengaturan cookie browser lalu coba lagi.");
+  }
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    throw new Error(readApiErrorMessage(body, "Sesi login belum dapat diverifikasi. Silakan coba lagi."));
+  }
+  const data: unknown = await response.json().catch(() => null);
+  if (!data || typeof data !== "object" || !("nama" in data) || typeof data.nama !== "string" ||
+      (scope === "lms" && (!("peran" in data) || data.peran !== expectedRole))) {
+    throw new Error("Respons sesi login tidak valid. Silakan coba lagi.");
+  }
 }
 
 export async function fetchWithTimeout(

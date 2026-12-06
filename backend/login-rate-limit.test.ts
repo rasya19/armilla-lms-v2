@@ -3,6 +3,16 @@ import { createHmac, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Pool } from "pg";
 import { loginClientIp, loginRateLimit, rateLimitSecret } from "./login-rate-limit.js";
+import { createLoginFailureLimiter } from "./rate-limit.js";
+
+test("shared school IP does not lock unrelated users after ten failed logins", () => {
+  const limiter = createLoginFailureLimiter();
+  for (let i = 0; i < 10; i++) limiter.recordFailure("192.0.2.1", "student-a");
+  assert.equal(limiter.check("192.0.2.1", "student-a").allowed, false);
+  assert.equal(limiter.check("192.0.2.1", "student-b").allowed, true);
+  for (let i = 10; i < 500; i++) limiter.recordFailure("192.0.2.1", `other-${i}`);
+  assert.equal(limiter.check("192.0.2.1", "student-b").allowed, false);
+});
 
 test("login limiter secret validation", () => {
   assert.equal(rateLimitSecret("ab".repeat(32)), "ab".repeat(32));

@@ -982,9 +982,17 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
 
       const existing = await prisma.ujian.findFirst({ where: { id: req.params.id, sekolahId } });
       if (!existing) return res.status(404).json({ error: "Paket ujian tidak ditemukan." });
-      if (peran === "GURU" && sessionGuruId && existing.guruId !== sessionGuruId) {
-        const scope = await resolveTeacherScope(sekolahId, sessionGuruId);
-        if (!scope.isWaliKelas) return res.status(403).json({ error: "Anda tidak memiliki akses untuk mengubah ujian ini." });
+      let teacherScope: Awaited<ReturnType<typeof resolveTeacherScope>> | null = null;
+      if (peran === "GURU" && sessionGuruId) {
+        teacherScope = await resolveTeacherScope(sekolahId, sessionGuruId);
+        const canManageExisting =
+          existing.guruId === sessionGuruId ||
+          teacherScope.isWaliKelas ||
+          (teacherScope.assignedKelasIds.includes(existing.kelasId) &&
+            teacherScope.assignedMapelIds.includes(existing.mapelId));
+        if (!canManageExisting) {
+          return res.status(403).json({ error: "Anda tidak memiliki akses untuk mengubah ujian ini." });
+        }
       }
 
       const data: Record<string, unknown> = {};
@@ -992,17 +1000,38 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
       if (req.body?.durasiMenit !== undefined) data.durasiMenit = cleanInt(req.body.durasiMenit, 5, 360, existing.durasiMenit);
       if (req.body?.kkm !== undefined && Number.isFinite(Number(req.body.kkm))) data.kkm = Math.max(0, Math.min(100, Number(req.body.kkm)));
       if (typeof req.body?.kelasId === "string" && req.body.kelasId.trim()) {
+        if (
+          teacherScope &&
+          !teacherScope.isWaliKelas &&
+          req.body.kelasId !== existing.kelasId &&
+          !teacherScope.assignedKelasIds.includes(req.body.kelasId)
+        ) {
+          return res.status(403).json({ error: "Anda hanya dapat memindahkan ujian ke kelas yang Anda ampu." });
+        }
         const kelas = await prisma.kelas.findFirst({ where: { id: req.body.kelasId, sekolahId }, select: { id: true } });
         if (!kelas) return res.status(400).json({ error: "Kelas target tidak ditemukan." });
         data.kelasId = kelas.id;
       }
+      let nextMulai = existing.mulai;
+      let nextSelesai = existing.selesai;
       if (typeof req.body?.mulai === "string") {
         const mulai = new Date(req.body.mulai);
-        if (!Number.isNaN(mulai.getTime())) data.mulai = mulai;
+        if (Number.isNaN(mulai.getTime())) {
+          return res.status(400).json({ error: "Format waktu mulai tidak valid." });
+        }
+        data.mulai = mulai;
+        nextMulai = mulai;
       }
       if (typeof req.body?.selesai === "string") {
         const selesai = new Date(req.body.selesai);
-        if (!Number.isNaN(selesai.getTime())) data.selesai = selesai;
+        if (Number.isNaN(selesai.getTime())) {
+          return res.status(400).json({ error: "Format waktu selesai tidak valid." });
+        }
+        data.selesai = selesai;
+        nextSelesai = selesai;
+      }
+      if ((data.mulai || data.selesai) && nextSelesai.getTime() <= nextMulai.getTime()) {
+        return res.status(400).json({ error: "Waktu selesai harus lebih akhir daripada waktu mulai." });
       }
       if (typeof req.body?.dipublikasikan === "boolean") data.dipublikasikan = req.body.dipublikasikan;
       if (req.body?.visibility !== undefined) {
@@ -1036,11 +1065,14 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
       if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
       const { sekolahId, peran, guruId: sessionGuruId } = auth.session;
 
-      const target = await prisma.ujian.findFirst({ where: { id: req.params.id, sekolahId }, select: { id: true, guruId: true } });
+      const target = await prisma.ujian.findFirst({ where: { id: req.params.id, sekolahId }, select: { id: true, guruId: true, kelasId: true, mapelId: true } });
       if (!target) return res.status(404).json({ error: "Paket ujian tidak ditemukan." });
       if (peran === "GURU" && sessionGuruId && target.guruId !== sessionGuruId) {
         const scope = await resolveTeacherScope(sekolahId, sessionGuruId);
-        if (!scope.isWaliKelas) return res.status(403).json({ error: "Anda tidak memiliki akses untuk mengganti token ujian ini." });
+        const canManageToken =
+          scope.isWaliKelas ||
+          (scope.assignedKelasIds.includes(target.kelasId) && scope.assignedMapelIds.includes(target.mapelId));
+        if (!canManageToken) return res.status(403).json({ error: "Anda tidak memiliki akses untuk mengganti token ujian ini." });
       }
 
       const tokenKode = generateExamToken();

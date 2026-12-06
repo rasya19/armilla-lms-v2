@@ -27,6 +27,7 @@ import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
 import { CbtAiGeneratorPanel } from "./CbtAiGeneratorPanel";
 import { CbtImportPanel } from "./CbtImportPanel";
 import { buildKopSuratProfile, renderKopSuratHtml } from "./KopSurat";
+import { SchoolModal } from "./SchoolModal";
 import type { SchoolProfile } from "./schoolProfile";
 import {
   CBT_CATEGORIES,
@@ -225,6 +226,13 @@ function sandboxHeaders(sandboxRole?: "GURU" | "SISWA", extra?: Record<string, s
   };
 }
 
+function toLocalDateTimeInput(raw?: string | null, fallbackOffsetMinutes = 0): string {
+  const parsed = raw ? new Date(raw) : new Date(Date.now() + fallbackOffsetMinutes * 60_000);
+  const safeDate = Number.isNaN(parsed.getTime()) ? new Date(Date.now() + fallbackOffsetMinutes * 60_000) : parsed;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${safeDate.getFullYear()}-${pad(safeDate.getMonth() + 1)}-${pad(safeDate.getDate())}T${pad(safeDate.getHours())}:${pad(safeDate.getMinutes())}`;
+}
+
 function useCbtOverview(sandboxRole?: "GURU" | "SISWA") {
   const [ujianList, setUjianList] = useState<UjianItem[]>([]);
   const [kelasList, setKelasList] = useState<Array<{ id: string; nama: string }>>([]);
@@ -234,12 +242,12 @@ function useCbtOverview(sandboxRole?: "GURU" | "SISWA") {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
+  const reload = useCallback(async (signal?: AbortSignal, options?: { silent?: boolean }) => {
+    if (!options?.silent) setLoading(true);
     try {
       const headers = sandboxHeaders(sandboxRole);
       const res = await fetchWithTimeout("/api/sekolah/cbt/ujian", { signal, ...(headers ? { headers } : {}) });
-      const body = (await res.json()) as {
+      const body = (await res.json().catch(() => ({}))) as {
         ujian?: UjianItem[];
         kelas?: Array<{ id: string; nama: string }>;
         mapel?: Array<{ id: string; nama: string; kkm: number }>;
@@ -1595,65 +1603,97 @@ export function CbtBankSoalView({
 export function CbtJadwalView({ onOpenSettings, sandboxRole }: { onOpenSettings?: () => void; sandboxRole?: "GURU" | "SISWA" } = {}) {
   const isDark = useTenantTheme() === "dark";
   const { ujianList, kelasList, loading, error, setError, reload } = useCbtOverview(sandboxRole);
-  const [busy, setBusy] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [rotatingTokenId, setRotatingTokenId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingUjian, setEditingUjian] = useState<UjianItem | null>(null);
   const [kelasId, setKelasId] = useState("");
   const [mulai, setMulai] = useState("");
   const [selesai, setSelesai] = useState("");
   const [dipublikasikan, setDipublikasikan] = useState(true);
+  const [modalError, setModalError] = useState("");
+
+  function closeEditModal() {
+    setEditingUjian(null);
+    setKelasId("");
+    setMulai("");
+    setSelesai("");
+    setDipublikasikan(true);
+    setModalError("");
+    setSavingSchedule(false);
+  }
 
   function startEdit(u: UjianItem) {
-    setEditingId(u.id);
+    setError("");
+    setModalError("");
+    setSavingSchedule(false);
+    setEditingUjian(u);
     setKelasId(u.kelas.id);
-    setMulai(new Date(u.mulai).toISOString().slice(0, 16));
-    setSelesai(new Date(u.selesai).toISOString().slice(0, 16));
+    setMulai(toLocalDateTimeInput(u.mulai, 0));
+    setSelesai(toLocalDateTimeInput(u.selesai, Math.max(u.durasiMenit || 60, 30)));
     setDipublikasikan(u.dipublikasikan);
   }
 
   async function saveSchedule(event: React.FormEvent) {
     event.preventDefault();
-    if (!editingId) return;
-    setBusy(true);
+    if (!editingUjian || savingSchedule) return;
+
+    const mulaiDate = new Date(mulai);
+    const selesaiDate = new Date(selesai);
+    if (Number.isNaN(mulaiDate.getTime()) || Number.isNaN(selesaiDate.getTime())) {
+      setModalError("Format waktu mulai atau selesai tidak valid.");
+      return;
+    }
+    if (selesaiDate.getTime() <= mulaiDate.getTime()) {
+      setModalError("Waktu selesai harus lebih akhir daripada waktu mulai.");
+      return;
+    }
+
+    const targetId = editingUjian.id;
+    const targetJudul = editingUjian.judul;
+    setSavingSchedule(true);
+    setModalError("");
     setError("");
     setNotice("");
     try {
-      const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${editingId}`, {
+      const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${targetId}`, {
         method: "PATCH",
         headers: sandboxHeaders(sandboxRole, { "Content-Type": "application/json" }),
         body: JSON.stringify({
           kelasId,
-          mulai: new Date(mulai).toISOString(),
-          selesai: new Date(selesai).toISOString(),
+          mulai: mulaiDate.toISOString(),
+          selesai: selesaiDate.toISOString(),
           dipublikasikan,
         }),
       });
-      const body = (await res.json()) as { message?: string; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
       if (!res.ok) throw new Error(body.error || "Gagal memperbarui jadwal.");
-      setNotice(body.message || "Jadwal diperbarui.");
-      setEditingId(null);
-      await reload();
+      closeEditModal();
+      setNotice(body.message || `Jadwal ${targetJudul} diperbarui.`);
+      await reload(undefined, { silent: true });
     } catch (failure) {
-      setError(describeFetchError(failure, "Jadwal ujian belum dapat disimpan."));
+      setModalError(describeFetchError(failure, "Jadwal ujian belum dapat disimpan."));
     } finally {
-      setBusy(false);
+      setSavingSchedule(false);
     }
   }
 
   async function rotateToken(id: string) {
-    setBusy(true);
+    if (rotatingTokenId) return;
+    setRotatingTokenId(id);
+    setError("");
     setNotice("");
     try {
       const headers = sandboxHeaders(sandboxRole);
       const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${id}/token`, { method: "POST", ...(headers ? { headers } : {}) });
-      const body = (await res.json()) as { tokenKode?: string; message?: string; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { tokenKode?: string; message?: string; error?: string };
       if (!res.ok) throw new Error(body.error || "Gagal mengganti token.");
       setNotice(`Token baru aktif: ${body.tokenKode}`);
-      await reload();
+      await reload(undefined, { silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Token belum dapat digenerasi."));
     } finally {
-      setBusy(false);
+      setRotatingTokenId(null);
     }
   }
 
@@ -1661,6 +1701,12 @@ export function CbtJadwalView({ onOpenSettings, sandboxRole }: { onOpenSettings?
     navigator.clipboard?.writeText(token);
     setNotice(`Token ${token} disalin ke papan klip.`);
   }
+
+  const editKelasOptions = editingUjian
+    ? kelasList.some((k) => k.id === editingUjian.kelas.id)
+      ? kelasList
+      : [editingUjian.kelas, ...kelasList]
+    : kelasList;
 
   return (
     <section className="dashboard-glass space-y-6 rounded-2xl p-6">
@@ -1681,89 +1727,159 @@ export function CbtJadwalView({ onOpenSettings, sandboxRole }: { onOpenSettings?
       {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{notice}</p>}
 
-      {editingId && (
-        <form onSubmit={saveSchedule} className={`space-y-4 rounded-2xl p-5 ${panelCls(isDark)}`}>
-          <h3 className="flex items-center gap-2 text-base font-bold">
-            <CalendarDays size={18} className="text-sky-600" />
-            Atur Ulang Jadwal Sesi CBT
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block text-xs font-bold">
-              Kelas Target
-              <select value={kelasId} onChange={(e) => setKelasId(e.target.value)} className={fieldCls(isDark)}>
-                {kelasList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
-              </select>
-            </label>
-            <label className="block text-xs font-bold">
-              Waktu Mulai
-              <input type="datetime-local" required value={mulai} onChange={(e) => setMulai(e.target.value)} className={fieldCls(isDark)} />
-            </label>
-            <label className="block text-xs font-bold">
-              Waktu Selesai
-              <input type="datetime-local" required value={selesai} onChange={(e) => setSelesai(e.target.value)} className={fieldCls(isDark)} />
-            </label>
-          </div>
-          <label className="flex items-center gap-2 text-xs font-bold">
-            <input type="checkbox" checked={dipublikasikan} onChange={(e) => setDipublikasikan(e.target.checked)} />
-            Publikasikan sesi ujian ini ke portal warga belajar
-          </label>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setEditingId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold">
-              Batal
-            </button>
-            <button type="submit" disabled={busy} className="master-primary px-5 py-2.5 text-xs">
-              Simpan Jadwal Ujian
-            </button>
-          </div>
-        </form>
-      )}
-
       {loading ? (
         <CardGridSkeleton count={3} columns={3} />
       ) : ujianList.length === 0 ? (
         <EmptyState title="Belum ada jadwal ujian CBT" description="Buat paket ujian pada menu Kelola Bank Soal & Ujian terlebih dahulu." />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {ujianList.map((u) => (
-            <div key={u.id} className={`flex flex-col justify-between gap-4 rounded-2xl p-5 ${panelCls(isDark)}`}>
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase text-sky-600">{u.kode} · {u.mapel.nama}</span>
-                  <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${u.dipublikasikan ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-900"}`}>
-                    {u.dipublikasikan ? "DIPUBLIKASIKAN" : "DRAF"}
-                  </span>
-                </div>
-                <h4 className="mt-1 text-base font-bold">{u.judul}</h4>
-                <p className={`mt-1 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                  Kelas Target: <strong>{u.kelas.nama}</strong> · Durasi: {u.durasiMenit} menit · {u._count.soal} Butir Soal
-                </p>
-                <p className={`mt-1 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                  Jadwal: {new Date(u.mulai).toLocaleString("id-ID")} s/d {new Date(u.selesai).toLocaleString("id-ID")}
-                </p>
-              </div>
-
-              <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${isDark ? "border-slate-800 bg-slate-950/60" : "border-sky-200 bg-sky-50/70"}`}>
+          {ujianList.map((u) => {
+            const isRotatingThis = rotatingTokenId === u.id;
+            return (
+              <div key={u.id} className={`flex flex-col justify-between gap-4 rounded-2xl p-5 ${panelCls(isDark)}`}>
                 <div>
-                  <p className="text-[10px] font-bold uppercase text-sky-700">Token Masuk Peserta</p>
-                  <p className="font-mono text-lg font-black tracking-widest">{u.tokenKode || "------"}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase text-sky-600">{u.kode} · {u.mapel.nama}</span>
+                    <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${u.dipublikasikan ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-900"}`}>
+                      {u.dipublikasikan ? "DIPUBLIKASIKAN" : "DRAF"}
+                    </span>
+                  </div>
+                  <h4 className="mt-1 text-base font-bold">{u.judul}</h4>
+                  <p className={`mt-1 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                    Kelas Target: <strong>{u.kelas.nama}</strong> · Durasi: {u.durasiMenit} menit · {u._count.soal} Butir Soal
+                  </p>
+                  <p className={`mt-1 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                    Jadwal: {new Date(u.mulai).toLocaleString("id-ID")} s/d {new Date(u.selesai).toLocaleString("id-ID")}
+                  </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {u.tokenKode && (
-                    <button type="button" onClick={() => copyToken(u.tokenKode!)} className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-bold text-sky-900">
-                      <Copy size={12} /> Salin
+
+                <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${isDark ? "border-slate-800 bg-slate-950/60" : "border-sky-200 bg-sky-50/70"}`}>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-sky-700">Token Masuk Peserta</p>
+                    <p className="font-mono text-lg font-black tracking-widest">{u.tokenKode || "------"}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {u.tokenKode && (
+                      <button
+                        type="button"
+                        onClick={() => copyToken(u.tokenKode!)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-bold text-sky-900 transition hover:bg-sky-50"
+                      >
+                        <Copy size={12} /> Salin
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isRotatingThis}
+                      onClick={() => void rotateToken(u.id)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-sky-700 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <KeyRound size={12} /> {isRotatingThis ? "Memproses..." : "Token Baru"}
                     </button>
-                  )}
-                  <button type="button" disabled={busy} onClick={() => void rotateToken(u.id)} className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800">
-                    <KeyRound size={12} /> Token Baru
-                  </button>
-                  <button type="button" onClick={() => startEdit(u)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800">
-                    Ubah Jadwal
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => startEdit(u)}
+                      className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-sky-400 hover:bg-sky-50"
+                    >
+                      Ubah Jadwal
+                    </button>
+                  </div>
                 </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {editingUjian && (
+        <SchoolModal
+          key={editingUjian.id}
+          title="Atur Ulang Jadwal Sesi CBT"
+          titleIcon={<CalendarDays size={20} className="text-sky-600" />}
+          busy={savingSchedule}
+          onClose={closeEditModal}
+        >
+          <form onSubmit={saveSchedule} className="mt-4 space-y-4">
+            <div className={`rounded-xl border px-3.5 py-2.5 text-xs ${isDark ? "border-slate-700 bg-slate-900/70 text-slate-200" : "border-sky-200 bg-sky-50/70 text-slate-800"}`}>
+              <p className="font-bold uppercase tracking-wide text-sky-700">{editingUjian.kode} · {editingUjian.mapel.nama}</p>
+              <p className="mt-0.5 text-sm font-extrabold">{editingUjian.judul}</p>
+            </div>
+
+            {modalError && (
+              <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+                {modalError}
+              </p>
+            )}
+
+            <div className="space-y-3">
+              <label className="block text-xs font-bold">
+                Kelas Target
+                <select
+                  value={kelasId}
+                  onChange={(e) => setKelasId(e.target.value)}
+                  disabled={savingSchedule}
+                  className={fieldCls(isDark)}
+                >
+                  {editKelasOptions.map((k) => (
+                    <option key={k.id} value={k.id}>{k.nama}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-bold">
+                  Waktu Mulai
+                  <input
+                    type="datetime-local"
+                    required
+                    value={mulai}
+                    disabled={savingSchedule}
+                    onChange={(e) => setMulai(e.target.value)}
+                    className={fieldCls(isDark)}
+                  />
+                </label>
+                <label className="block text-xs font-bold">
+                  Waktu Selesai
+                  <input
+                    type="datetime-local"
+                    required
+                    value={selesai}
+                    disabled={savingSchedule}
+                    onChange={(e) => setSelesai(e.target.value)}
+                    className={fieldCls(isDark)}
+                  />
+                </label>
               </div>
             </div>
-          ))}
-        </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
+              <input
+                type="checkbox"
+                checked={dipublikasikan}
+                disabled={savingSchedule}
+                onChange={(e) => setDipublikasikan(e.target.checked)}
+              />
+              Publikasikan sesi ujian ini ke portal warga belajar
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingSchedule}
+                onClick={closeEditModal}
+                className="cursor-pointer rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold transition hover:bg-slate-100 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingSchedule}
+                className="master-primary cursor-pointer px-5 py-2.5 text-xs disabled:opacity-50"
+              >
+                {savingSchedule ? "Menyimpan..." : "Simpan Jadwal Ujian"}
+              </button>
+            </div>
+          </form>
+        </SchoolModal>
       )}
     </section>
   );

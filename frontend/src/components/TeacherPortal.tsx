@@ -600,7 +600,7 @@ export function TeacherPortal({
             </p>
           )}
 
-          <div className={`animate-page-enter mx-auto ${desktopSidebarOpen ? "max-w-7xl" : "max-w-full"} space-y-6 p-4 pb-28 transition-all duration-300 sm:p-6 md:pb-10`}>
+          <div className={`animate-page-enter mx-auto ${desktopSidebarOpen ? "max-w-7xl" : "max-w-full"} space-y-6 p-4 pb-28 transition-all duration-300 sm:p-6 lg:pb-10`}>
             {view === "beranda" && (
               <TeacherBerandaSection
                 data={beranda}

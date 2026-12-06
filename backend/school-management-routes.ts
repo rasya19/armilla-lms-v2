@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { Request } from "express";
+import type { Request, RequestHandler } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { parseTeacher } from "./school-input.js";
@@ -8,7 +8,7 @@ import { parsePlacement } from "./class-input.js";
 
 export function schoolManagementRoutes(schoolForRequest: (req: Request) => Promise<string | null>) {
   const router = Router();
-  router.use(async (req, res, next) => {
+  const requireSchoolSession: RequestHandler = async (req, res, next) => {
     try {
       const sekolahId = await schoolForRequest(req);
       if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
@@ -18,9 +18,9 @@ export function schoolManagementRoutes(schoolForRequest: (req: Request) => Promi
       console.error("Gagal memeriksa sesi sekolah:", error);
       return res.status(503).json({ error: "Sesi sekolah belum tersedia." });
     }
-  });
+  };
 
-  router.post("/siswa", async (req, res) => {
+  router.post("/siswa", requireSchoolSession, async (req, res) => {
     const parsed = parseStudentImport([req.body]);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
     const placement = req.body?.kelasId === undefined ? { kelasId: null } : parsePlacement({ kelasId: req.body.kelasId, expectedKelasId: null });
@@ -48,7 +48,7 @@ export function schoolManagementRoutes(schoolForRequest: (req: Request) => Promi
     }
   });
 
-  router.get("/:jenis(guru|siswa)/:id", async (req, res) => {
+  router.get("/:jenis(guru|siswa)/:id", requireSchoolSession, async (req, res) => {
     try {
       const where = { id: req.params.id, sekolahId: res.locals.sekolahId as string };
       const data = req.params.jenis === "guru"
@@ -62,7 +62,7 @@ export function schoolManagementRoutes(schoolForRequest: (req: Request) => Promi
     }
   });
 
-  router.patch("/:jenis(guru|siswa)/:id", async (req, res) => {
+  router.patch("/:jenis(guru|siswa)/:id", requireSchoolSession, async (req, res) => {
     const teacher = req.params.jenis === "guru" ? parseTeacher(req.body) : null;
     const parsedStudent = req.params.jenis === "siswa" ? parseStudentImport([req.body]) : null;
     const student = parsedStudent && "rows" in parsedStudent ? parsedStudent.rows[0] : null;
@@ -112,7 +112,7 @@ export function schoolManagementRoutes(schoolForRequest: (req: Request) => Promi
     }
   });
 
-  router.patch("/:jenis(guru|siswa)/:id/status", async (req, res) => {
+  router.patch("/:jenis(guru|siswa)/:id/status", requireSchoolSession, async (req, res) => {
     const status = req.body?.status;
     if (status !== "Aktif" && status !== "Nonaktif") return res.status(400).json({ error: "Status tidak valid." });
     try {

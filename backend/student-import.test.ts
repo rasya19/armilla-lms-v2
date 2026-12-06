@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { parseStudentImport } from "./student-import.js";
+import { formatPasswordFromBirthDate, parseStudentImport } from "./student-import.js";
 
 test("valid student rows preserve leading zero and omit blank contacts", () => {
   assert.deepEqual(parseStudentImport([{ nisn: " 0123456789 ", nama: " Siswa Uji ", email: "", telepon: " " }]), { rows: [{ nisn: "0123456789", nama: "Siswa Uji" }] });
@@ -19,4 +19,10 @@ test("validates and normalizes Dapodik fields without changing blank optional va
   for (const extra of [{ tanggalLahir: "2023-02-29" }, { tanggalMasuk: "01/01/2024" }, { nik: "123" }, { jenisKelamin: "X" }, { namaIbu: 123 }, { teleponAyah: "bukan nomor" }, { namaWali: "a".repeat(201) }]) {
     assert.ok("error" in parseStudentImport([{ nama: "Siswa Uji", nisn: "0123456789", ...extra }]));
   }
+});
+
+test("formatPasswordFromBirthDate returns DDMMYYYY or default 123456 when birth date is absent", () => {
+  assert.equal(formatPasswordFromBirthDate(new Date("2008-05-14T00:00:00.000Z")), "14052008");
+  assert.equal(formatPasswordFromBirthDate(null), "123456");
+  assert.equal(formatPasswordFromBirthDate(undefined), "123456");
 });

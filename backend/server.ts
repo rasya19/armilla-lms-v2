@@ -1490,7 +1490,8 @@ app.post("/api/sekolah/:jenis/:id/akun", async (req, res) => {
     if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
     const jenis = req.params.jenis;
     if (jenis !== "siswa" && jenis !== "guru") return res.status(404).json({ error: "Jenis akun tidak ditemukan." });
-    const parsedPassword = parseRequestedAccountPassword(req.body?.password, DEFAULT_ACCOUNT_PASSWORD);
+    const defaultPassword = jenis === "siswa" ? DEFAULT_STUDENT_PASSWORD : DEFAULT_ACCOUNT_PASSWORD;
+    const parsedPassword = parseRequestedAccountPassword(req.body?.password, defaultPassword);
     if (!parsedPassword.ok) return res.status(400).json({ error: parsedPassword.error });
     const temporaryPassword = parsedPassword.password;
     const passwordHash = await hashPassword(temporaryPassword);
@@ -1560,7 +1561,8 @@ app.post("/api/sekolah/:jenis/:id/reset-password", async (req, res) => {
     if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
     const jenis = req.params.jenis;
     if (jenis !== "siswa" && jenis !== "guru") return res.status(404).json({ error: "Jenis akun tidak ditemukan." });
-    const parsedPassword = parseRequestedAccountPassword(req.body?.password, DEFAULT_ACCOUNT_PASSWORD);
+    const defaultPassword = jenis === "siswa" ? DEFAULT_STUDENT_PASSWORD : DEFAULT_ACCOUNT_PASSWORD;
+    const parsedPassword = parseRequestedAccountPassword(req.body?.password, defaultPassword);
     if (!parsedPassword.ok) return res.status(400).json({ error: parsedPassword.error });
     const temporaryPassword = parsedPassword.password;
     const passwordHash = await hashPassword(temporaryPassword);
@@ -1680,7 +1682,14 @@ app.post("/api/auth/lms/login", async (req, res) => {
             },
           });
       const malformedHash = peran === "SISWA" && !!account && !isStandardPasswordHash(account.passwordHash);
-      const valid = await verifyPassword(password, malformedHash ? dummyHash : account?.passwordHash || dummyHash);
+      const targetHash = malformedHash ? dummyHash : account?.passwordHash || dummyHash;
+      let valid = await verifyPassword(password, targetHash);
+      if (!valid && peran === "SISWA" && account && !malformedHash) {
+        const trimmedPassword = password.trim();
+        if (trimmedPassword && trimmedPassword !== password) {
+          valid = await verifyPassword(trimmedPassword, account.passwordHash);
+        }
+      }
       const related = account?.peran === "SISWA" ? account.siswa : account?.peran === "GURU" ? account.guru : null;
       if (peran === "SISWA") {
         if (candidates.length > 1) return { kind: "failure", reason: "STUDENT_AMBIGUOUS" };
@@ -1738,7 +1747,7 @@ app.post("/api/auth/lms/login", async (req, res) => {
     if (result.kind === "failure") {
       loginFailureLimiter.recordFailure(clientIp, identitas);
       if (result.reason === "STUDENT_NOT_FOUND") return res.status(401).json({ error: "Akun siswa tidak ditemukan atau tidak terdaftar pada instansi ini." });
-      if (result.reason === "STUDENT_PASSWORD") return res.status(401).json({ error: "Kata sandi siswa tidak cocok. Periksa kembali kata sandi Anda." });
+      if (result.reason === "STUDENT_PASSWORD") return res.status(401).json({ error: "Kata sandi siswa tidak cocok. Periksa kembali kata sandi Anda (sandi awal: 123456 atau tanggal lahir DDMMYYYY untuk akun impor, atau minta admin/tutor mereset password)." });
       if (result.reason === "STUDENT_AMBIGUOUS") return res.status(409).json({ error: "Identitas siswa digunakan oleh lebih dari satu akun. Hubungi admin sekolah." });
       if (result.reason === "STUDENT_HASH") return res.status(503).json({ error: "Data kata sandi akun perlu diperbaiki. Hubungi admin sekolah." });
       return res.status(401).json({ error: "Identitas atau kata sandi salah, atau akun tidak terdaftar pada instansi ini." });
@@ -4166,6 +4175,7 @@ app.post("/api/sekolah/siswa/import", async (req, res) => {
               nisn: true,
               sekolahId: true,
               email: true,
+              tanggalLahir: true,
               akun: { select: { id: true, email: true } },
             },
           })
@@ -4235,6 +4245,10 @@ app.post("/api/sekolah/siswa/import", async (req, res) => {
 
         if (matched && !updatedIds.has(matched.id)) {
           updatedIds.add(matched.id);
+          const effectivePasswordHash =
+            !matched.akun && !row.tanggalLahir && matched.tanggalLahir
+              ? await hashPassword(formatPasswordFromBirthDate(matched.tanggalLahir))
+              : passwordHash;
           updateTargets.push({
             id: matched.id,
             existingNisn: matched.nisn,
@@ -4242,7 +4256,7 @@ app.post("/api/sekolah/siswa/import", async (req, res) => {
             hasAccount: Boolean(matched.akun),
             row,
             kelasId,
-            passwordHash,
+            passwordHash: effectivePasswordHash,
           });
           continue;
         }

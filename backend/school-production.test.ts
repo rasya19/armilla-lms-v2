@@ -576,6 +576,7 @@ test("production routes work without an opt-in while enforcing authentication an
     });
     studentIdentifiers[0].nisn = "  AbC123  ";
     assert.equal((await studentRequest(" ABC123 ")).status, 200);
+    assert.equal((await studentRequest(" ABC123 ", "  test-password  ")).status, 200);
     assert.equal((await studentRequest(" MuRiD ")).status, 200);
     const beforeFailures = loginFailuresRecorded;
     const beforeFailedSessions = sessions;

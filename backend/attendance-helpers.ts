@@ -48,13 +48,14 @@ export function parseRequestedAccountPassword(
   if (typeof raw !== "string") {
     return { ok: false, password: "", error: "Format kata sandi tidak valid." };
   }
-  if (raw.trim() === "") {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
     return { ok: true, password: fallback };
   }
-  if (!isValidPasswordLength(raw)) {
+  if (!isValidPasswordLength(trimmed)) {
     return { ok: false, password: "", error: "Kata sandi harus terdiri dari 6–1024 karakter." };
   }
-  return { ok: true, password: raw };
+  return { ok: true, password: trimmed };
 }
 
 export function generateStudentUsernameFromName(nama: string, suffix?: string): string {

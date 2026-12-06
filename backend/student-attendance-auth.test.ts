@@ -9,12 +9,16 @@ import {
   resolveStudentLoginUsername,
 } from "./attendance-helpers.js";
 
-test("parseRequestedAccountPassword defaults to 123456 and validates custom passwords", () => {
+test("parseRequestedAccountPassword defaults to 123456, trims outer whitespace, and validates custom passwords", () => {
   assert.deepEqual(parseRequestedAccountPassword(undefined), { ok: true, password: "123456" });
   assert.deepEqual(parseRequestedAccountPassword(""), { ok: true, password: "123456" });
+  assert.deepEqual(parseRequestedAccountPassword("   "), { ok: true, password: "123456" });
   assert.deepEqual(parseRequestedAccountPassword("pkbm2026"), { ok: true, password: "pkbm2026" });
+  assert.deepEqual(parseRequestedAccountPassword("  123456  "), { ok: true, password: "123456" });
   const tooShort = parseRequestedAccountPassword("12345");
   assert.equal(tooShort.ok, false);
+  const paddedShort = parseRequestedAccountPassword(" 12345 ");
+  assert.equal(paddedShort.ok, false);
 });
 
 test("resolveStudentLoginUsername prefers NISN and generates name-based username when NISN is empty", () => {

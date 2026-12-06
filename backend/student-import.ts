@@ -1,3 +1,5 @@
+import { DEFAULT_STUDENT_PASSWORD } from "./password.js";
+
 export type StudentImportRow = {
   nisn: string;
   nama: string;
@@ -155,7 +157,7 @@ export function normalizeGender(value: string): "L" | "P" | undefined {
 }
 
 export function formatPasswordFromBirthDate(date?: Date | null): string {
-  if (!date || Number.isNaN(date.getTime())) return "123456";
+  if (!date || Number.isNaN(date.getTime())) return DEFAULT_STUDENT_PASSWORD;
   const dd = String(date.getUTCDate()).padStart(2, "0");
   const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
   const yyyy = String(date.getUTCFullYear()).padStart(4, "0");

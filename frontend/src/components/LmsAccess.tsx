@@ -208,7 +208,7 @@ export function LmsLogin() {
     <p className="mt-2 text-sm text-slate-700">
       {peran === "GURU"
         ? "Masuk menggunakan email dan kata sandi akun guru dari admin sekolah."
-        : "Masuk menggunakan NISN dan kata sandi akun siswa dari admin sekolah."}
+        : "Masuk menggunakan NISN dan kata sandi akun siswa (sandi awal: 123456 atau tanggal lahir DDMMYYYY untuk akun hasil impor)."}
     </p>
     {location.state?.changed === true && <p role="status" className="mt-4 text-sm text-green-700">Password berhasil diganti. Silakan masuk kembali.</p>}
     <LoginNavigation

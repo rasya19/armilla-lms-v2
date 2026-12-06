@@ -34,6 +34,7 @@ import { Classroom } from "./Classroom";
 import { CardGridSkeleton, TableSkeleton } from "./DashboardUI";
 import { useGlassConfirm } from "./GlassConfirm";
 import { LmsSchedule } from "./LmsSchedule";
+import { SchoolNotificationBell } from "./MandatoryNotificationGate";
 import { PasswordChangeForm } from "./PasswordChangeForm";
 import { PWAInstallButton } from "./PWAInstallButton";
 import { SIDEBAR_THEMES } from "./SchoolAccess";
@@ -642,6 +643,7 @@ export function StudentPortal({
               </div>
             </div>
 
+            <SchoolNotificationBell schoolName={schoolDisplay || "Sekolah"} isDark={isDark} />
             <button
               type="button"
               onClick={() => selectTab("profil")}

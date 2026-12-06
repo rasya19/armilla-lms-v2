@@ -1,3 +1,4 @@
+import { GoogleGenAI, Type, type GenerateContentResponse } from "@google/genai";
 import { cleanInt, cleanText } from "./school-modules-shared.js";
 
 export type AiExamCategory = "UTS" | "UAS" | "UJIAN_AKHIR";
@@ -47,12 +48,37 @@ export type AiGenerateResult =
       detail?: string;
     };
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 export const GEMINI_FALLBACK_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-pro",
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash-lite",
 ] as const;
+
+const DEPRECATED_GEMINI_MODELS = new Set([
+  "gemini-pro",
+  "gemini-1.0-pro",
+  "gemini-1.5-flash",
+  "gemini-1.5-flash-latest",
+  "gemini-1.5-flash-8b",
+  "gemini-1.5-pro",
+  "gemini-1.5-pro-latest",
+  "gemini-2.0-flash",
+  "gemini-2.0-flash-exp",
+  "gemini-2.0-flash-lite",
+  "gemini-2.0-pro",
+  "gemini-2.0-pro-exp",
+  "gemini-2.0-flash-thinking",
+  "gemini-2.0-flash-thinking-exp",
+  "gemini-2.5-pro",
+]);
+
+const GEMINI_MODEL_ALIASES: Record<string, string> = {
+  "gemini-flash": "gemini-4-hydrogen",
+  "gemini-4-flash": "gemini-4-hydrogen",
+  "gemini-hydrogen": "gemini-4-hydrogen",
+  "gemini-lite": "gemini-3.1-flash-lite",
+  "gemini-flash-lite": "gemini-3.1-flash-lite",
+};
 
 export const DEFAULT_ZAI_MODEL = "glm-4.5-flash";
 export const ZAI_FALLBACK_MODELS = [
@@ -61,6 +87,48 @@ export const ZAI_FALLBACK_MODELS = [
   "glm-4-flash",
 ] as const;
 export const DEFAULT_ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
+
+const EXAM_DRAFT_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    judulPaket: { type: Type.STRING },
+    deskripsiPaket: { type: Type.STRING },
+    butirSoal: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          teks: { type: Type.STRING },
+          opsiA: { type: Type.STRING },
+          opsiB: { type: Type.STRING },
+          opsiC: { type: Type.STRING },
+          opsiD: { type: Type.STRING },
+          opsiE: { type: Type.STRING },
+          kunciJawaban: { type: Type.STRING },
+          pembahasan: { type: Type.STRING },
+          bobot: { type: Type.INTEGER },
+        },
+        required: ["teks", "opsiA", "opsiB", "opsiC", "opsiD", "kunciJawaban"],
+      },
+    },
+  },
+  required: ["judulPaket", "deskripsiPaket", "butirSoal"],
+};
+
+/**
+ * Shared server-side Gemini SDK client with required telemetry header.
+ */
+export function createGeminiClient(apiKey: string, timeoutMs = 45_000): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: timeoutMs,
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+}
 
 /**
  * Safely trims whitespace and accidental surrounding quotes from environment variables.
@@ -113,6 +181,13 @@ export function resolveGeminiModel(env: NodeJS.ProcessEnv = process.env): string
   const configured = sanitizeEnvValue(env.GEMINI_MODEL).replace(/^models\//i, "");
   if (!configured || !/^[a-zA-Z0-9._-]+$/.test(configured)) {
     return DEFAULT_GEMINI_MODEL;
+  }
+  const normalized = configured.toLowerCase();
+  if (DEPRECATED_GEMINI_MODELS.has(normalized)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  if (normalized in GEMINI_MODEL_ALIASES) {
+    return GEMINI_MODEL_ALIASES[normalized];
   }
   return configured;
 }
@@ -242,6 +317,47 @@ async function readUpstreamErrorDetail(response: Response): Promise<string> {
   }
 }
 
+function extractGeminiErrorInfo(error: unknown): { status: number | null; detail: string } {
+  const rawMessage = error instanceof Error ? error.message : String(error ?? "Unknown error");
+  let status: number | null = null;
+  if (error && typeof error === "object" && "status" in error) {
+    const candidateStatus = (error as { status?: unknown }).status;
+    if (typeof candidateStatus === "number" && Number.isFinite(candidateStatus)) {
+      status = candidateStatus;
+    }
+  }
+
+  let detail = rawMessage.trim();
+  const jsonStart = rawMessage.indexOf("{");
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(rawMessage.slice(jsonStart)) as {
+        error?: { code?: number; message?: string; status?: string };
+      };
+      if (typeof parsed.error?.code === "number" && !status) {
+        status = parsed.error.code;
+      }
+      if (parsed.error?.message) {
+        const st = parsed.error.status ? ` (${parsed.error.status})` : "";
+        detail = `${parsed.error.message}${st}`;
+      }
+    } catch {
+      // keep raw message
+    }
+  }
+
+  if (!status) {
+    if (/\b404\b|NOT_FOUND|is not found|not supported for generateContent/i.test(rawMessage)) status = 404;
+    else if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(rawMessage)) status = 429;
+    else if (/\b401\b|\b403\b|PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(rawMessage)) status = 403;
+    else if (/\b400\b|INVALID_ARGUMENT/i.test(rawMessage)) status = 400;
+    else if (/\b503\b|UNAVAILABLE/i.test(rawMessage)) status = 503;
+    else if (/\b500\b|\b502\b|\b504\b/i.test(rawMessage)) status = 502;
+  }
+
+  return { status, detail: detail.slice(0, 300) };
+}
+
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 500 || status === 502 || status === 503 || status === 504;
 }
@@ -254,6 +370,14 @@ function isTimeoutError(error: unknown): boolean {
 async function delayMs(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+export type GeminiGenerateContentFn = (params: {
+  model: string;
+  systemInstruction: string;
+  userPrompt: string;
+  apiKey: string;
+  timeoutMs: number;
+}) => Promise<Pick<GenerateContentResponse, "text" | "candidates" | "promptFeedback">>;
 
 export async function generateExamDraftWithAi(
   input: {
@@ -268,6 +392,7 @@ export async function generateExamDraftWithAi(
     env?: NodeJS.ProcessEnv;
     apiKeyOverride?: string;
     fetchImpl?: typeof fetch;
+    generateGeminiContent?: GeminiGenerateContentFn;
     timeoutMs?: number;
     retryDelayMs?: number;
     logger?: Pick<Console, "error" | "warn">;
@@ -301,7 +426,8 @@ export async function generateExamDraftWithAi(
   const systemInstruction =
     "Anda adalah penulis soal profesional Pendidikan Kesetaraan (Paket A, B, C) Indonesia. " +
     "Keluarkan HANYA objek JSON valid tanpa teks tambahan di luar JSON. " +
-    "Pastikan soal menggunakan bahasa Indonesia baku, kontekstual, bervariasi (C1-C4), dan kunci jawaban akurat secara akademis.";
+    "Pastikan soal menggunakan bahasa Indonesia baku, kontekstual, bervariasi (C1-C4), dan kunci jawaban akurat secara akademis. " +
+    "Jaga pembahasan singkat (1-2 kalimat per soal) agar respons ringkas dan utuh.";
 
   const userPrompt = [
     `Buat tepat ${jumlahSoal} butir soal pilihan ganda untuk ${kategoriText}.`,
@@ -461,81 +587,92 @@ export async function generateExamDraftWithAi(
     }
   }
 
+  // 2. Gemini via @google/genai SDK (dengan fallback model aktif & sanitasi model lawas)
   if (!rawText && geminiKey) {
     const modelCandidates = buildGeminiModelCandidates(env);
+    const geminiClient = deps?.generateGeminiContent ? null : createGeminiClient(geminiKey, timeoutMs);
 
     for (const model of modelCandidates) {
       usedModel = model;
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
-
       let tryNextModel = false;
 
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-          const response = await fetchImpl(endpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemInstruction }] },
-              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-              generationConfig: {
-                temperature: 0.4,
-                maxOutputTokens: 8192,
-                responseMimeType: "application/json",
-                ...(model.startsWith("gemini-2.5-flash") ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-              },
-            }),
-            signal: AbortSignal.timeout(timeoutMs),
+          const response = deps?.generateGeminiContent
+            ? await deps.generateGeminiContent({
+                model,
+                systemInstruction,
+                userPrompt,
+                apiKey: geminiKey,
+                timeoutMs,
+              })
+            : await geminiClient!.models.generateContent({
+                model,
+                contents: userPrompt,
+                config: {
+                  systemInstruction,
+                  responseMimeType: "application/json",
+                  responseSchema: EXAM_DRAFT_RESPONSE_SCHEMA,
+                },
+              });
+
+          const text = (response.text ?? "").trim();
+          const finishReason = response.candidates?.[0]?.finishReason;
+          const blockReason = response.promptFeedback?.blockReason;
+
+          if (text) {
+            rawText = text;
+            provider = "gemini";
+            usedModel = model;
+            break;
+          }
+
+          logger.error("[CBT AI] Gemini mengembalikan respons kosong", {
+            model,
+            attempt,
+            finishReason,
+            blockReason,
+          });
+          lastFailure = {
+            ok: false,
+            status: 502,
+            code: "GEMINI_EMPTY_RESPONSE",
+            error: blockReason
+              ? `Permintaan diblokir filter keamanan Gemini (${blockReason}). Ubah topik/kisi-kisi lalu coba lagi.`
+              : `Gemini (${model}) mengembalikan respons kosong${finishReason ? ` (${finishReason})` : ""}. Coba ulangi dengan jumlah soal lebih sedikit.`,
+            detail: finishReason || blockReason || "EMPTY_CANDIDATES",
+          };
+          tryNextModel = true;
+          break;
+        } catch (error) {
+          const timedOut = isTimeoutError(error);
+          const { status, detail } = extractGeminiErrorInfo(error);
+
+          logger.error("[CBT AI] Gemini API gagal", {
+            model,
+            attempt,
+            status,
+            timedOut,
+            detail,
           });
 
-          if (response.ok) {
-            const json = (await response.json()) as {
-              candidates?: Array<{
-                finishReason?: string;
-                content?: { parts?: Array<{ text?: string }> };
-              }>;
-              promptFeedback?: { blockReason?: string };
-            };
-            const candidate = json.candidates?.[0];
-            const finishReason = candidate?.finishReason;
-            const blockReason = json.promptFeedback?.blockReason;
-            const text = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
-
-            if (text) {
-              rawText = text;
-              provider = "gemini";
-              usedModel = model;
-              break;
-            }
-
-            logger.error("[CBT AI] Gemini mengembalikan respons kosong", {
-              model,
-              attempt,
-              finishReason,
-              blockReason,
-            });
+          if (timedOut) {
             lastFailure = {
               ok: false,
-              status: 502,
-              code: "GEMINI_EMPTY_RESPONSE",
-              error: blockReason
-                ? `Permintaan diblokir filter keamanan Gemini (${blockReason}). Ubah topik/kisi-kisi lalu coba lagi.`
-                : `Gemini (${model}) mengembalikan respons kosong${finishReason ? ` (${finishReason})` : ""}. Coba ulangi dengan jumlah soal lebih sedikit.`,
-              detail: finishReason || blockReason || "EMPTY_CANDIDATES",
+              status: 504,
+              code: "GEMINI_TIMEOUT",
+              error: "Permintaan ke Gemini AI melewati batas waktu (timeout). Coba kurangi jumlah soal atau ulangi beberapa saat lagi.",
+              detail,
             };
+            if (attempt < 2) {
+              await delayMs(retryDelayMs);
+              continue;
+            }
             tryNextModel = true;
             break;
           }
 
-          const detail = await readUpstreamErrorDetail(response);
-          logger.error("[CBT AI] Gemini API gagal", {
-            model,
-            attempt,
-            status: response.status,
-            detail,
-          });
-
-          if (response.status === 429) {
+          if (status === 429) {
             lastFailure = {
               ok: false,
               status: 429,
@@ -547,11 +684,10 @@ export async function generateExamDraftWithAi(
               await delayMs(retryDelayMs);
               continue;
             }
-            // Don't burn quota on more models when rate-limited unless OpenRouter is configured
             break;
           }
 
-          if (response.status === 401 || response.status === 403) {
+          if (status === 401 || status === 403) {
             lastFailure = {
               ok: false,
               status: 502,
@@ -562,19 +698,19 @@ export async function generateExamDraftWithAi(
             break;
           }
 
-          if (response.status === 404) {
+          if (status === 404) {
             lastFailure = {
               ok: false,
               status: 502,
               code: "GEMINI_MODEL_NOT_FOUND",
-              error: `Model Gemini "${model}" tidak ditemukan atau tidak didukung pada API v1beta. Periksa variabel GEMINI_MODEL.`,
+              error: `Model Gemini "${model}" tidak ditemukan atau tidak didukung. Periksa variabel GEMINI_MODEL (disarankan: ${DEFAULT_GEMINI_MODEL}).`,
               detail,
             };
             tryNextModel = true;
             break;
           }
 
-          if (response.status === 400) {
+          if (status === 400) {
             lastFailure = {
               ok: false,
               status: 400,
@@ -582,51 +718,31 @@ export async function generateExamDraftWithAi(
               error: `Permintaan ke Gemini (${model}) ditolak: ${detail}`,
               detail,
             };
-            // Sometimes model-specific generationConfig causes 400; try fallback model
             tryNextModel = true;
             break;
           }
 
           lastFailure = {
             ok: false,
-            status: response.status === 503 ? 503 : 502,
+            status: status === 503 ? 503 : 502,
             code: "GEMINI_UPSTREAM_ERROR",
             error:
-              response.status === 503
+              status === 503
                 ? `Server Google Gemini (${model}) sedang sangat padat (HTTP 503). Kuota AI sekolah Anda TIDAK terpotong — silakan klik Generate lagi dalam 10–30 detik.`
-                : `Layanan Gemini (${model}) sedang mengalami gangguan (HTTP ${response.status}). Kuota AI Anda tidak terpotong; silakan coba lagi beberapa saat.`,
+                : `Layanan Gemini (${model}) sedang mengalami gangguan${status ? ` (HTTP ${status})` : ""}. Kuota AI Anda tidak terpotong; silakan coba lagi beberapa saat.`,
             detail,
           };
 
-          if (isRetryableStatus(response.status) && attempt < 2) {
+          if (status !== null && isRetryableStatus(status) && attempt < 2) {
             await delayMs(retryDelayMs * attempt);
             continue;
           }
-          tryNextModel = isRetryableStatus(response.status);
-          break;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          const timedOut = isTimeoutError(error);
-          logger.error("[CBT AI] Gagal menghubungi endpoint Gemini", {
-            model,
-            attempt,
-            timedOut,
-            error: message,
-          });
-          lastFailure = {
-            ok: false,
-            status: timedOut ? 504 : 502,
-            code: timedOut ? "GEMINI_TIMEOUT" : "GEMINI_UPSTREAM_ERROR",
-            error: timedOut
-              ? "Permintaan ke Gemini AI melewati batas waktu (timeout). Coba kurangi jumlah soal atau ulangi beberapa saat lagi."
-              : `Gagal terhubung ke layanan Gemini AI: ${message}`,
-            detail: message,
-          };
-          if (attempt < 2) {
+          if (status === null && attempt < 2) {
             await delayMs(retryDelayMs);
             continue;
           }
-          tryNextModel = true;
+          tryNextModel = status === null || isRetryableStatus(status);
+          break;
         }
       }
 
@@ -636,7 +752,7 @@ export async function generateExamDraftWithAi(
   }
 
   if (!rawText && openRouterKey) {
-    const openRouterModel = sanitizeEnvValue(env.OPENROUTER_MODEL) || "google/gemini-2.0-flash-001";
+    const openRouterModel = sanitizeEnvValue(env.OPENROUTER_MODEL) || "google/gemini-2.5-flash";
     try {
       const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellRing, CheckCircle2, Loader2, RefreshCw, Send, ShieldAlert, X } from "lucide-react";
+import { Bell, BellOff, BellRing, CheckCircle2, Loader2, RefreshCw, Send, X } from "lucide-react";
 
 type RoleKind = "ADMIN" | "GURU" | "SISWA";
 type TargetRoleKind = "ALL" | RoleKind;
@@ -20,7 +20,8 @@ type PermissionStateKind = NotificationPermission | "unsupported";
 
 const DEVICE_ID_STORAGE_KEY = "siput_pwa_device_id_v1";
 const LAST_SEEN_PREFIX = "siput_notif_last_seen_v1:";
-const UNSUPPORTED_DISMISSED_KEY = "siput_notif_unsupported_ack_v1";
+const NATIVE_PROMPTED_SESSION_KEY = "siput_notif_native_prompted_v1";
+const PERMISSION_SYNC_EVENT = "siput-notification-permission-changed";
 const POLL_INTERVAL_MS = 30_000;
 
 function getNotificationPermissionSafe(): PermissionStateKind {
@@ -114,12 +115,21 @@ async function syncNotificationSubscription(permission: string): Promise<void> {
   }
 }
 
-function roleDisplayLabel(role: RoleKind): string {
-  if (role === "ADMIN") return "Admin Sekolah";
-  if (role === "GURU") return "Guru / Tutor";
-  return "Warga Belajar (Siswa)";
+function broadcastPermissionChange(next: PermissionStateKind) {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new CustomEvent<PermissionStateKind>(PERMISSION_SYNC_EVENT, { detail: next }));
+  } catch {
+    // ignore
+  }
 }
 
+/**
+ * Koordinator notifikasi realtime non-blocking.
+ * Tidak pernah memblokir atau menahan akses pengguna ke dashboard LMS.
+ * Membiarkan browser menampilkan prompt izin bawaan secara natural (sekali per sesi)
+ * dan menjalankan polling notifikasi realtime saat izin telah diberikan.
+ */
 export function MandatoryNotificationGate({
   schoolName,
   role,
@@ -130,34 +140,73 @@ export function MandatoryNotificationGate({
   schoolSlug?: string | null;
 }) {
   const [permission, setPermission] = useState<PermissionStateKind>(() => getNotificationPermissionSafe());
-  const [requesting, setRequesting] = useState(false);
-  const [statusNote, setStatusNote] = useState("");
-  const [unsupportedDismissed, setUnsupportedDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem(UNSUPPORTED_DISMISSED_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-
   const syncedRef = useRef(false);
   const pollingRef = useRef(false);
   const storageKey = `${LAST_SEEN_PREFIX}${schoolSlug || schoolName || "school"}:${role}`;
 
-  // Sync permission status if user changes it in browser settings or returns to tab
+  // Biarkan browser memunculkan prompt izin bawaan secara natural sekali per sesi (non-blocking)
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof Notification === "undefined") return;
+    if (Notification.permission !== "default") return;
+
+    let alreadyPrompted = false;
+    try {
+      alreadyPrompted = sessionStorage.getItem(NATIVE_PROMPTED_SESSION_KEY) === "1";
+      if (!alreadyPrompted) {
+        sessionStorage.setItem(NATIVE_PROMPTED_SESSION_KEY, "1");
+      }
+    } catch {
+      // ignore storage access issues
+    }
+    if (alreadyPrompted) return;
+
+    let cancelled = false;
+    try {
+      const maybePromise = Notification.requestPermission();
+      if (maybePromise && typeof maybePromise.then === "function") {
+        void maybePromise
+          .then((result) => {
+            if (cancelled) return;
+            setPermission(result);
+            broadcastPermissionChange(result);
+            if (result === "granted") {
+              syncedRef.current = true;
+              void syncNotificationSubscription("granted");
+            }
+          })
+          .catch(() => {
+            // Browser memerlukan interaksi pengguna; biarkan tetap non-blocking
+          });
+      }
+    } catch {
+      // Browser tidak mengizinkan requestPermission otomatis; pengguna tetap bebas memakai LMS
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Sinkronkan status izin jika berubah dari pengaturan browser atau tombol opsional di panel notifikasi
   useEffect(() => {
     const refreshPermission = () => {
       setPermission(getNotificationPermissionSafe());
     };
+    const onPermissionSync = (event: Event) => {
+      const detail = (event as CustomEvent<PermissionStateKind>).detail;
+      setPermission(detail ?? getNotificationPermissionSafe());
+    };
     window.addEventListener("focus", refreshPermission);
     document.addEventListener("visibilitychange", refreshPermission);
+    window.addEventListener(PERMISSION_SYNC_EVENT, onPermissionSync);
     return () => {
       window.removeEventListener("focus", refreshPermission);
       document.removeEventListener("visibilitychange", refreshPermission);
+      window.removeEventListener(PERMISSION_SYNC_EVENT, onPermissionSync);
     };
   }, []);
 
-  // Once granted, register subscription once and poll realtime school notifications
+  // Jalankan polling notifikasi realtime hanya ketika izin browser sudah diberikan
   useEffect(() => {
     if (permission !== "granted") return;
 
@@ -250,176 +299,8 @@ export function MandatoryNotificationGate({
     };
   }, [permission, schoolName, storageKey]);
 
-  const handleRequestPermission = useCallback(async () => {
-    if (requesting) return;
-    if (typeof Notification === "undefined") {
-      setPermission("unsupported");
-      return;
-    }
-    setRequesting(true);
-    setStatusNote("");
-    try {
-      const result = await Notification.requestPermission();
-      setPermission(result);
-      if (result === "granted") {
-        syncedRef.current = true;
-        await syncNotificationSubscription("granted");
-        await showBrowserNotification({
-          title: `Notifikasi ${schoolName || "SIPUT PKBM"} Aktif`,
-          body: `Halo ${roleDisplayLabel(role)}! Anda akan menerima informasi KBM, tugas, CBT, dan pengumuman realtime dari ${schoolName || "sekolah Anda"}.`,
-          tag: "siput-notif-activated",
-        });
-      } else if (result === "denied") {
-        setStatusNote("Izin notifikasi ditolak browser. Ikuti langkah di bawah untuk mengizinkan kembali.");
-      } else {
-        setStatusNote("Klik tombol di bawah lalu pilih 'Izinkan / Allow' pada popup browser.");
-      }
-    } catch {
-      setStatusNote("Gagal meminta izin notifikasi. Pastikan browser mengizinkan notifikasi situs ini.");
-    } finally {
-      setRequesting(false);
-    }
-  }, [requesting, role, schoolName]);
-
-  if (permission === "granted") return null;
-  if (permission === "unsupported" && unsupportedDismissed) return null;
-  if (typeof document === "undefined") return null;
-
-  const isDenied = permission === "denied";
-  const isUnsupported = permission === "unsupported";
-
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="mandatory-notif-title"
-      className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/80 p-3 backdrop-blur-md sm:p-4"
-    >
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl">
-        {/* Header Banner */}
-        <div className="shrink-0 bg-gradient-to-br from-sky-900 via-sky-800 to-cyan-800 px-5 py-3.5 text-white">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-slate-950 shadow-md">
-              {isDenied ? <ShieldAlert size={20} aria-hidden="true" /> : <BellRing size={20} aria-hidden="true" />}
-            </div>
-            <div className="min-w-0">
-              <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
-                Wajib Aktifkan Notifikasi PWA
-              </span>
-              <h2 id="mandatory-notif-title" className="mt-0.5 text-base font-black leading-tight sm:text-lg">
-                {isDenied
-                  ? "Izin Notifikasi Masih Diblokir"
-                  : isUnsupported
-                    ? "Pasang Aplikasi (PWA) untuk Notifikasi"
-                    : "Aktifkan Notifikasi Realtime"}
-              </h2>
-            </div>
-          </div>
-        </div>
-
-        {/* Scrollable Body */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-3.5 text-slate-800">
-          <p className="text-xs leading-relaxed text-slate-700 sm:text-sm">
-            Halo <strong>{roleDisplayLabel(role)}</strong> di <strong>{schoolName || "SIPUT PKBM"}</strong>. Untuk
-            melanjutkan, aktifkan notifikasi agar Anda langsung menerima pemberitahuan realtime dari sekolah Anda:
-          </p>
-
-          <ul className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-            <li className="flex items-start gap-2">
-              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
-              <span>Pengumuman resmi &amp; informasi mendadak dari sekolah masing-masing</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
-              <span>Jadwal KBM, materi &amp; tugas baru, serta token ujian online CBT</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
-              <span>Pemberitahuan penerbitan E-Raport, Leger, dan SKL / Transkrip</span>
-            </li>
-          </ul>
-
-          {isDenied && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
-              <p className="font-extrabold">Cara mengizinkan kembali di browser:</p>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-                <li>Klik ikon <strong>gembok / pengaturan situs</strong> di sebelah kiri alamat website.</li>
-                <li>Ubah izin <strong>Notifikasi (Notifications)</strong> menjadi <strong>Izinkan (Allow)</strong>.</li>
-                <li>Klik tombol <strong>Saya Sudah Izinkan, Cek Ulang</strong> di bawah ini.</li>
-              </ol>
-            </div>
-          )}
-
-          {isUnsupported && (
-            <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950">
-              <p className="font-extrabold">Browser perangkat ini belum mendukung notifikasi langsung:</p>
-              <p className="mt-1">
-                Pada iPhone/iPad (Safari), tekan tombol <strong>Bagikan (Share) → Tambahkan ke Layar Utama (Add to Home Screen)</strong>, lalu buka aplikasi SIPUT PKBM dari layar utama agar notifikasi realtime aktif.
-              </p>
-            </div>
-          )}
-
-          {statusNote && (
-            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-              {statusNote}
-            </p>
-          )}
-        </div>
-
-        {/* Pinned Action Footer */}
-        <div className="shrink-0 border-t border-slate-200 bg-slate-50/90 px-5 py-3">
-          <div className="flex flex-col gap-2">
-            {!isUnsupported && !isDenied && (
-              <button
-                type="button"
-                disabled={requesting}
-                onClick={() => void handleRequestPermission()}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-sky-800 active:scale-[0.99] disabled:opacity-60"
-              >
-                {requesting ? <Loader2 size={17} className="animate-spin" /> : <BellRing size={17} />}
-                {requesting ? "Meminta Izin Browser..." : "Aktifkan Notifikasi Sekarang"}
-              </button>
-            )}
-
-            {isDenied && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = getNotificationPermissionSafe();
-                  setPermission(next);
-                  if (next !== "granted") {
-                    setStatusNote("Notifikasi masih berstatus diblokir. Pastikan sudah diubah ke 'Izinkan' lalu muat ulang halaman.");
-                  }
-                }}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-md transition hover:bg-amber-400"
-              >
-                <RefreshCw size={16} />
-                Saya Sudah Izinkan, Cek Ulang
-              </button>
-            )}
-
-            {isUnsupported && (
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    sessionStorage.setItem(UNSUPPORTED_DISMISSED_KEY, "1");
-                  } catch {
-                    // ignore
-                  }
-                  setUnsupportedDismissed(true);
-                }}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-slate-800"
-              >
-                Lanjutkan ke Portal
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
+  // Tidak pernah merender layar/modal pemblokir akses LMS
+  return null;
 }
 
 export function SchoolNotificationBell({
@@ -440,6 +321,59 @@ export function SchoolNotificationBell({
   const [targetRole, setTargetRole] = useState<TargetRoleKind>("ALL");
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [permission, setPermission] = useState<PermissionStateKind>(() => getNotificationPermissionSafe());
+  const [requestingPermission, setRequestingPermission] = useState(false);
+  const [permissionNote, setPermissionNote] = useState("");
+
+  const syncLocalPermission = useCallback(() => {
+    setPermission(getNotificationPermissionSafe());
+  }, []);
+
+  useEffect(() => {
+    const onPermissionSync = (event: Event) => {
+      const detail = (event as CustomEvent<PermissionStateKind>).detail;
+      setPermission(detail ?? getNotificationPermissionSafe());
+    };
+    window.addEventListener("focus", syncLocalPermission);
+    document.addEventListener("visibilitychange", syncLocalPermission);
+    window.addEventListener(PERMISSION_SYNC_EVENT, onPermissionSync);
+    return () => {
+      window.removeEventListener("focus", syncLocalPermission);
+      document.removeEventListener("visibilitychange", syncLocalPermission);
+      window.removeEventListener(PERMISSION_SYNC_EVENT, onPermissionSync);
+    };
+  }, [syncLocalPermission]);
+
+  const handleEnableNotifications = useCallback(async () => {
+    if (requestingPermission) return;
+    if (typeof Notification === "undefined") {
+      setPermission("unsupported");
+      broadcastPermissionChange("unsupported");
+      return;
+    }
+    setRequestingPermission(true);
+    setPermissionNote("");
+    try {
+      const result = await Notification.requestPermission();
+      setPermission(result);
+      broadcastPermissionChange(result);
+      if (result === "granted") {
+        await syncNotificationSubscription("granted");
+        await showBrowserNotification({
+          title: `Notifikasi ${schoolName || "SIPUT PKBM"} Aktif`,
+          body: `Anda akan menerima informasi pengumuman, jadwal KBM, tugas, CBT, dan e-raport dari ${schoolName || "sekolah Anda"}.`,
+          tag: "siput-notif-activated",
+        });
+        setPermissionNote("Notifikasi browser berhasil diaktifkan.");
+      } else if (result === "denied") {
+        setPermissionNote("Izin notifikasi diblokir di browser. Anda tetap bisa memakai LMS seperti biasa atau mengizinkannya kapan saja lewat ikon pengaturan situs di bilah alamat.");
+      }
+    } catch {
+      setPermissionNote("Tidak dapat meminta izin notifikasi di browser ini. Anda tetap dapat membaca riwayat notifikasi di bawah.");
+    } finally {
+      setRequestingPermission(false);
+    }
+  }, [requestingPermission, schoolName]);
 
   const loadFeed = useCallback(async () => {
     setLoading(true);
@@ -466,9 +400,11 @@ export function SchoolNotificationBell({
 
   useEffect(() => {
     if (open) {
+      syncLocalPermission();
+      setPermissionNote("");
       void loadFeed();
     }
-  }, [open, loadFeed]);
+  }, [open, loadFeed, syncLocalPermission]);
 
   async function handleSend(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -509,7 +445,11 @@ export function SchoolNotificationBell({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        title="Notifikasi Realtime Sekolah"
+        title={
+          permission === "granted"
+            ? "Notifikasi Realtime Sekolah (Aktif)"
+            : "Notifikasi Realtime Sekolah (Opsional)"
+        }
         aria-label="Notifikasi Realtime Sekolah"
         className={`relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border transition ${
           isDark
@@ -518,7 +458,9 @@ export function SchoolNotificationBell({
         }`}
       >
         <Bell size={17} aria-hidden="true" />
-        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-500" />
+        {permission === "granted" && (
+          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-500" />
+        )}
       </button>
 
       {open &&
@@ -560,6 +502,88 @@ export function SchoolNotificationBell({
               </div>
 
               <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                {/* Pengaturan Opsional Notifikasi Browser */}
+                <div
+                  className={`rounded-2xl border p-3.5 text-xs ${
+                    permission === "granted"
+                      ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                      : permission === "denied"
+                        ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                        : "border-slate-200 bg-slate-50 text-slate-800"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {permission === "granted" ? (
+                        <CheckCircle2 size={16} className="shrink-0 text-emerald-600" aria-hidden="true" />
+                      ) : permission === "denied" ? (
+                        <BellOff size={16} className="shrink-0 text-amber-600" aria-hidden="true" />
+                      ) : (
+                        <BellRing size={16} className="shrink-0 text-sky-600" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-extrabold">
+                          {permission === "granted"
+                            ? "Notifikasi Browser Aktif"
+                            : permission === "denied"
+                              ? "Notifikasi Browser Nonaktif (Diblokir)"
+                              : permission === "unsupported"
+                                ? "Notifikasi Browser Tidak Didukung"
+                                : "Notifikasi Browser Belum Aktif (Opsional)"}
+                        </p>
+                        <p className="mt-0.5 text-[11px] opacity-85">
+                          {permission === "granted"
+                            ? "Pemberitahuan pengumuman, tugas, CBT, dan e-raport akan muncul langsung di perangkat ini."
+                            : permission === "denied"
+                              ? "Anda tetap dapat menggunakan semua fitur LMS. Untuk mengaktifkan, izinkan Notifikasi lewat ikon gembok/pengaturan situs di bilah alamat browser."
+                              : permission === "unsupported"
+                                ? "Riwayat pengumuman sekolah tetap dapat dibaca langsung di panel ini."
+                                : "Aktifkan secara opsional agar pemberitahuan sekolah langsung muncul di perangkat Anda."}
+                        </p>
+                      </div>
+                    </div>
+
+                    {permission === "default" && (
+                      <button
+                        type="button"
+                        disabled={requestingPermission}
+                        onClick={() => void handleEnableNotifications()}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-sky-700 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-sky-800 disabled:opacity-60"
+                      >
+                        {requestingPermission ? <Loader2 size={13} className="animate-spin" /> : <BellRing size={13} />}
+                        {requestingPermission ? "Meminta Izin..." : "Aktifkan Notifikasi"}
+                      </button>
+                    )}
+
+                    {permission === "denied" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = getNotificationPermissionSafe();
+                          setPermission(next);
+                          broadcastPermissionChange(next);
+                          if (next === "granted") {
+                            void syncNotificationSubscription("granted");
+                            setPermissionNote("Notifikasi browser kini aktif.");
+                          } else {
+                            setPermissionNote("Status browser masih diblokir. Ubah izin Notifikasi ke 'Allow' di bilah alamat lalu cek lagi jika ingin mengaktifkan.");
+                          }
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100"
+                      >
+                        <RefreshCw size={12} />
+                        Cek Ulang
+                      </button>
+                    )}
+                  </div>
+
+                  {permissionNote && (
+                    <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+                      {permissionNote}
+                    </p>
+                  )}
+                </div>
+
                 {canBroadcast && (
                   <form onSubmit={handleSend} className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/50 p-4">
                     <p className="text-xs font-extrabold uppercase tracking-wider text-sky-900">

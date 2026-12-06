@@ -4,6 +4,7 @@ import {
   aiCategoryCodePrefix,
   buildGeminiModelCandidates,
   DEFAULT_GEMINI_MODEL,
+  GEMINI_FALLBACK_MODELS,
   generateExamDraftWithAi,
   normalizeAiExamCategory,
   normalizeGeneratedQuestions,
@@ -60,18 +61,19 @@ test("normalizes generated questions including nested options and rejects incomp
   assert.equal(valid[1].kunciJawaban, "C");
 });
 
-test("sanitizes GEMINI_API_KEY and GEMINI_MODEL quotes, whitespace, and models/ prefix", () => {
+test("sanitizes GEMINI_API_KEY and GEMINI_MODEL quotes, whitespace, deprecated models, and models/ prefix", () => {
   assert.equal(sanitizeEnvValue('  "AIzaSyTest123"  '), "AIzaSyTest123");
-  assert.equal(sanitizeEnvValue("'gemini-2.0-flash'"), "gemini-2.0-flash");
+  assert.equal(sanitizeEnvValue("'gemini-4-hydrogen'"), "gemini-4-hydrogen");
   assert.equal(resolveGeminiApiKey({ GEMINI_API_KEY: ' "secret-key" ' }), "secret-key");
   assert.equal(resolveGeminiModel({}), DEFAULT_GEMINI_MODEL);
-  assert.equal(resolveGeminiModel({ GEMINI_MODEL: ' "models/gemini-2.0-flash" ' }), "gemini-2.0-flash");
+  assert.equal(resolveGeminiModel({ GEMINI_MODEL: ' "models/gemini-3.1-flash-lite" ' }), "gemini-3.1-flash-lite");
+  assert.equal(resolveGeminiModel({ GEMINI_MODEL: "gemini-2.5-pro" }), DEFAULT_GEMINI_MODEL);
+  assert.equal(resolveGeminiModel({ GEMINI_MODEL: "gemini-2.0-flash" }), DEFAULT_GEMINI_MODEL);
+  assert.equal(resolveGeminiModel({ GEMINI_MODEL: "gemini-1.5-flash" }), DEFAULT_GEMINI_MODEL);
   assert.equal(resolveGeminiModel({ GEMINI_MODEL: "invalid model/with spaces" }), DEFAULT_GEMINI_MODEL);
   assert.deepEqual(buildGeminiModelCandidates({ GEMINI_MODEL: "gemini-custom" }), [
     "gemini-custom",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-pro",
+    ...GEMINI_FALLBACK_MODELS,
   ]);
 });
 
@@ -87,61 +89,41 @@ test("generateExamDraftWithAi returns 500 AI_NOT_CONFIGURED when API key is miss
   }
 });
 
-test("generateExamDraftWithAi falls back to stable model when configured GEMINI_MODEL returns 404", async () => {
+test("generateExamDraftWithAi falls back to active model when configured GEMINI_MODEL returns 404", async () => {
   const calledModels: string[] = [];
-  const mockFetch = (async (url: string | URL | Request) => {
-    const urlStr = String(url);
-    const match = urlStr.match(/\/models\/([^:]+):generateContent/);
-    const model = match ? decodeURIComponent(match[1]) : "";
-    calledModels.push(model);
-
-    if (model === "gemini-retired-model") {
-      return new Response(
-        JSON.stringify({ error: { code: 404, message: "models/gemini-retired-model is not found", status: "NOT_FOUND" } }),
-        { status: 404, headers: { "Content-Type": "application/json" } },
-      );
-    }
-
-    return new Response(
-      JSON.stringify({
-        candidates: [
-          {
-            finishReason: "STOP",
-            content: {
-              parts: [
-                {
-                  text: JSON.stringify({
-                    judulPaket: "UTS Matematika Paket C",
-                    deskripsiPaket: "Soal latihan UTS",
-                    butirSoal: [
-                      {
-                        teks: "Nilai x dari 2x + 4 = 10 adalah...",
-                        opsiA: "2",
-                        opsiB: "3",
-                        opsiC: "4",
-                        opsiD: "5",
-                        opsiE: "6",
-                        kunciJawaban: "B",
-                        pembahasan: "2x = 6 sehingga x = 3.",
-                        bobot: 10,
-                      },
-                    ],
-                  }),
-                },
-              ],
-            },
-          },
-        ],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-  }) as typeof fetch;
 
   const res = await generateExamDraftWithAi(
     { kategori: "UTS", kelasNama: "Paket C Kelas 10", mapelNama: "Matematika", topik: "Linear", jumlahSoal: 3 },
     {
       env: { GEMINI_API_KEY: '"valid-key"', GEMINI_MODEL: "gemini-retired-model" },
-      fetchImpl: mockFetch,
+      generateGeminiContent: async ({ model }) => {
+        calledModels.push(model);
+        if (model === "gemini-retired-model") {
+          const err = new Error("models/gemini-retired-model is not found") as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        return {
+          text: JSON.stringify({
+            judulPaket: "UTS Matematika Paket C",
+            deskripsiPaket: "Soal latihan UTS",
+            butirSoal: [
+              {
+                teks: "Nilai x dari 2x + 4 = 10 adalah...",
+                opsiA: "2",
+                opsiB: "3",
+                opsiC: "4",
+                opsiD: "5",
+                opsiE: "6",
+                kunciJawaban: "B",
+                pembahasan: "2x = 6 sehingga x = 3.",
+                bobot: 10,
+              },
+            ],
+          }),
+          candidates: [{ finishReason: "STOP" as never }],
+        };
+      },
       retryDelayMs: 1,
       logger: silentLogger,
     },
@@ -149,11 +131,11 @@ test("generateExamDraftWithAi falls back to stable model when configured GEMINI_
 
   assert.equal(res.ok, true);
   if (res.ok) {
-    assert.equal(res.model, "gemini-2.5-flash");
+    assert.equal(res.model, DEFAULT_GEMINI_MODEL);
     assert.equal(res.draft.butirSoal.length, 1);
     assert.equal(res.draft.butirSoal[0].kunciJawaban, "B");
   }
-  assert.deepEqual(calledModels, ["gemini-retired-model", "gemini-2.5-flash"]);
+  assert.deepEqual(calledModels, ["gemini-retired-model", DEFAULT_GEMINI_MODEL]);
 });
 
 test("generateExamDraftWithAi uses Z.ai (GLM) as primary provider when ZAI_API_KEY or Z_API_KEY is configured", async () => {
@@ -210,8 +192,11 @@ test("generateExamDraftWithAi returns specific status/code for auth error, rate 
     { kategori: "UAS", kelasNama: "Paket B Kelas 9", mapelNama: "IPA", topik: "Listrik", jumlahSoal: 5 },
     {
       env: { GEMINI_API_KEY: "bad-key" },
-      fetchImpl: (async () =>
-        new Response(JSON.stringify({ error: { message: "API key not valid." } }), { status: 403 })) as typeof fetch,
+      generateGeminiContent: async () => {
+        const err = new Error("API key not valid.") as Error & { status?: number };
+        err.status = 403;
+        throw err;
+      },
       retryDelayMs: 1,
       logger: silentLogger,
     },
@@ -226,8 +211,11 @@ test("generateExamDraftWithAi returns specific status/code for auth error, rate 
     { kategori: "UAS", kelasNama: "Paket B Kelas 9", mapelNama: "IPA", topik: "Listrik", jumlahSoal: 5 },
     {
       env: { GEMINI_API_KEY: "valid-key" },
-      fetchImpl: (async () =>
-        new Response(JSON.stringify({ error: { message: "Resource exhausted" } }), { status: 429 })) as typeof fetch,
+      generateGeminiContent: async () => {
+        const err = new Error("Resource exhausted") as Error & { status?: number };
+        err.status = 429;
+        throw err;
+      },
       retryDelayMs: 1,
       logger: silentLogger,
     },
@@ -242,11 +230,10 @@ test("generateExamDraftWithAi returns specific status/code for auth error, rate 
     { kategori: "UJIAN_AKHIR", kelasNama: "Paket C Kelas 12", mapelNama: "Bahasa Indonesia", topik: "Teks", jumlahSoal: 5 },
     {
       env: { GEMINI_API_KEY: "valid-key" },
-      fetchImpl: (async () =>
-        new Response(
-          JSON.stringify({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "{ truncated json" }] } }] }),
-          { status: 200 },
-        )) as typeof fetch,
+      generateGeminiContent: async () => ({
+        text: "{ truncated json",
+        candidates: [{ finishReason: "MAX_TOKENS" as never }],
+      }),
       retryDelayMs: 1,
       logger: silentLogger,
     },

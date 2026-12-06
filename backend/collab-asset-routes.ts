@@ -5,6 +5,7 @@ import { prisma } from "./db.js";
 import {
   buildGeminiModelCandidates,
   buildZaiModelCandidates,
+  createGeminiClient,
   resolveZaiApiKey,
   resolveZaiEndpoint,
 } from "./ai-exam-generator.js";
@@ -160,7 +161,7 @@ async function callExternalAiProvider(prompt: string, apiKeyOverride?: string): 
           Authorization: `Bearer ${openRouterKey}`,
         },
         body: JSON.stringify({
-          model: process.env.OPENROUTER_MODEL || "google/gemini-2.0-flash-001",
+          model: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash",
           messages: [
             {
               role: "system",
@@ -185,44 +186,27 @@ async function callExternalAiProvider(prompt: string, apiKeyOverride?: string): 
 
   if (geminiKey) {
     const modelCandidates = buildGeminiModelCandidates();
+    const geminiClient = createGeminiClient(geminiKey, 25_000);
     for (const model of modelCandidates) {
       try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    {
-                      text: `Sebagai Asisten Tutor Pendidikan Kesetaraan PKBM (Paket A, B, C) berbahasa Indonesia, jawab permintaan berikut secara terstruktur dan mudah dipahami:\n\n${prompt}`,
-                    },
-                  ],
-                },
-              ],
-              generationConfig: {
-                maxOutputTokens: 1024,
-                temperature: 0.5,
-                ...(model.startsWith("gemini-2.5-flash") ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-              },
-            }),
-            signal: AbortSignal.timeout(25000),
+        const response = await geminiClient.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            systemInstruction:
+              "Anda adalah Asisten Tutor Pendidikan Kesetaraan PKBM (Paket A, B, C) berbahasa Indonesia yang jelas, ramah, terstruktur, ringkas, dan praktis.",
           },
-        );
-        if (response.ok) {
-          const json = (await response.json()) as {
-            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-          };
-          const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
-          if (text) return text;
-        }
-        if (response.status === 401 || response.status === 403 || response.status === 429) {
+        });
+        const text = (response.text ?? "").trim();
+        if (text) return text;
+      } catch (error) {
+        const status =
+          error && typeof error === "object" && "status" in error && typeof (error as { status?: unknown }).status === "number"
+            ? (error as { status: number }).status
+            : null;
+        if (status === 401 || status === 403 || status === 429) {
           break;
         }
-      } catch {
         // Try next candidate model
       }
     }

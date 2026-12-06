@@ -42,6 +42,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+import { SchoolNotificationBell } from "./MandatoryNotificationGate";
 import { PWAInstallButton } from "./PWAInstallButton";
 import { Classroom } from "./Classroom";
 import { CardGridSkeleton, DashboardHero, EmptyState, TableSkeleton } from "./DashboardUI";
@@ -558,6 +559,7 @@ export function TeacherPortal({
                 </span>
               </div>
             </div>
+            <SchoolNotificationBell schoolName={effectiveSchool || "Sekolah"} isDark={isDark} />
             <button
               type="button"
               onClick={() => selectView("profil")}

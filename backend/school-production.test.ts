@@ -11,7 +11,7 @@ test("production routes work without an opt-in while enforcing authentication an
   delete process.env.LMS_ENABLE_EXPERIMENTAL_FEATURES;
   process.env.MASTER_PROVISION_SECRET = "test-provision-secret";
   const { prisma, pool, loginPool } = await import("./db.js");
-  const { hashPassword } = await import("./password.js");
+  const { hashPassword, verifyPassword } = await import("./password.js");
   const { default: app } = await import("./server.js");
   let count = 0;
   let limitFails = false;
@@ -19,6 +19,7 @@ test("production routes work without an opt-in while enforcing authentication an
   let schoolStatus = "ACTIVE";
   let schoolLookupFails = false;
   let sessionRace = false;
+  let loginFailuresRecorded = 0;
   let summaryFails = false;
   let sessions = 0;
   const account = { id: "account-id", nama: "Penguji", email: "test@example.invalid", passwordHash, aktif: true, peran: "ADMIN", sekolahId: "school-id" };
@@ -56,7 +57,10 @@ test("production routes work without an opt-in while enforcing authentication an
   Object.defineProperty(loginPool, "connect", {
     configurable: true,
     value: async () => ({
-      query: async () => ({ rows: [] }),
+      query: async (sql: string) => {
+        if (sql.includes('INSERT INTO "LoginRateLimit"')) loginFailuresRecorded++;
+        return { rows: [] };
+      },
       release: () => undefined,
     }),
   });
@@ -211,6 +215,7 @@ test("production routes work without an opt-in while enforcing authentication an
     let otherTenant = false;
     let updatedSql = "";
     let createdStudents: unknown = null;
+    let importedAccounts: Array<{ nama: string; passwordHash: string }> = [];
     Object.defineProperty(prisma, "$transaction", { configurable: true, value: async (fn: (tx: object) => Promise<unknown>) => fn({
       kelas: {
         findMany: async () => [],
@@ -218,7 +223,7 @@ test("production routes work without an opt-in while enforcing authentication an
       },
       akun: {
         findMany: async () => [],
-        createMany: async () => ({ count: 0 }),
+        createMany: async ({ data }: { data: Array<{ nama: string; passwordHash: string }> }) => { importedAccounts = data; return { count: data.length }; },
       },
       sekolah: {
         updateMany: async () => ({ count: 1 }),
@@ -252,8 +257,41 @@ test("production routes work without an opt-in while enforcing authentication an
     assert.equal(createdRows[0].jenisKelamin, "L");
     assert.equal(createdRows[0].sekolahId, "school-id");
     assert.equal(createdRows[0].status, "Aktif");
+    const existingImport = importedAccounts.find((entry) => entry.nama === "Siswa Lama");
+    const newImport = importedAccounts.find((entry) => entry.nama === "Siswa Baru");
+    assert.ok(existingImport && newImport);
+    assert.equal(await verifyPassword("29022000", existingImport.passwordHash), true);
+    assert.equal(await verifyPassword("123456", newImport.passwordHash), true);
     otherTenant = true;
     assert.equal((await importStudents()).status, 409);
+    Object.defineProperty(prisma, "$transaction", { configurable: true, value: originalTransaction });
+
+    let studentLinkedAccount: { id: string; aktif: boolean; email: string | null; sekolahId: string; peran: string; guruId: string | null } | null = null;
+    let createdStudentHash = "";
+    let resetStudentHash = "";
+    let revokedStudentSessions = false;
+    Object.defineProperty(prisma, "$transaction", { configurable: true, value: async (fn: (tx: object) => Promise<unknown>) => fn({
+      $queryRaw: async () => [],
+      siswa: { findFirst: async () => ({ id: "student-id", nama: "Siswa", nisn: "  abc123  ", akun: studentLinkedAccount }) },
+      akun: {
+        create: async ({ data }: { data: { passwordHash: string } }) => { createdStudentHash = data.passwordHash; },
+        update: async () => { throw new Error("Unrelated account must not be reactivated"); },
+        findFirst: async () => ({ id: "student-account", nama: "Siswa", email: null, siswa: { nama: "Siswa", nisn: "  abc123  " }, guru: null }),
+        updateMany: async ({ data }: { data: { passwordHash: string } }) => { resetStudentHash = data.passwordHash; return { count: 1 }; },
+      },
+      sesiAkun: { updateMany: async () => { revokedStudentSessions = true; } },
+    }) });
+    const createdStudentAccount = await request("POST", "/api/sekolah/siswa/student-id/akun", { cookie });
+    assert.equal(createdStudentAccount.status, 201);
+    assert.equal((await createdStudentAccount.json()).username, "abc123");
+    assert.equal(await verifyPassword("123456", createdStudentHash), true);
+    studentLinkedAccount = { id: "foreign-account", aktif: false, email: null, sekolahId: "other-school", peran: "SISWA", guruId: null };
+    assert.equal((await request("POST", "/api/sekolah/siswa/student-id/akun", { cookie })).status, 400);
+    const resetStudent = await request("POST", "/api/sekolah/siswa/student-id/reset-password", { cookie });
+    assert.equal(resetStudent.status, 200);
+    assert.equal((await resetStudent.json()).username, "abc123");
+    assert.equal(await verifyPassword("123456", resetStudentHash), true);
+    assert.equal(revokedStudentSessions, true);
     Object.defineProperty(prisma, "$transaction", { configurable: true, value: originalTransaction });
     const teachers = Array.from({ length: 28 }, (_, index) => ({
       id: `teacher-${index}`, sekolahId: "school-id", nama: `Guru ${index}`, nuptk: `NUPTK${index}`, email: `teacher${index}@example.invalid`, status: "Aktif", akun: null,
@@ -501,7 +539,20 @@ test("production routes work without an opt-in while enforcing authentication an
     const lmsCookie = (lmsLogin.headers.get("set-cookie") ?? "").split(";")[0];
     assert.equal((await request("GET", "/api/auth/lms/session", { cookie: lmsCookie })).status, 200);
     assert.equal((await request("GET", "/api/auth/lms/session", { "x-test-host": "lain.rsch.my.id", origin: "https://lain.rsch.my.id", cookie: lmsCookie })).status, 401);
-    loginAccount = { ...account, peran: "SISWA", siswaId: "student-id", guruId: null, siswa: { sekolahId: "school-id", status: "Aktif" }, guru: null, wajibGantiPassword: true };
+    const studentAccount = { ...account, peran: "SISWA", siswaId: "student-id", guruId: null, siswa: { sekolahId: "school-id", status: "Aktif" }, guru: null, wajibGantiPassword: true };
+    loginAccount = studentAccount;
+    let studentIdentifiers = [{ id: studentAccount.id, sekolahId: "school-id", nisn: "1234567890", email: "  Murid@siswa.armilla.local  " }];
+    Object.defineProperty(prisma, "$queryRaw", {
+      configurable: true,
+      value: async (query: { sql: string; values: string[] }) => {
+        assert.match(query.sql, /regexp_replace/);
+        assert.match(query.sql, /LIMIT 2/);
+        const [school, nisn, email, syntheticEmail] = query.values;
+        return studentIdentifiers.filter((row) =>
+          row.sekolahId === school && (row.nisn.trim().toLowerCase() === nisn || [email, syntheticEmail].includes(row.email.trim().toLowerCase())),
+        ).slice(0, 2).map(({ id }) => ({ id }));
+      },
+    });
     const studentLogin = await fetch(base + "/api/auth/lms/login", {
       method: "POST",
       headers: { "x-test-host": schoolHost, origin: `https://${schoolHost}`, "content-type": "application/json", "x-vercel-forwarded-for": "192.0.2.1" },
@@ -516,6 +567,45 @@ test("production routes work without an opt-in while enforcing authentication an
       body: JSON.stringify({ identitas: "1234567890", password: "test-password", peran: "SISWA" }),
     });
     assert.equal(wrongStudent.status, 401);
+    assert.match((await wrongStudent.json()).error, /tidak ditemukan/);
+
+    const studentRequest = async (identitas: string, password = "test-password") => fetch(base + "/api/auth/lms/login", {
+      method: "POST",
+      headers: { "x-test-host": schoolHost, origin: `https://${schoolHost}`, "content-type": "application/json", "x-vercel-forwarded-for": "192.0.2.1" },
+      body: JSON.stringify({ identitas, password, peran: "SISWA" }),
+    });
+    studentIdentifiers[0].nisn = "  AbC123  ";
+    assert.equal((await studentRequest(" ABC123 ")).status, 200);
+    assert.equal((await studentRequest(" MuRiD ")).status, 200);
+    const beforeFailures = loginFailuresRecorded;
+    const beforeFailedSessions = sessions;
+    const missing = await studentRequest("belum-terdaftar");
+    assert.equal(missing.status, 401);
+    assert.match((await missing.json()).error, /tidak ditemukan/);
+    const badPassword = await studentRequest("abc123", "wrong-password");
+    assert.equal(badPassword.status, 401);
+    assert.match((await badPassword.json()).error, /kata sandi.*tidak cocok/i);
+    loginAccount = { ...studentAccount, aktif: false };
+    const inactiveStudent = await studentRequest("abc123");
+    assert.equal(inactiveStudent.status, 403);
+    assert.match((await inactiveStudent.json()).error, /belum aktif/);
+    loginAccount = { ...studentAccount, siswa: { sekolahId: "other-school", status: "Aktif" } };
+    const unlinkedStudent = await studentRequest("abc123");
+    assert.equal(unlinkedStudent.status, 403);
+    assert.match((await unlinkedStudent.json()).error, /terhubung/);
+    loginAccount = { ...studentAccount, passwordHash: "invalid" };
+    const badHash = await studentRequest("abc123");
+    assert.equal(badHash.status, 503);
+    assert.match((await badHash.json()).error, /perlu diperbaiki/);
+    loginAccount = studentAccount;
+    studentIdentifiers.push({ id: "another-account", sekolahId: "school-id", nisn: " abc123 ", email: "other@siswa.armilla.local" });
+    const ambiguous = await studentRequest("abc123");
+    assert.equal(ambiguous.status, 409);
+    assert.match((await ambiguous.json()).error, /lebih dari satu/);
+    assert.equal(loginFailuresRecorded - beforeFailures, 4);
+    assert.equal(sessions, beforeFailedSessions);
+    studentIdentifiers[1].sekolahId = "other-school";
+    assert.equal((await studentRequest("abc123")).status, 200);
     assert.equal((await request("GET", "/api/ppdb/lain")).status, 404);
     for (let i = 0; i < 5; i++) assert.equal((await request("POST", "/api/ppdb/sekolahuji")).status, 400);
     const limited = await request("POST", "/api/ppdb/sekolahuji");

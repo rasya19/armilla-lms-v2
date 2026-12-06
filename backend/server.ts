@@ -1,7 +1,8 @@
 import express from "express";
 import { createHash, randomBytes, randomInt, randomUUID } from "crypto";
 import { loginPool, pool, prisma } from "./db.js";
-import { DEFAULT_ACCOUNT_PASSWORD, DEFAULT_STUDENT_PASSWORD, hashPassword, isValidPasswordLength, verifyPassword } from "./password.js";
+import { DEFAULT_ACCOUNT_PASSWORD, DEFAULT_STUDENT_PASSWORD, hashPassword, isStandardPasswordHash, isValidPasswordLength, verifyPassword } from "./password.js";
+import { findStudentLoginCandidates } from "./student-login.js";
 import {
   buildMonthlyCalendarSummary,
   jakartaDate,
@@ -1498,9 +1499,10 @@ app.post("/api/sekolah/:jenis/:id/akun", async (req, res) => {
         await tx.$queryRaw`SELECT "id" FROM "Siswa" WHERE "id" = ${req.params.id} AND "sekolahId" = ${sekolahId} FOR UPDATE`;
         const siswa = await tx.siswa.findFirst({
           where: { id: req.params.id, sekolahId, status: "Aktif" },
-          select: { id: true, nama: true, nisn: true, akun: { select: { id: true, aktif: true, email: true } } },
+          select: { id: true, nama: true, nisn: true, akun: { select: { id: true, aktif: true, email: true, sekolahId: true, peran: true, guruId: true } } },
         });
         if (!siswa) throw new Error("INVALID_ENTITY");
+        if (siswa.akun && (siswa.akun.sekolahId !== sekolahId || siswa.akun.peran !== "SISWA" || siswa.akun.guruId)) throw new Error("INVALID_ENTITY");
         if (siswa.akun?.aktif) throw new Error("ACCOUNT_EXISTS");
         const { username, storeInAccountEmail } = resolveStudentLoginUsername(siswa, siswa.akun?.email);
         if (siswa.akun) {
@@ -1659,18 +1661,17 @@ app.post("/api/auth/lms/login", async (req, res) => {
         }
     >(clientIp, identitas, async () => {
       const identity = identitas.trim().toLowerCase();
+      const candidates = peran === "SISWA"
+        ? await findStudentLoginCandidates(prisma, identity, req.tenant?.kind === "school" ? req.tenant.id : null)
+        : [];
       const account = peran === "SISWA"
-        ? await prisma.akun.findFirst({
-            where: {
-              peran: "SISWA",
-              ...(req.tenant?.kind === "school" ? { sekolahId: req.tenant.id } : {}),
-              OR: [{ siswa: { nisn: identity } }, { email: identity }],
-            },
+        ? candidates.length === 1 ? await prisma.akun.findUnique({
+            where: { id: candidates[0].id },
             include: {
               siswa: { select: { sekolahId: true, status: true, kelasId: true } },
               guru: { select: { sekolahId: true, status: true } },
             },
-          })
+          }) : null
         : await prisma.akun.findUnique({
             where: { email: identity },
             include: {
@@ -1678,9 +1679,23 @@ app.post("/api/auth/lms/login", async (req, res) => {
               guru: { select: { sekolahId: true, status: true } },
             },
           });
-      const valid = await verifyPassword(password, account?.passwordHash || dummyHash);
+      const malformedHash = peran === "SISWA" && !!account && !isStandardPasswordHash(account.passwordHash);
+      const valid = await verifyPassword(password, malformedHash ? dummyHash : account?.passwordHash || dummyHash);
       const related = account?.peran === "SISWA" ? account.siswa : account?.peran === "GURU" ? account.guru : null;
-      if (!account || !valid || account.peran !== peran || (req.tenant?.kind === "school" && account.sekolahId && account.sekolahId !== req.tenant.id)) return { kind: "failure" };
+      if (peran === "SISWA") {
+        if (candidates.length > 1) return { kind: "failure", reason: "STUDENT_AMBIGUOUS" };
+        if (!account || account.peran !== peran || (req.tenant?.kind === "school" && account.sekolahId !== req.tenant.id)) {
+          return { kind: "failure", reason: "STUDENT_NOT_FOUND" };
+        }
+        if (malformedHash) {
+          console.error("Format hash akun siswa tidak standar:", { akunId: account.id, sekolahId: account.sekolahId });
+          return { kind: "failure", reason: "STUDENT_HASH" };
+        }
+        if (!valid) return { kind: "failure", reason: "STUDENT_PASSWORD" };
+      } else if (!account || !valid || account.peran !== peran || (req.tenant?.kind === "school" && account.sekolahId && account.sekolahId !== req.tenant.id)) {
+        return { kind: "failure" };
+      }
+      if (!account) return { kind: "failure" };
       if (!account.aktif || !account.sekolahId || !related || related.sekolahId !== account.sekolahId || related.status !== "Aktif" || (peran === "SISWA" ? !!account.guruId : !!account.siswaId)) {
         return { kind: "success", value: { blockedReason: "ACCOUNT" } };
       }
@@ -1722,6 +1737,10 @@ app.post("/api/auth/lms/login", async (req, res) => {
     }
     if (result.kind === "failure") {
       loginFailureLimiter.recordFailure(clientIp, identitas);
+      if (result.reason === "STUDENT_NOT_FOUND") return res.status(401).json({ error: "Akun siswa tidak ditemukan atau tidak terdaftar pada instansi ini." });
+      if (result.reason === "STUDENT_PASSWORD") return res.status(401).json({ error: "Kata sandi siswa tidak cocok. Periksa kembali kata sandi Anda." });
+      if (result.reason === "STUDENT_AMBIGUOUS") return res.status(409).json({ error: "Identitas siswa digunakan oleh lebih dari satu akun. Hubungi admin sekolah." });
+      if (result.reason === "STUDENT_HASH") return res.status(503).json({ error: "Data kata sandi akun perlu diperbaiki. Hubungi admin sekolah." });
       return res.status(401).json({ error: "Identitas atau kata sandi salah, atau akun tidak terdaftar pada instansi ini." });
     }
     const lmsVal = result.value;
@@ -2522,9 +2541,10 @@ app.post("/api/lms/guru/siswa/:id/akun", async (req, res) => {
       await tx.$queryRaw`SELECT "id" FROM "Siswa" WHERE "id" = ${req.params.id} AND "sekolahId" = ${sekolahId} FOR UPDATE`;
       const siswa = await tx.siswa.findFirst({
         where: { id: req.params.id, sekolahId, status: "Aktif", kelasId: { in: managedIds } },
-        select: { id: true, nama: true, nisn: true, akun: { select: { id: true, aktif: true, email: true } } },
+        select: { id: true, nama: true, nisn: true, akun: { select: { id: true, aktif: true, email: true, sekolahId: true, peran: true, guruId: true } } },
       });
       if (!siswa) throw new Error("NOT_FOUND");
+      if (siswa.akun && (siswa.akun.sekolahId !== sekolahId || siswa.akun.peran !== "SISWA" || siswa.akun.guruId)) throw new Error("NOT_FOUND");
       if (siswa.akun?.aktif) throw new Error("ACCOUNT_EXISTS");
       const { username, storeInAccountEmail } = resolveStudentLoginUsername(siswa, siswa.akun?.email);
       if (siswa.akun) {
@@ -2584,14 +2604,14 @@ app.get("/api/lms/guru/siswa-reset", async (req, res) => {
     }
     const { sekolahId, guruId } = ctx;
     const { managedIds } = await resolveTeacherManagedClasses(sekolahId, guruId);
-    const key = nisn.trim().toLowerCase();
+    const candidates = await findStudentLoginCandidates(prisma, nisn, sekolahId);
+    if (candidates.length !== 1) return res.status(404).json({ error: "Siswa tidak ditemukan atau identitasnya tidak unik di sekolah ini." });
     const siswa = await prisma.siswa.findFirst({
       where: {
         sekolahId,
         status: "Aktif",
         kelasId: { in: managedIds },
-        OR: [{ nisn: key }, { akun: { is: { email: key } } }],
-        akun: { is: { aktif: true, peran: "SISWA", sekolahId, guruId: null } },
+        akun: { is: { id: candidates[0].id, aktif: true, peran: "SISWA", sekolahId, guruId: null } },
       },
       select: { id: true, nama: true, nisn: true },
     });

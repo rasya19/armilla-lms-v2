@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { DEFAULT_ACCOUNT_PASSWORD, DEFAULT_STUDENT_PASSWORD, generateTemporaryPassword, hashPassword, isValidPasswordLength, verifyPassword } from "./password.js";
+import { DEFAULT_ACCOUNT_PASSWORD, DEFAULT_STUDENT_PASSWORD, generateTemporaryPassword, hashPassword, isStandardPasswordHash, isValidPasswordLength, verifyPassword } from "./password.js";
 
 test("temporary passwords use 144 random bits and URL-safe characters", () => {
   const first = generateTemporaryPassword();
@@ -34,4 +34,9 @@ test("password hashes are salted and validate only the original password", async
   assert.equal(await verifyPassword("kata sandi untuk pengujian", first), true);
   assert.equal(await verifyPassword("kata sandi berbeda", first), false);
   assert.equal(await verifyPassword("kata sandi untuk pengujian", "invalid"), false);
+  assert.equal(isStandardPasswordHash(first), true);
+  for (const invalid of [first + "\n", first + "$extra", first.toUpperCase(), "invalid"]) {
+    assert.equal(isStandardPasswordHash(invalid), false);
+    assert.equal(await verifyPassword("kata sandi untuk pengujian", invalid), false);
+  }
 });

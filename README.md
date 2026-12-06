@@ -36,6 +36,31 @@ login akun. Kelas, mata pelajaran, dan tahun ajaran hanya dapat dihapus jika
 tidak digunakan oleh data terkait. Perubahan atau penghapusan jadwal dapat
 mengubah akses guru untuk mereset password siswa.
 
+### Pemeriksaan login siswa sebelum deployment
+
+Gunakan SQL Editor Neon pada branch database yang benar dengan akun
+berwenang dan akses baca saja. Jalankan [audit format hash](backend/audit-student-password-hashes.sql)
+dan [audit identitas ganda](backend/audit-student-login-duplicates.sql);
+keduanya hanya membaca data dan tidak menampilkan kata sandi atau hash.
+Hasil berisi ID yang tetap harus diperlakukan sebagai data sensitif.
+
+Audit duplikasi mengelompokkan NISN, email akun, dan username dari email
+`@siswa.armilla.local` per sekolah sesuai pencarian login. Akun nonaktif dan
+relasi yang belum benar juga dihitung. Identitas yang cocok pada lebih dari
+satu akun akan ditolak saat login; periksa ID terkait bersama admin sekolah
+dan perbaiki data setelah verifikasi, bukan menggabungkan atau menghapusnya
+secara otomatis. `sekolahId` kosong perlu diperiksa sebagai relasi bermasalah.
+Pencarian tanpa subdomain sekolah (misalnya lokal) tidak dibatasi per sekolah;
+audit per sekolah ini tidak melaporkan benturan lintas sekolah untuk mode itu.
+
+Hasil audit hash menandakan format penyimpanan tidak standar, bukan bukti
+bahwa kata sandi pengguna salah. Verifikasi pemilik akun dan gunakan prosedur
+reset yang disetujui jika perbaikan diperlukan; skrip tidak mengubah akun.
+Sebelum produksi, jalankan tes login di database PostgreSQL uji terpisah dengan
+`STUDENT_LOGIN_TEST_DATABASE_URL` disetel dan `npm run test:login-integration -w @armilla/backend`.
+Tanpa variabel tersebut, tes SQL PostgreSQL dilewati. Pesan kegagalan siswa
+yang berbeda dapat mengungkap keberadaan akun; pantau pembatas login.
+
 ### Ruang KBM
 
 Admin dan guru dapat membuka kelas sekolahnya melalui Ruang KBM; siswa hanya

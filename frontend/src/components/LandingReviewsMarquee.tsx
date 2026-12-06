@@ -13,42 +13,6 @@ type PublicReviewItem = {
   updatedAt: string;
 };
 
-const FALLBACK_REVIEWS: PublicReviewItem[] = [
-  {
-    id: "sample-1",
-    namaSekolah: "PKBM Armilla Nusa",
-    kabupatenKota: "Kab. Kuningan",
-    namaPengulas: "Pengelola Lembaga",
-    jabatan: "Admin PKBM",
-    rating: 5,
-    komentar:
-      "Pengelolaan data warga belajar, E-Raport Kurikulum Merdeka, hingga Buku Tamu QR sekarang jauh lebih tertib dan praktis.",
-    updatedAt: "",
-  },
-  {
-    id: "sample-2",
-    namaSekolah: "Mitra Pendidikan Kesetaraan",
-    kabupatenKota: "Jawa Barat",
-    namaPengulas: "Tim Tutor Kesetaraan",
-    jabatan: "Tutor Paket B & C",
-    rating: 5,
-    komentar:
-      "Materi dan tugas bisa dibagikan kolektif ke beberapa kelas sekaligus, ditambah bank modul Kemendikdasmen yang langsung siap pakai.",
-    updatedAt: "",
-  },
-  {
-    id: "sample-3",
-    namaSekolah: "Operator Dapodik PKBM",
-    kabupatenKota: "Indonesia",
-    namaPengulas: "Operator Verval",
-    jabatan: "Operator Lembaga",
-    rating: 5,
-    komentar:
-      "Alur Verval Dapodik siswa dan pemantauan berkas KK, Akta, serta Ijazah memudahkan koordinasi langsung dengan Dinas Pendidikan.",
-    updatedAt: "",
-  },
-];
-
 export function LandingReviewsMarquee({
   eyebrowClass,
   headingClass,
@@ -83,9 +47,9 @@ export function LandingReviewsMarquee({
     return () => controller.abort();
   }, []);
 
-  const displayed = reviews.length > 0 ? reviews : FALLBACK_REVIEWS;
-  // Gandakan list agar animasi marquee berjalan mulus tanpa jeda kosong
-  const marqueeItems = displayed.length >= 3 ? [...displayed, ...displayed] : [...displayed, ...displayed, ...displayed, ...displayed];
+  if (reviews.length === 0) return null;
+  const animate = reviews.length >= 3;
+  const marqueeItems = animate ? [...reviews, ...reviews] : reviews;
 
   return (
     <section id="ulasan" className="scroll-mt-24 overflow-hidden py-16 sm:py-20">
@@ -135,21 +99,23 @@ export function LandingReviewsMarquee({
             <span>
               {summary.total > 0
                 ? `${summary.average.toFixed(1)} / 5.0 · ${summary.total} Ulasan Lembaga`
-                : "Ulasan Terverifikasi Pengguna LMS"}
+                : "Ulasan pengguna LMS"}
             </span>
           </div>
         </div>
         <p className={`mt-2 max-w-2xl text-xs sm:text-sm ${bodyTextClass}`}>
-          Ulasan positif (4–5 bintang) yang dikirim pengelola dari dashboard lembaga otomatis tampil di sini. Arahkan kursor untuk menjeda.
+          Ulasan positif (4–5 bintang) yang dikirim pengelola dari dashboard lembaga otomatis tampil di sini.
+          {animate ? " Arahkan kursor untuk menjeda." : ""}
         </p>
       </div>
 
       <div className="siput-marquee-wrapper relative mt-8">
-        <div className="siput-marquee-track gap-4 px-4">
+        <div className={`${animate ? "siput-marquee-track" : "mx-auto flex max-w-7xl flex-wrap"} gap-4 px-4`}>
           {marqueeItems.map((item, idx) => (
             <article
               key={`${item.id}-${idx}`}
-              className={`flex w-[320px] shrink-0 flex-col justify-between rounded-2xl border p-5 shadow-sm transition sm:w-[370px] ${
+              aria-hidden={idx >= reviews.length || undefined}
+              className={`flex w-[min(320px,calc(100vw-2rem))] shrink-0 flex-col justify-between rounded-2xl border p-5 sm:w-[370px] ${
                 isDark
                   ? "border-white/10 bg-slate-900/75 text-slate-100 backdrop-blur-md"
                   : "border-slate-200/90 bg-white/95 text-slate-900"

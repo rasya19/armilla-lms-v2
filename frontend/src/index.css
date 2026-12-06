@@ -691,6 +691,18 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
   box-shadow: 0 20px 35px -12px rgba(15,23,42,.12);
   backdrop-filter: blur(24px);
 }
+.landing-page:not([data-tenant-theme="dark"]) .glass-panel {
+  border-color: rgba(100, 116, 139, .2);
+  box-shadow: none;
+}
+.landing-page[data-tenant-theme="dark"] .glass-panel {
+  box-shadow: none;
+}
+.landing-page .landing-header,
+.landing-page[data-tenant-theme="dark"] .landing-header,
+.landing-page[data-tenant-theme] .landing-primary {
+  box-shadow: none;
+}
 .school-dashboard.glass-area section section, .school-dashboard.glass-area article,
 .school-dashboard.glass-area form[class*="border"] {
   background: rgba(255,255,255,.75);

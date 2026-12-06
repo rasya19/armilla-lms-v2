@@ -20,11 +20,13 @@ export async function hashPassword(password: string): Promise<string> {
   return `scrypt$${salt}$${key.toString("hex")}`;
 }
 
+export function isStandardPasswordHash(stored: string): boolean {
+  return stored.length === 168 && /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(stored);
+}
+
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [algorithm, salt, hash, extra] = stored.split("$");
-  if (algorithm !== "scrypt" || !/^[a-f0-9]{32}$/.test(salt || "") || !/^[a-f0-9]{128}$/.test(hash || "") || extra !== undefined) {
-    return false;
-  }
+  if (!isStandardPasswordHash(stored)) return false;
+  const [, salt, hash] = stored.split("$");
   const expected = Buffer.from(hash, "hex");
   const actual = await scrypt(password, salt, 64) as Buffer;
   return timingSafeEqual(actual, expected);

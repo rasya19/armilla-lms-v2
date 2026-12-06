@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowDown,
   ArrowRight,
   BookOpen,
   Building2,
+  CalendarDays,
   Check,
+  ClipboardList,
   Eye,
+  FileCheck2,
+  GraduationCap,
+  LayoutDashboard,
   LockKeyhole,
   LogIn,
   Menu,
@@ -14,9 +18,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { RoughNotation } from 'react-rough-notation';
 import { BrandLogo } from './BrandLogo';
-import { HeroGrowthVisual, HeroVantaBackground } from './LandingHeroVisuals';
+import { HeroVantaBackground } from './LandingHeroVisuals';
 import { LandingReviewsMarquee } from './LandingReviewsMarquee';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS, type PlanSlug } from './subscriptionPlans';
@@ -30,26 +33,93 @@ import {
   type ThemeKey,
 } from './TenantThemeProvider';
 
-const programs = [
+const workflow = [
   {
-    name: 'Administrasi',
-    level: 'Data lembaga',
+    name: 'Admin lembaga',
+    level: 'Kelola lembaga',
     number: '01',
-    description: 'Kelola data siswa, guru, dan kelas di sekolah Anda.',
+    description: 'Kelola data warga belajar, rombel Paket A, B, dan C, serta dokumen administrasi dan akreditasi.',
+    icon: Building2,
   },
   {
-    name: 'Pembelajaran',
-    level: 'Kegiatan belajar',
+    name: 'Tutor',
+    level: 'Siapkan pembelajaran',
     number: '02',
-    description: 'Kelola jadwal, materi, dan tugas untuk kegiatan belajar.',
+    description: 'Bagikan modul pembelajaran, atur jadwal, dan terbitkan token asesmen atau ujian CBT.',
+    icon: BookOpen,
   },
   {
-    name: 'Evaluasi',
-    level: 'Hasil belajar',
+    name: 'Warga belajar',
+    level: 'Belajar dan berkembang',
     number: '03',
-    description: 'Guru dapat memberi nilai dan komentar pada pengumpulan tugas.',
+    description: 'Akses materi, kerjakan ujian, dan lihat rekap hasil belajar serta rapor secara terstruktur.',
+    icon: GraduationCap,
   },
 ];
+
+function LandingProductPreview({ isDark }: { isDark: boolean }) {
+  const surface = isDark ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-slate-200 bg-white text-slate-900';
+  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const inset = isDark ? 'border-slate-700 bg-slate-800/60' : 'border-slate-200 bg-slate-50';
+  return (
+    <div className={`overflow-hidden rounded-2xl border ${surface}`} aria-label="Contoh tampilan dashboard, asesmen CBT, dan rapor PKBM">
+      <div className={`flex items-center justify-between gap-3 border-b px-4 py-3 ${isDark ? 'border-slate-700' : 'border-slate-200'}`}>
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-800 text-white"><LayoutDashboard size={16} aria-hidden="true" /></span>
+          <div>
+            <p className="text-xs font-bold">Dashboard PKBM</p>
+            <p className={`text-[11px] ${muted}`}>PKBM Contoh · Admin lembaga</p>
+          </div>
+        </div>
+        <span className={`text-right text-[10px] font-semibold ${muted}`}>Data ilustrasi</span>
+      </div>
+      <div className="space-y-3 p-4 sm:p-5">
+        <div className="flex items-end justify-between gap-2">
+          <div>
+            <p className={`text-[10px] font-bold uppercase tracking-[0.12em] ${muted}`}>Ringkasan lembaga</p>
+            <p className="mt-1 text-sm font-bold">Kegiatan belajar hari ini</p>
+          </div>
+          <span className={`text-[11px] ${muted}`}>Tahun ajaran 2026/2027</span>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {[['Warga belajar', '128'], ['Tutor', '12'], ['Rombel', '9']].map(([label, value]) => (
+            <div key={label} className={`min-w-0 rounded-lg border p-2.5 ${inset}`}>
+              <p className={`text-[10px] leading-tight ${muted}`}>{label}</p>
+              <p className="mt-1 text-lg font-bold tabular-nums">{value}</p>
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className={`rounded-xl border p-3.5 ${inset}`}>
+            <div className="flex items-center gap-2">
+              <ClipboardList size={15} className={isDark ? 'text-sky-300' : 'text-sky-700'} aria-hidden="true" />
+              <p className="text-xs font-bold">Asesmen CBT</p>
+            </div>
+            <p className="mt-3 text-xs font-semibold">Bahasa Inggris · Paket C</p>
+            <dl className={`mt-2 space-y-1.5 text-[11px] ${muted}`}>
+              <div className="flex justify-between gap-2"><dt>Jadwal</dt><dd className="text-right font-semibold tabular-nums">12 Nov 2026 · 09.00</dd></div>
+              <div className="flex justify-between gap-2"><dt>Durasi</dt><dd className="font-semibold tabular-nums">90 menit</dd></div>
+              <div className="flex justify-between gap-2"><dt>Token</dt><dd className="font-bold tracking-wider tabular-nums">A7B2C9</dd></div>
+            </dl>
+          </div>
+          <div className={`rounded-xl border p-3.5 ${inset}`}>
+            <div className="flex items-center gap-2">
+              <FileCheck2 size={15} className={isDark ? 'text-emerald-300' : 'text-emerald-700'} aria-hidden="true" />
+              <p className="text-xs font-bold">Rekap rapor</p>
+            </div>
+            <p className={`mt-3 text-[11px] ${muted}`}>Warga belajar · Paket C</p>
+            <div className={`mt-2 divide-y text-[11px] ${isDark ? 'divide-slate-700' : 'divide-slate-200'}`}>
+              <div className="flex justify-between gap-2 py-1"><span>Bahasa Indonesia</span><strong className="tabular-nums">86</strong></div>
+              <div className="flex justify-between gap-2 py-1"><span>Matematika</span><strong className="tabular-nums">82</strong></div>
+              <div className="flex justify-between gap-2 py-1"><span>Bahasa Inggris</span><strong className="tabular-nums">88</strong></div>
+            </div>
+          </div>
+        </div>
+        <p className={`text-[10px] leading-4 ${muted}`}>Pratinjau ilustratif; tampilan dan fitur menyesuaikan paket lembaga.</p>
+      </div>
+    </div>
+  );
+}
 
 type PublicStats = { totalVisitors: number; totalSchools: number };
 
@@ -289,7 +359,6 @@ export const LandingPage: React.FC = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [stats, setStats] = useState<PublicStats | null>(null);
   const [theme, setTheme] = useState<ThemeKey>(() => getPreferredTheme('ocean'));
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [trialModalOpen, setTrialModalOpen] = useState(false);
   const [trialModalPlan, setTrialModalPlan] = useState<PlanSlug>('pro');
   const masterClicks = useRef(0);
@@ -302,15 +371,6 @@ export const LandingPage: React.FC = () => {
   };
 
   const palette = LANDING_THEMES[theme];
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => setPrefersReducedMotion(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -429,7 +489,7 @@ export const LandingPage: React.FC = () => {
       <a href="#profil" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Tentang</a>
       <a href="#program" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Fitur</a>
       <a href="#paket" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Paket</a>
-      <a href="#ulasan" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Ulasan</a>
+      <a href="#kesiapan" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Untuk PKBM</a>
       <a href="#registrasi" onClick={() => setMenuOpen(false)} className={`transition ${palette.navLink}`}>Mitra</a>
     </>
   );
@@ -508,32 +568,16 @@ export const LandingPage: React.FC = () => {
       <main>
         <section className="landing-hero relative overflow-hidden">
           <HeroVantaBackground theme={theme} />
-          <div aria-hidden="true" className={`pointer-events-none absolute -right-36 -top-56 z-[1] h-[650px] w-[650px] rounded-full border ${palette.ringBorder}`} />
-          <div aria-hidden="true" className={`pointer-events-none absolute -right-16 top-4 z-[1] h-[450px] w-[450px] rounded-full border ${palette.ringBorder}`} />
-          <div className="relative z-10 mx-auto grid max-w-7xl items-start gap-10 px-5 pb-12 pt-8 sm:px-8 md:pb-14 md:pt-10 lg:grid-cols-[1.05fr_.95fr] lg:gap-14">
-            <div className="glass-panel rounded-3xl p-6 sm:p-8">
+          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-8 px-5 pb-12 pt-8 sm:px-8 md:pb-14 md:pt-10 lg:grid-cols-[1fr_1.05fr] lg:gap-14">
+            <div className="py-2 sm:py-5">
               <span className={`inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.22em] ${palette.eyebrow}`}>
-                <span className={`h-px w-8 ${palette.eyebrowLine}`} /> Pendidikan untuk semua
+                <span className={`h-px w-8 ${palette.eyebrowLine}`} /> Untuk pendidikan kesetaraan
               </span>
-              <h1 className={`mt-4 max-w-2xl text-3xl font-semibold leading-[1.12] tracking-[-0.035em] sm:text-5xl lg:text-[3.4rem] ${palette.heading}`}>
-                Ruang digital untuk pendidikan yang{' '}
-                <RoughNotation
-                  type="underline"
-                  show
-                  animate={!prefersReducedMotion}
-                  color="#f59e0b"
-                  strokeWidth={4}
-                  iterations={2}
-                  padding={[0, 2]}
-                  animationDelay={400}
-                  animationDuration={1000}
-                  multiline
-                >
-                  terus bertumbuh.
-                </RoughNotation>
+              <h1 className={`mt-4 max-w-2xl text-4xl font-semibold leading-[1.12] tracking-[-0.035em] sm:text-5xl lg:text-[3.4rem] ${palette.heading}`}>
+                Kelola <span className="decoration-amber-400 underline decoration-[3px] underline-offset-[7px]">Paket A, B, dan C</span> dalam satu platform.
               </h1>
               <p className={`mt-4 max-w-xl text-base leading-7 ${palette.bodyText}`}>
-                Platform pendidikan untuk membantu berbagai lembaga mengelola administrasi dan kegiatan belajar dalam satu tempat.
+                Dukung pembelajaran, asesmen CBT, rapor, dan administrasi lembaga kesetaraan yang lebih rapi, dari pengelola hingga warga belajar.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <button
@@ -548,60 +592,18 @@ export const LandingPage: React.FC = () => {
                 <a href="#paket" className="landing-secondary inline-flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-semibold transition">
                   Lihat paket langganan
                 </a>
-                <a href="#program" className="landing-secondary inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-5 py-3.5 text-sm font-semibold transition">
-                  Jelajahi fitur <ArrowDown size={16} />
-                </a>
               </div>
               <div className={`mt-7 flex flex-wrap items-center justify-between gap-3 border-t pt-5 text-xs ${palette.divider} ${palette.bodyText}`}>
                 <span className="inline-flex items-center gap-2.5">
-                  <Sparkles size={16} className={palette.sparkleIcon} /> Belajar hari ini, bertumbuh untuk esok.
+                  <Users size={16} className={palette.featureIcon} /> Untuk pengelola, tutor, dan warga belajar.
                 </span>
                 <span className={`inline-flex items-center rounded-full border px-3 py-1 text-[11px] font-semibold ${palette.divider} ${palette.stripAccent}`}>
-                  Lembaga &bull; Guru &bull; Siswa
+                  Paket A &bull; Paket B &bull; Paket C
                 </span>
               </div>
             </div>
-            <div className="mx-auto flex w-full max-w-[500px] flex-col gap-4">
-              <div className="relative">
-                <div className={`absolute -inset-4 rounded-[2rem] border ${palette.ringBorder}`} aria-hidden="true" />
-                <div className="glass-panel relative overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
-                  <div className={`relative min-h-[310px] overflow-hidden rounded-xl sm:min-h-[360px] ${palette.heroArtShell}`}>
-                    <div className={`absolute inset-0 ${palette.heroArtGradient}`} />
-                    <div className={`absolute -right-8 -top-20 h-80 w-80 rounded-full border-[40px] ${palette.heroArtCircle}`} />
-                    <div className="absolute bottom-0 left-0 right-0 h-40 bg-slate-950/10" />
-                    <div className={`absolute left-7 top-8 z-10 text-[10px] font-bold uppercase tracking-[0.22em] ${palette.heroArtCaption}`}>
-                      Ruang untuk bertumbuh
-                    </div>
-                    <div className="pointer-events-none absolute inset-x-4 top-12 bottom-[114px] z-[5] flex items-center justify-center sm:inset-x-6 sm:top-14 sm:bottom-[124px]">
-                      <div className="h-full max-h-[195px] w-full max-w-[350px]">
-                        <HeroGrowthVisual />
-                      </div>
-                    </div>
-                    <div className="glass-panel absolute bottom-9 left-7 right-7 z-10 rounded-2xl p-5">
-                      <div className="flex items-center gap-3">
-                        <BrandLogo alt="Logo SIPUT PKBM" className="h-11 w-11 rounded-xl" />
-                        <div>
-                          <p className={`text-sm font-bold ${palette.heading}`}>SIPUT PKBM</p>
-                          <p className={`mt-1 text-xs ${palette.heroArtBadgeText}`}>Langkah baru, kesempatan baru.</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-4 pt-5">
-                    <div>
-                      <p className={`text-xs font-bold uppercase tracking-[0.16em] ${palette.mutedText}`}>
-                        Rasyatech Digital Zenith
-                      </p>
-                      <p className={`mt-1 text-sm font-semibold ${palette.heading}`}>
-                        Mendukung perjalanan pendidikan.
-                      </p>
-                    </div>
-                    <span className={`flex h-10 w-10 items-center justify-center rounded-full border ${palette.heroArrowCircle}`}>
-                      <ArrowRight size={17} />
-                    </span>
-                  </div>
-                </div>
-              </div>
+            <div className="mx-auto flex w-full max-w-[570px] flex-col gap-4">
+              <LandingProductPreview isDark={theme === 'dark'} />
               <div className="relative z-10 grid grid-cols-2 gap-4">
                 <div className={`rounded-2xl border p-4 shadow-sm ${palette.statCard}`}>
                   <div className="flex items-center justify-between gap-2">
@@ -637,29 +639,29 @@ export const LandingPage: React.FC = () => {
             <div>
               <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>Tentang kami</p>
               <h2 className={`mt-3 max-w-md text-3xl font-semibold leading-tight tracking-tight sm:text-5xl ${palette.heading}`}>
-                Setiap orang berhak punya kesempatan belajar.
+                Dibuat untuk keseharian lembaga kesetaraan.
               </h2>
             </div>
             <div className="md:pt-2">
               <p className={`max-w-2xl text-base leading-8 ${palette.bodyText}`}>
-                Rasyatech Digital Zenith mengembangkan platform untuk membantu lembaga pendidikan mengelola kegiatan akademik dan mendukung perjalanan belajar di berbagai lingkungan.
+                SIPUT PKBM membantu pengelola dan tutor menata kegiatan belajar Paket A, B, dan C, dari pendataan warga belajar hingga pelaporan hasil belajar.
               </p>
               <div className={`mt-6 grid gap-5 border-t pt-5 sm:grid-cols-2 ${palette.divider}`}>
                 <div className="flex gap-3">
                   <BookOpen className={`shrink-0 ${palette.featureIcon}`} size={21} />
                   <div>
-                    <h3 className={`font-bold ${palette.heading}`}>Belajar berkelanjutan</h3>
+                    <h3 className={`font-bold ${palette.heading}`}>Pembelajaran lebih terarah</h3>
                     <p className={`mt-1 text-sm leading-6 ${palette.bodyText}`}>
-                      Pendidikan sebagai bekal untuk membuka lebih banyak peluang.
+                      Materi, tugas, jadwal, dan asesmen mendukung kegiatan tutor dan warga belajar.
                     </p>
                   </div>
                 </div>
                 <div className="flex gap-3">
                   <Users className={`shrink-0 ${palette.featureIcon}`} size={21} />
                   <div>
-                    <h3 className={`font-bold ${palette.heading}`}>Tumbuh bersama</h3>
+                    <h3 className={`font-bold ${palette.heading}`}>Administrasi lebih tertata</h3>
                     <p className={`mt-1 text-sm leading-6 ${palette.bodyText}`}>
-                      Lingkungan belajar yang mendukung perjalanan setiap warga belajar.
+                      Data lembaga, rombel, dan dokumen pelaporan terkelola dalam portal sekolah.
                     </p>
                   </div>
                 </div>
@@ -672,21 +674,21 @@ export const LandingPage: React.FC = () => {
           <div className="mx-auto max-w-7xl">
             <div className="glass-panel flex flex-col justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-end sm:p-10">
               <div>
-                <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>Fitur platform</p>
+                <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>Alur kerja PKBM</p>
                 <h2 className={`mt-3 text-3xl font-semibold tracking-tight sm:text-4xl ${palette.heading}`}>
-                  Dukungan untuk setiap langkah belajar.
+                  Tiga peran, satu perjalanan belajar.
                 </h2>
               </div>
               <p className={`max-w-sm text-sm leading-6 ${palette.bodyText}`}>
-                Layanan administrasi dan pembelajaran tersedia melalui subdomain masing-masing sekolah.
+                Setiap peran memiliki ruang kerja untuk mendukung kegiatan lembaga dan pembelajaran.
               </p>
             </div>
             <div className="mt-5 grid gap-5 md:grid-cols-3">
-              {programs.map((program) => (
-                <article key={program.name} className="glass-panel group rounded-2xl p-7 transition hover:-translate-y-1 hover:shadow-lg">
+              {workflow.map((program) => (
+                <article key={program.name} className="glass-panel rounded-2xl p-7">
                   <div className="flex items-center justify-between">
                     <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${palette.logoBg}`}>
-                      <BookOpen size={20} />
+                      <program.icon size={20} aria-hidden="true" />
                     </span>
                     <span className={`font-mono text-xs font-semibold tracking-widest ${palette.mutedText}`}>
                       {program.number}
@@ -698,6 +700,28 @@ export const LandingPage: React.FC = () => {
                   <h3 className={`mt-2 text-2xl font-semibold ${palette.heading}`}>{program.name}</h3>
                   <p className={`mt-2 min-h-[48px] text-sm leading-6 ${palette.bodyText}`}>{program.description}</p>
                 </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="kesiapan" className="scroll-mt-24 px-5 py-8 sm:px-8 md:py-10">
+          <div className="glass-panel mx-auto max-w-7xl rounded-3xl p-6 sm:p-10">
+            <p className={`text-xs font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}>Untuk kebutuhan PKBM</p>
+            <h2 className={`mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl ${palette.heading}`}>
+              Dukungan untuk kegiatan dan pelaporan lembaga.
+            </h2>
+            <div className="mt-7 grid gap-6 md:grid-cols-3">
+              {[
+                { icon: GraduationCap, title: 'Paket A, B, dan C', text: 'Kelola rombel dan kegiatan belajar untuk jenjang pendidikan kesetaraan.' },
+                { icon: Users, title: 'Ruang sesuai peran', text: 'Portal admin, tutor, dan warga belajar mendukung tugas masing-masing.' },
+                { icon: CalendarDays, title: 'Dokumen dan pelaporan', text: 'Tata administrasi, rekap belajar, dan dokumen akreditasi sesuai paket lembaga.' },
+              ].map(({ icon: Icon, title, text }) => (
+                <div key={title} className={`border-t pt-4 ${palette.divider}`}>
+                  <Icon size={20} className={palette.featureIcon} aria-hidden="true" />
+                  <h3 className={`mt-3 font-bold ${palette.heading}`}>{title}</h3>
+                  <p className={`mt-2 text-sm leading-6 ${palette.bodyText}`}>{text}</p>
+                </div>
               ))}
             </div>
           </div>
@@ -722,7 +746,7 @@ export const LandingPage: React.FC = () => {
               {SUBSCRIPTION_PLANS.map((plan) => (
                 <article
                   key={plan.slug}
-                  className={`glass-panel relative flex flex-col justify-between rounded-3xl p-7 transition hover:-translate-y-1 hover:shadow-xl ${
+                  className={`glass-panel relative flex flex-col justify-between rounded-3xl p-7 ${
                     plan.popular ? palette.planPopularRing : ''
                   }`}
                 >
@@ -825,7 +849,7 @@ export const LandingPage: React.FC = () => {
                 Untuk pengelola lembaga
               </p>
               <h2 className={`mt-3 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl ${palette.heading}`}>
-                Bertumbuh bersama dalam pendidikan.
+                Siapkan portal belajar untuk lembaga Anda.
               </h2>
               <p className={`mt-3 max-w-xl text-sm leading-7 ${palette.bodyText}`}>
                 Aktifkan uji coba gratis 7 hari sekarang untuk langsung mencoba portal sekolah, atau daftarkan langganan resmi lembaga Anda.

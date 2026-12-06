@@ -16,7 +16,7 @@ export function loginClientIp(production: boolean, vercel: boolean, clientIp: st
 
 export type LoginResult<T> =
   | { kind: "success"; value: T }
-  | { kind: "failure" }
+  | { kind: "failure"; reason?: "STUDENT_NOT_FOUND" | "STUDENT_PASSWORD" | "STUDENT_HASH" | "STUDENT_AMBIGUOUS" }
   | { kind: "limited"; retryAfter: number };
 
 export function loginRateLimit(pool: Pool, secret: string, options: { cleanup?: boolean } = {}) {

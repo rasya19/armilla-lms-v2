@@ -5,14 +5,14 @@ type VantaInstance = {
   destroy?: () => void;
 };
 
-type VantaGlobeFactory = (options: Record<string, unknown>) => VantaInstance;
+type VantaNetFactory = (options: Record<string, unknown>) => VantaInstance;
 
-const VANTA_GLOBE_PALETTES: Record<ThemeKey, { backgroundColor: number; color: number; color2: number }> = {
-  ocean: { backgroundColor: 0xf0f9ff, color: 0x0284c7, color2: 0x0f172a },
-  emerald: { backgroundColor: 0xf0f9ff, color: 0x0284c7, color2: 0x0f172a },
-  sunset: { backgroundColor: 0xf0f9ff, color: 0x0284c7, color2: 0x0f172a },
-  violet: { backgroundColor: 0xf0f9ff, color: 0x0284c7, color2: 0x0f172a },
-  dark: { backgroundColor: 0x081222, color: 0x38bdf8, color2: 0xe2e8f0 },
+const VANTA_NET_PALETTES: Record<ThemeKey, { backgroundColor: number; color: number }> = {
+  ocean: { backgroundColor: 0xf0f9ff, color: 0x0284c7 },
+  emerald: { backgroundColor: 0xf0f9ff, color: 0x0284c7 },
+  sunset: { backgroundColor: 0xf0f9ff, color: 0x0284c7 },
+  violet: { backgroundColor: 0xf0f9ff, color: 0x0284c7 },
+  dark: { backgroundColor: 0x081222, color: 0x38bdf8 },
 };
 
 export const HeroVantaBackground: React.FC<{ theme: ThemeKey }> = ({ theme }) => {
@@ -44,7 +44,7 @@ export const HeroVantaBackground: React.FC<{ theme: ThemeKey }> = ({ theme }) =>
     let cancelled = false;
     let vantaEffect: VantaInstance | null = null;
     const hostEl = containerRef.current;
-    const palette = VANTA_GLOBE_PALETTES[theme];
+    const palette = VANTA_NET_PALETTES[theme];
 
     void (async () => {
       try {
@@ -56,31 +56,32 @@ export const HeroVantaBackground: React.FC<{ theme: ThemeKey }> = ({ theme }) =>
         };
         (window as unknown as { THREE?: unknown }).THREE = THREE;
 
-        const vantaGlobeMod = await import('vanta/dist/vanta.globe.min');
+        const vantaNetMod = await import('vanta/dist/vanta.net.min');
         if (cancelled || !hostEl) return;
 
-        const rawFactory = (vantaGlobeMod as { default?: unknown }).default ?? vantaGlobeMod;
-        const createGlobe = typeof rawFactory === 'function' ? (rawFactory as VantaGlobeFactory) : null;
-        if (!createGlobe) return;
+        const rawFactory = (vantaNetMod as { default?: unknown }).default ?? vantaNetMod;
+        const createNet = typeof rawFactory === 'function' ? (rawFactory as VantaNetFactory) : null;
+        if (!createNet) throw new Error('Vanta NET tidak tersedia');
 
-        vantaEffect = createGlobe({
+        vantaEffect = createNet({
           el: hostEl,
           THREE,
-          mouseControls: true,
+          mouseControls: false,
           touchControls: false,
           gyroControls: false,
           minHeight: 200.0,
           minWidth: 200.0,
           scale: 1.0,
           scaleMobile: 1.0,
-          size: 1.0,
+          points: 10,
+          maxDistance: 20,
+          spacing: 15,
           backgroundColor: palette.backgroundColor,
           backgroundAlpha: 0.0,
           color: palette.color,
-          color2: palette.color2,
         });
-      } catch {
-        // Fallback silently to CSS hero grid/gradient if WebGL is unavailable
+      } catch (error) {
+        console.warn('Efek latar hero tidak dapat ditampilkan:', error);
       }
     })();
 
@@ -101,7 +102,7 @@ export const HeroVantaBackground: React.FC<{ theme: ThemeKey }> = ({ theme }) =>
     <div
       ref={containerRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-0 h-full w-full overflow-hidden opacity-45"
+      className="pointer-events-none absolute inset-0 z-0 h-full w-full overflow-hidden opacity-50"
     />
   );
 };

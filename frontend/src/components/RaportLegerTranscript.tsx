@@ -254,14 +254,9 @@ export function RaportLegerPanel({ data }: { data: LegerRaportData }) {
           <p style="margin:0;font-weight:700;text-decoration:underline;">${esc(data.waliKelasNama || "........................................")}</p>
         </div>
       </div>
-      <script>window.onload=function(){window.print();}</script>
     </body></html>`;
 
-    const win = window.open("", "_blank", "width=1200,height=780");
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-    } else {
+    if (!printHtmlInHiddenIframe("siput-leger-raport-print-frame", `Leger Nilai Raport — ${data.kelasName}`, html)) {
       window.print();
     }
   }

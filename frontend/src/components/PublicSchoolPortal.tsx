@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+import { HeroVantaBackground } from "./LandingHeroVisuals";
 import { KopSurat } from "./KopSurat";
 import { RegistrationReceipt, type RegistrationData } from "./RegistrationReceipt";
 import { parseSchoolProfile, unwrapSchoolPayload, type SchoolProfile } from "./schoolProfile";
@@ -1324,6 +1325,7 @@ function SchoolPortal({ slug }: { slug: string }) {
       <main id="beranda">
         {/* 1. Full-Gradient Hero Section matching LandingPage.tsx */}
         <section className="landing-hero relative overflow-hidden">
+          <HeroVantaBackground theme={school.themeKey} className="opacity-35" />
           <div
             aria-hidden="true"
             className={`pointer-events-none absolute -right-36 -top-56 h-[650px] w-[650px] rounded-full border ${palette.ringBorder}`}
@@ -1338,7 +1340,7 @@ function SchoolPortal({ slug }: { slug: string }) {
             style={{ backgroundColor: hexToRgba(accent, palette.isDark ? 0.16 : 0.14) }}
           />
 
-          <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 pb-16 pt-12 sm:px-8 md:pb-20 md:pt-16 lg:grid-cols-[1.08fr_.92fr] lg:gap-16">
+          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-12 px-5 pb-16 pt-12 sm:px-8 md:pb-20 md:pt-16 lg:grid-cols-[1.08fr_.92fr] lg:gap-16">
             {/* Left Hero Glass Panel */}
             <div className="glass-panel rounded-3xl p-6 shadow-xl sm:p-10">
               {/* Official Status Badge */}

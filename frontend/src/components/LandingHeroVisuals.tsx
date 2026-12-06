@@ -15,7 +15,10 @@ const VANTA_NET_PALETTES: Record<ThemeKey, { backgroundColor: number; color: num
   dark: { backgroundColor: 0x081222, color: 0x38bdf8 },
 };
 
-export const HeroVantaBackground: React.FC<{ theme: ThemeKey }> = ({ theme }) => {
+export const HeroVantaBackground: React.FC<{ theme: ThemeKey; className?: string }> = ({
+  theme,
+  className = "opacity-50",
+}) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [eligible, setEligible] = useState(false);
 
@@ -102,7 +105,7 @@ export const HeroVantaBackground: React.FC<{ theme: ThemeKey }> = ({ theme }) =>
     <div
       ref={containerRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-0 h-full w-full overflow-hidden opacity-50"
+      className={`pointer-events-none absolute inset-0 z-0 h-full w-full overflow-hidden ${className}`}
     />
   );
 };

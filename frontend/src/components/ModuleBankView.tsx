@@ -321,6 +321,7 @@ export function ModuleBankView({ sandboxRole }: { sandboxRole?: "GURU" }) {
     url: string;
     title: string;
     subtitle?: string;
+    summary?: string | null;
   } | null>(null);
 
   const loadBank = useCallback(
@@ -797,11 +798,12 @@ export function ModuleBankView({ sandboxRole }: { sandboxRole?: "GURU" }) {
                             url: item.fileUrl,
                             title: item.title,
                             subtitle: `${item.paket} · ${item.gradeLevel} · ${item.subject}`,
+                            summary: item.summary,
                           })}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                         >
                           <Eye size={13} aria-hidden="true" />
-                          Pratinjau PDF
+                          Baca / Pratinjau
                         </button>
 
                         <button
@@ -982,11 +984,12 @@ export function ModuleBankView({ sandboxRole }: { sandboxRole?: "GURU" }) {
                         url: item.fileUrl,
                         title: item.title,
                         subtitle: `${item.paket} · ${item.gradeLevel} · ${item.subject} (${item.originSchoolName})`,
+                        summary: item.summary,
                       })}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                     >
                       <Eye size={13} aria-hidden="true" />
-                      Pratinjau PDF
+                      Baca / Pratinjau
                     </button>
 
                     <button
@@ -1346,10 +1349,11 @@ export function ModuleBankView({ sandboxRole }: { sandboxRole?: "GURU" }) {
         </SchoolModal>
       )}
 
-      {/* Modal: PDF Viewer Bawaan */}
+      {/* Modal: PDF & Konten Modul Viewer Bawaan */}
       {previewItem && (
         <ModulePdfViewerModal
           url={previewItem.url}
+          content={previewItem.summary}
           title={previewItem.title}
           subtitle={previewItem.subtitle}
           onClose={() => setPreviewItem(null)}
@@ -1384,7 +1388,7 @@ export function ClassroomModulePickerModal({
   const [sourceTab, setSourceTab] = useState<"umum" | "sekolah">("umum");
   const [paketFilter, setPaketFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [previewItem, setPreviewItem] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
+  const [previewItem, setPreviewItem] = useState<{ url: string; title: string; subtitle?: string; summary?: string | null } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1525,6 +1529,7 @@ export function ClassroomModulePickerModal({
                         url: item.fileUrl,
                         title: item.title,
                         subtitle: `${item.paket} · ${item.gradeLevel} · ${item.subject}`,
+                        summary: item.summary,
                       })}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
                     >
@@ -1550,6 +1555,7 @@ export function ClassroomModulePickerModal({
       {previewItem && (
         <ModulePdfViewerModal
           url={previewItem.url}
+          content={previewItem.summary}
           title={previewItem.title}
           subtitle={previewItem.subtitle}
           onClose={() => setPreviewItem(null)}

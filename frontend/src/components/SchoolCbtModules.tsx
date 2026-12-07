@@ -11,6 +11,7 @@ import {
   KeyRound,
   Lock,
   MonitorCheck,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
@@ -793,6 +794,22 @@ export function CbtBankSoalView({
   const [kunciEsai, setKunciEsai] = useState("");
   const [pembahasan, setPembahasan] = useState("");
 
+  // Edit question modal state
+  const [editingSoal, setEditingSoal] = useState<SoalItem | null>(null);
+  const [editTipe, setEditTipe] = useState<"PG" | "ESAI">("PG");
+  const [editTeks, setEditTeks] = useState("");
+  const [editBobot, setEditBobot] = useState(10);
+  const [editOpsiA, setEditOpsiA] = useState("");
+  const [editOpsiB, setEditOpsiB] = useState("");
+  const [editOpsiC, setEditOpsiC] = useState("");
+  const [editOpsiD, setEditOpsiD] = useState("");
+  const [editOpsiE, setEditOpsiE] = useState("");
+  const [editKunciPg, setEditKunciPg] = useState("A");
+  const [editKunciEsai, setEditKunciEsai] = useState("");
+  const [editPembahasan, setEditPembahasan] = useState("");
+  const [savingEditSoal, setSavingEditSoal] = useState(false);
+  const [editModalError, setEditModalError] = useState("");
+
   useEffect(() => {
     if (kelasList[0] && !kelasId) setKelasId(kelasList[0].id);
     if (mapelList[0] && !mapelId) setMapelId(mapelList[0].id);
@@ -804,6 +821,12 @@ export function CbtBankSoalView({
       setSelectedUjianId(ujianList[0].id);
     }
   }, [ujianList, selectedUjianId]);
+
+  useEffect(() => {
+    setEditingSoal(null);
+    setEditModalError("");
+    setSavingEditSoal(false);
+  }, [selectedUjianId]);
 
   const loadQuestions = useCallback(async (ujianId: string) => {
     if (!ujianId) {
@@ -930,13 +953,120 @@ export function CbtBankSoalView({
     }
   }
 
+  function startEditSoal(item: SoalItem) {
+    const byCode = new Map(item.opsi.map((o) => [o.kode.toUpperCase(), o]));
+    const correctOption = item.opsi.find((o) => o.benar)?.kode.toUpperCase() ?? item.opsi[0]?.kode.toUpperCase() ?? "A";
+    setEditingSoal(item);
+    setEditTipe(item.tipe === "ESAI" ? "ESAI" : "PG");
+    setEditTeks(item.teks);
+    setEditBobot(item.bobot);
+    setEditOpsiA(byCode.get("A")?.teks ?? "");
+    setEditOpsiB(byCode.get("B")?.teks ?? "");
+    setEditOpsiC(byCode.get("C")?.teks ?? "");
+    setEditOpsiD(byCode.get("D")?.teks ?? "");
+    setEditOpsiE(byCode.get("E")?.teks ?? "");
+    setEditKunciPg(correctOption);
+    setEditKunciEsai(item.kunciEsai ?? "");
+    setEditPembahasan(item.pembahasan ?? "");
+    setEditModalError("");
+  }
+
+  function closeEditSoal() {
+    setEditingSoal(null);
+    setEditModalError("");
+    setSavingEditSoal(false);
+  }
+
+  async function handleUpdateSoal(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selectedUjianId || !editingSoal) return;
+
+    const trimmedTeks = editTeks.trim();
+    if (!trimmedTeks) {
+      setEditModalError("Teks pertanyaan wajib diisi.");
+      return;
+    }
+    if (!Number.isFinite(editBobot) || editBobot < 1 || editBobot > 100) {
+      setEditModalError("Bobot nilai harus antara 1 sampai 100.");
+      return;
+    }
+
+    const opsi = [
+      { kode: "A", teks: editOpsiA.trim(), benar: editKunciPg === "A" },
+      { kode: "B", teks: editOpsiB.trim(), benar: editKunciPg === "B" },
+      { kode: "C", teks: editOpsiC.trim(), benar: editKunciPg === "C" },
+      { kode: "D", teks: editOpsiD.trim(), benar: editKunciPg === "D" },
+      { kode: "E", teks: editOpsiE.trim(), benar: editKunciPg === "E" },
+    ].filter((o) => o.teks !== "");
+
+    if (editTipe === "PG") {
+      if (opsi.length < 2) {
+        setEditModalError("Soal pilihan ganda minimal memiliki 2 opsi jawaban terisi.");
+        return;
+      }
+      if (!opsi.some((o) => o.benar)) {
+        setEditModalError(`Opsi kunci jawaban ${editKunciPg} masih kosong. Isi opsi tersebut atau pilih kunci lain.`);
+        return;
+      }
+    }
+
+    setSavingEditSoal(true);
+    setEditModalError("");
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${selectedUjianId}/soal/${editingSoal.id}`, {
+        method: "PATCH",
+        headers: sandboxHeaders(sandboxRole, { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          tipe: editTipe,
+          teks: trimmedTeks,
+          bobot: Math.round(editBobot),
+          opsi: editTipe === "PG" ? opsi : [],
+          kunciEsai: editTipe === "ESAI" ? editKunciEsai : null,
+          pembahasan: editPembahasan,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { soal?: SoalItem; message?: string; error?: string } | null;
+      if (!res.ok) {
+        throw new Error(body?.error || "Perubahan butir soal belum dapat disimpan.");
+      }
+      if (body?.soal) {
+        const updatedSoal = body.soal;
+        setSoalList((prev) => prev.map((item) => (item.id === updatedSoal.id ? updatedSoal : item)));
+      }
+      setNotice(body?.message || "Butir soal berhasil diperbarui.");
+      closeEditSoal();
+      await Promise.all([loadQuestions(selectedUjianId), reload()]);
+    } catch (failure) {
+      setEditModalError(describeFetchError(failure, "Perubahan butir soal belum dapat disimpan."));
+    } finally {
+      setSavingEditSoal(false);
+    }
+  }
+
   async function handleDeleteSoal(soalId: string) {
     if (!selectedUjianId) return;
     setBusy(true);
+    setError("");
+    setNotice("");
     try {
       const headers = sandboxHeaders(sandboxRole);
-      await fetchWithTimeout(`/api/sekolah/cbt/ujian/${selectedUjianId}/soal/${soalId}`, { method: "DELETE", ...(headers ? { headers } : {}) });
+      const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${selectedUjianId}/soal/${soalId}`, {
+        method: "DELETE",
+        ...(headers ? { headers } : {}),
+      });
+      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      if (!res.ok) {
+        throw new Error(body?.error || "Butir soal belum dapat dihapus.");
+      }
+      if (editingSoal?.id === soalId) {
+        closeEditSoal();
+      }
+      setNotice(body?.message || "Butir soal dihapus.");
       await Promise.all([loadQuestions(selectedUjianId), reload()]);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Butir soal belum dapat dihapus."));
     } finally {
       setBusy(false);
     }
@@ -1568,9 +1698,31 @@ export function CbtBankSoalView({
                         <p className="font-bold text-sm">
                           {s.urutan}. [{s.tipe}] {s.teks} <span className="text-xs font-semibold text-sky-600">(Bobot {s.bobot})</span>
                         </p>
-                        <button type="button" onClick={() => void handleDeleteSoal(s.id)} className="text-rose-600 hover:underline">
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => startEditSoal(s)}
+                            aria-label={`Edit soal nomor ${s.urutan}`}
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+                              isDark
+                                ? "border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                                : "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100"
+                            }`}
+                          >
+                            <Pencil size={12} aria-hidden="true" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteSoal(s.id)}
+                            aria-label={`Hapus soal nomor ${s.urutan}`}
+                            className="cursor-pointer rounded-lg p-1.5 text-rose-600 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
                       {s.tipe === "PG" ? (
                         <ul className="mt-2 grid gap-1 sm:grid-cols-2">
@@ -1583,6 +1735,11 @@ export function CbtBankSoalView({
                       ) : (
                         s.kunciEsai && <p className="mt-2 italic text-emerald-700">Kunci: {s.kunciEsai}</p>
                       )}
+                      {s.pembahasan && (
+                        <p className={`mt-2 text-[11px] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                          Pembahasan: {s.pembahasan}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1592,6 +1749,191 @@ export function CbtBankSoalView({
         </div>
       )}
         </>
+      )}
+
+      {editingSoal && (
+        <SchoolModal
+          key={editingSoal.id}
+          title={`Edit Butir Soal #${editingSoal.urutan}`}
+          titleIcon={<Pencil size={18} className="text-sky-600" />}
+          busy={savingEditSoal}
+          onClose={closeEditSoal}
+        >
+          <form onSubmit={handleUpdateSoal} className="mt-4 space-y-4">
+            {activeUjian && activeUjian._count.percobaan > 0 && (
+              <p className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                Paket ujian ini sudah memiliki {activeUjian._count.percobaan} sesi ujian siswa. Anda dapat memperbarui teks soal, teks opsi, kunci jawaban, dan bobot secara aman; tipe soal serta opsi yang sudah dipilih siswa tetap dilindungi.
+              </p>
+            )}
+
+            {editModalError && (
+              <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+                {editModalError}
+              </p>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="block text-xs font-bold">
+                Tipe Soal
+                <select
+                  value={editTipe}
+                  disabled={savingEditSoal}
+                  onChange={(e) => setEditTipe(e.target.value as "PG" | "ESAI")}
+                  className={fieldCls(isDark)}
+                >
+                  <option value="PG">Pilihan Ganda (A–E)</option>
+                  <option value="ESAI">Esai / Uraian</option>
+                </select>
+              </label>
+              <label className="block text-xs font-bold">
+                Bobot Skor
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  required
+                  disabled={savingEditSoal}
+                  value={editBobot}
+                  onChange={(e) => setEditBobot(Number(e.target.value))}
+                  className={fieldCls(isDark)}
+                />
+              </label>
+              {editTipe === "PG" && (
+                <label className="block text-xs font-bold">
+                  Kunci Jawaban Benar
+                  <select
+                    value={editKunciPg}
+                    disabled={savingEditSoal}
+                    onChange={(e) => setEditKunciPg(e.target.value)}
+                    className={fieldCls(isDark)}
+                  >
+                    <option value="A">Opsi A</option>
+                    <option value="B">Opsi B</option>
+                    <option value="C">Opsi C</option>
+                    <option value="D">Opsi D</option>
+                    <option value="E">Opsi E</option>
+                  </select>
+                </label>
+              )}
+            </div>
+
+            <label className="block text-xs font-bold">
+              Teks Pertanyaan
+              <textarea
+                required
+                rows={3}
+                disabled={savingEditSoal}
+                value={editTeks}
+                onChange={(e) => setEditTeks(e.target.value)}
+                placeholder="Tuliskan teks pertanyaan..."
+                className={fieldCls(isDark)}
+              />
+            </label>
+
+            {editTipe === "PG" ? (
+              <div className="space-y-2">
+                <p className="text-xs font-bold">Opsi Pilihan Ganda</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="block text-[11px] font-semibold">
+                    Opsi A {editKunciPg === "A" ? "(Kunci)" : ""}
+                    <input
+                      required
+                      disabled={savingEditSoal}
+                      placeholder="Isi opsi A"
+                      value={editOpsiA}
+                      onChange={(e) => setEditOpsiA(e.target.value)}
+                      className={fieldCls(isDark)}
+                    />
+                  </label>
+                  <label className="block text-[11px] font-semibold">
+                    Opsi B {editKunciPg === "B" ? "(Kunci)" : ""}
+                    <input
+                      required
+                      disabled={savingEditSoal}
+                      placeholder="Isi opsi B"
+                      value={editOpsiB}
+                      onChange={(e) => setEditOpsiB(e.target.value)}
+                      className={fieldCls(isDark)}
+                    />
+                  </label>
+                  <label className="block text-[11px] font-semibold">
+                    Opsi C {editKunciPg === "C" ? "(Kunci)" : "(opsional)"}
+                    <input
+                      disabled={savingEditSoal}
+                      placeholder="Isi opsi C (opsional)"
+                      value={editOpsiC}
+                      onChange={(e) => setEditOpsiC(e.target.value)}
+                      className={fieldCls(isDark)}
+                    />
+                  </label>
+                  <label className="block text-[11px] font-semibold">
+                    Opsi D {editKunciPg === "D" ? "(Kunci)" : "(opsional)"}
+                    <input
+                      disabled={savingEditSoal}
+                      placeholder="Isi opsi D (opsional)"
+                      value={editOpsiD}
+                      onChange={(e) => setEditOpsiD(e.target.value)}
+                      className={fieldCls(isDark)}
+                    />
+                  </label>
+                  <label className="block text-[11px] font-semibold sm:col-span-2">
+                    Opsi E {editKunciPg === "E" ? "(Kunci)" : "(opsional)"}
+                    <input
+                      disabled={savingEditSoal}
+                      placeholder="Isi opsi E (opsional)"
+                      value={editOpsiE}
+                      onChange={(e) => setEditOpsiE(e.target.value)}
+                      className={fieldCls(isDark)}
+                    />
+                  </label>
+                </div>
+              </div>
+            ) : (
+              <label className="block text-xs font-bold">
+                Pedoman / Kunci Jawaban Esai
+                <textarea
+                  rows={2}
+                  disabled={savingEditSoal}
+                  value={editKunciEsai}
+                  onChange={(e) => setEditKunciEsai(e.target.value)}
+                  placeholder="Kunci jawaban atau rubrik singkat..."
+                  className={fieldCls(isDark)}
+                />
+              </label>
+            )}
+
+            <label className="block text-xs font-bold">
+              Pembahasan (opsional)
+              <textarea
+                rows={2}
+                disabled={savingEditSoal}
+                value={editPembahasan}
+                onChange={(e) => setEditPembahasan(e.target.value)}
+                placeholder="Penjelasan singkat jawaban (opsional)..."
+                className={fieldCls(isDark)}
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingEditSoal}
+                onClick={closeEditSoal}
+                className="cursor-pointer rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingEditSoal}
+                className="master-primary inline-flex cursor-pointer items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-60"
+              >
+                <Save size={13} aria-hidden="true" />
+                {savingEditSoal ? "Menyimpan..." : "Simpan Perubahan"}
+              </button>
+            </div>
+          </form>
+        </SchoolModal>
       )}
     </section>
   );

@@ -1206,6 +1206,173 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
     }
   });
 
+  router.patch("/cbt/ujian/:id/soal/:soalId", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const { sekolahId } = auth.session;
+
+      const ujian = await prisma.ujian.findFirst({
+        where: { id: req.params.id, sekolahId },
+        select: { id: true, guruId: true, kelasId: true, mapelId: true },
+      });
+      if (!ujian) return res.status(404).json({ error: "Paket ujian tidak ditemukan." });
+      if (!await canTeacherAccessExam(auth.session, ujian)) {
+        return res.status(403).json({ error: "Anda tidak memiliki akses untuk mengubah soal pada ujian ini." });
+      }
+
+      const existing = await prisma.soalUjian.findFirst({
+        where: { id: req.params.soalId, ujianId: ujian.id },
+        include: { opsi: { orderBy: { kode: "asc" } } },
+      });
+      if (!existing) return res.status(404).json({ error: "Butir soal tidak ditemukan." });
+
+      const rawTipe = req.body?.tipe;
+      let tipe: "PG" | "ESAI";
+      if (rawTipe === undefined || rawTipe === null || rawTipe === "") {
+        tipe = existing.tipe === "ESAI" ? "ESAI" : "PG";
+      } else if (rawTipe === "PG" || rawTipe === "ESAI") {
+        tipe = rawTipe;
+      } else {
+        return res.status(400).json({ error: "Tipe soal tidak valid. Pilih PG atau ESAI." });
+      }
+
+      const teks = cleanText(req.body?.teks, 2000);
+      if (!teks) return res.status(400).json({ error: "Teks pertanyaan wajib diisi." });
+
+      const rawBobot = req.body?.bobot;
+      const parsedBobot = rawBobot === undefined || rawBobot === null || rawBobot === ""
+        ? existing.bobot
+        : Number(rawBobot);
+      if (!Number.isFinite(parsedBobot) || parsedBobot < 1 || parsedBobot > 100) {
+        return res.status(400).json({ error: "Bobot nilai harus berupa angka antara 1 sampai 100." });
+      }
+      const bobot = Math.round(parsedBobot);
+
+      const kunciEsai = req.body?.kunciEsai === undefined
+        ? existing.kunciEsai
+        : (cleanText(req.body?.kunciEsai, 1000) || null);
+      const pembahasan = req.body?.pembahasan === undefined
+        ? existing.pembahasan
+        : (cleanText(req.body?.pembahasan, 1000) || null);
+
+      const rawOpsi = Array.isArray(req.body?.opsi) ? req.body.opsi : [];
+      const opsiList: Array<{ kode: string; teks: string; benar: boolean }> = [];
+      if (tipe === "PG") {
+        const codes = ["A", "B", "C", "D", "E"];
+        for (const code of codes) {
+          const entry = rawOpsi.find(
+            (o: unknown) =>
+              typeof o === "object" &&
+              o !== null &&
+              String((o as Record<string, unknown>).kode ?? "").trim().toUpperCase() === code,
+          ) as Record<string, unknown> | undefined;
+          const optText = entry ? cleanText(entry.teks, 500) : "";
+          if (optText) {
+            opsiList.push({ kode: code, teks: optText, benar: Boolean(entry?.benar) });
+          }
+        }
+        const correctCount = opsiList.filter((o) => o.benar).length;
+        if (opsiList.length < 2 || correctCount === 0) {
+          return res.status(400).json({ error: "Soal pilihan ganda minimal 2 opsi jawaban dan 1 kunci benar." });
+        }
+        if (correctCount > 1) {
+          return res.status(400).json({ error: "Pilih tepat 1 kunci jawaban benar untuk soal pilihan ganda." });
+        }
+      }
+
+      const [jawabanCount, attemptCount] = await Promise.all([
+        prisma.jawabanUjian.count({ where: { soalId: existing.id } }),
+        prisma.percobaanUjian.count({ where: { ujianId: ujian.id } }),
+      ]);
+
+      if (jawabanCount > 0 && tipe !== existing.tipe) {
+        return res.status(409).json({
+          error: "Tipe soal tidak dapat diubah karena soal ini sudah terhubung dengan jawaban siswa pada sesi ujian.",
+        });
+      }
+
+      const existingByCode = new Map(existing.opsi.map((opt) => [opt.kode.toUpperCase(), opt]));
+      const nextCodes = new Set(opsiList.map((opt) => opt.kode));
+      const removedOptions = tipe === "PG"
+        ? existing.opsi.filter((opt) => !nextCodes.has(opt.kode.toUpperCase()))
+        : existing.opsi;
+
+      if (removedOptions.length > 0 && jawabanCount > 0) {
+        const removedIds = removedOptions.map((opt) => opt.id);
+        const referencedCount = await prisma.jawabanUjian.count({
+          where: { opsiId: { in: removedIds } },
+        });
+        if (referencedCount > 0) {
+          return res.status(409).json({
+            error: "Opsi jawaban yang sudah dipilih siswa pada sesi ujian tidak dapat dihapus. Anda tetap dapat mengedit teks opsi, kunci jawaban, atau bobot soal.",
+          });
+        }
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        if (tipe === "PG") {
+          for (const opt of opsiList) {
+            const matched = existingByCode.get(opt.kode);
+            if (matched) {
+              await tx.opsiSoal.update({
+                where: { id: matched.id },
+                data: { teks: opt.teks, benar: opt.benar },
+              });
+            } else {
+              await tx.opsiSoal.create({
+                data: {
+                  soalId: existing.id,
+                  kode: opt.kode,
+                  teks: opt.teks,
+                  benar: opt.benar,
+                },
+              });
+            }
+          }
+          if (removedOptions.length > 0) {
+            await tx.opsiSoal.deleteMany({
+              where: { id: { in: removedOptions.map((opt) => opt.id) } },
+            });
+          }
+        } else if (existing.opsi.length > 0) {
+          await tx.opsiSoal.deleteMany({ where: { soalId: existing.id } });
+        }
+
+        return tx.soalUjian.update({
+          where: { id: existing.id },
+          data: {
+            tipe,
+            teks,
+            bobot,
+            kunciEsai: tipe === "ESAI" ? kunciEsai : null,
+            pembahasan,
+          },
+          include: { opsi: { orderBy: { kode: "asc" } } },
+        });
+      });
+
+      const hasSessionData = attemptCount > 0 || jawabanCount > 0;
+      return res.json({
+        soal: updated,
+        hasAttempts: hasSessionData,
+        jawabanCount,
+        message: hasSessionData
+          ? "Butir soal diperbarui. Catatan: paket ujian ini sudah terhubung dengan sesi ujian siswa; jawaban tersimpan tetap aman."
+          : "Butir soal berhasil diperbarui.",
+      });
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
+      if (code === "P2003") {
+        return res.status(409).json({
+          error: "Perubahan bentrok dengan data jawaban sesi ujian yang sedang/sudah berjalan.",
+        });
+      }
+      console.error("Gagal memperbarui soal CBT:", error);
+      return res.status(503).json({ error: "Butir soal belum dapat diperbarui." });
+    }
+  });
+
   router.delete("/cbt/ujian/:id/soal/:soalId", async (req, res) => {
     try {
       const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
@@ -1218,12 +1385,31 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
         return res.status(403).json({ error: "Anda tidak memiliki akses untuk menghapus soal pada ujian ini." });
       }
 
+      const existing = await prisma.soalUjian.findFirst({
+        where: { id: req.params.soalId, ujianId: ujian.id },
+        select: { id: true },
+      });
+      if (!existing) return res.status(404).json({ error: "Soal tidak ditemukan." });
+
+      const jawabanCount = await prisma.jawabanUjian.count({ where: { soalId: existing.id } });
+      if (jawabanCount > 0) {
+        return res.status(409).json({
+          error: "Butir soal tidak dapat dihapus karena sudah terhubung ke jawaban sesi ujian siswa. Gunakan tombol Edit untuk memperbaiki teks atau kunci soal.",
+        });
+      }
+
       const deleted = await prisma.soalUjian.deleteMany({
         where: { id: req.params.soalId, ujianId: ujian.id },
       });
       if (!deleted.count) return res.status(404).json({ error: "Soal tidak ditemukan." });
       return res.json({ message: "Butir soal dihapus." });
     } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
+      if (code === "P2003") {
+        return res.status(409).json({
+          error: "Butir soal tidak dapat dihapus karena masih terhubung dengan sesi ujian siswa.",
+        });
+      }
       console.error("Gagal menghapus soal CBT:", error);
       return res.status(503).json({ error: "Butir soal belum dapat dihapus." });
     }

@@ -1,6 +1,7 @@
 import { memo, useMemo } from "react";
 import { buildKopSuratProfile, KopSurat } from "./KopSurat";
 import type { SchoolProfile } from "./schoolProfile";
+import { parseRaportDate } from "../utils/raportDate";
 import {
   buildEkskulDescription,
   buildP5DimensionNarrative,
@@ -91,6 +92,7 @@ export type RaportPreviewSheetProps = {
   isAllTransferSemester: boolean;
   hasTransferScoresInSemester: boolean;
   raportExtra: RaportPreviewExtra;
+  titiMangsa?: string;
   catatanWali: string;
   statusKenaikanLabel: string;
   attendance: {
@@ -120,6 +122,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   isAllTransferSemester,
   hasTransferScoresInSemester,
   raportExtra,
+  titiMangsa,
   catatanWali,
   statusKenaikanLabel,
   attendance,
@@ -146,6 +149,10 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
     () => new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }),
     [],
   );
+  const parsedTitiMangsa = titiMangsa ? parseRaportDate(titiMangsa) : null;
+  const formattedTitiMangsa = parsedTitiMangsa
+    ? parsedTitiMangsa.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+    : formattedToday;
 
   return (
     <article
@@ -499,6 +506,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
           <p className="font-bold underline">{sekolah.kepalaSekolah || "Kepala PKBM"}</p>
         </div>
         <div>
+          <p className="text-slate-600">Titi Mangsa Rapor: {formattedTitiMangsa}</p>
           <p className="text-slate-600">
             {sekolah.kabupatenKota || "Setempat"}, {formattedToday}
           </p>

@@ -34,7 +34,7 @@ export function parseTeacher(input: unknown) {
   const nama = text(data.nama, 2, 200);
   const emailValue = email(data.email);
   const telepon = phone(data.telepon);
-  const mapelUtama = text(data.mapelUtama, 2, 100);
+  const mapelUtama = text(data.mapelUtama, 2, 300);
   const nuptk = typeof data.nuptk === "string" ? data.nuptk.trim() : null;
   if (!nama || !emailValue || !telepon || !mapelUtama || nuptk === null || (nuptk && !/^\d{16}$/.test(nuptk))) return null;
   return { nama, email: emailValue, telepon, mapelUtama, nuptk: nuptk || null };

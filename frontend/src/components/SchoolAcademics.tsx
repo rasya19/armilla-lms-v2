@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { useGlassConfirm } from "./GlassConfirm";
 import { SchoolModal } from "./SchoolModal";
 import { CardGridSkeleton, EmptyState, TableSkeleton } from "./DashboardUI";
 import { getCached, invalidateCache, setCached } from "./schoolCache";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import {
+  getSubjectJenjangBadges,
+  matchesSubjectJenjang,
+  SUBJECT_JENJANG_OPTIONS,
+  type SubjectJenjangFilter,
+} from "./subjectDefaults";
 
 type Named = { id: string; nama: string };
 type Year = Named & { semester: string; mulai: string; selesai: string };
@@ -46,6 +52,8 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [subject, setSubject] = useState({ nama: "", kkm: "75" });
   const [subjectOpen, setSubjectOpen] = useState(false);
+  const [seedJenjang, setSeedJenjang] = useState<SubjectJenjangFilter>("ALL");
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
   const [academicModal, setAcademicModal] = useState<"tahun" | "jadwal" | null>(null);
   const [subjectSearch, setSubjectSearch] = useState("");
   const [scheduleId, setScheduleId] = useState<string | null>(null);
@@ -92,6 +100,20 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
       setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(false);
     }
   }
+  async function seedDefaultSubjects() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await request("/mapel/seed-defaults", "POST", { jenjang: seedJenjang });
+      invalidateCache(["/api/sekolah/akademik", "/api/sekolah/kelas", "/api/sekolah/ringkasan"]);
+      const serverMsg = isObject(result) && typeof result.message === "string"
+        ? result.message
+        : "Mata pelajaran standar kesetaraan berhasil dilengkapi.";
+      setMessage(serverMsg);
+      setVersion((v) => v + 1);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Mata pelajaran standar belum dapat dimuat."));
+    } finally { setBusy(false); }
+  }
   async function saveSchedule(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!await confirm("Perubahan jadwal dapat mengubah izin guru untuk reset password siswa di kelas terkait. Lanjutkan?")) return;
@@ -101,6 +123,62 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
     if (!await confirm(`Hapus ${kind === "tahun" ? "tahun ajaran" : "mata pelajaran"} ${item.nama}? Data yang masih digunakan tidak dapat dihapus.`)) return;
     await mutate(`/${kind}/${encodeURIComponent(item.id)}`, "DELETE", undefined, "Data dihapus.");
   }
+  const filteredSubjects = useMemo(() => {
+    if (!data) return [];
+    const query = subjectSearch.trim().toLowerCase();
+    return data.mapel.filter((item) => {
+      if (!matchesSubjectJenjang(item.nama, seedJenjang)) return false;
+      if (query && !item.nama.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }, [data, subjectSearch, seedJenjang]);
+
+  const activeJenjangLabel = useMemo(
+    () => SUBJECT_JENJANG_OPTIONS.find((opt) => opt.value === seedJenjang)?.label ?? "Semua (Paket A, B, C)",
+    [seedJenjang],
+  );
+
+  useEffect(() => {
+    if (!data) return;
+    const validIds = new Set(data.mapel.map((item) => item.id));
+    setSelectedSubjectIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [data]);
+
+  const selectedSet = useMemo(() => new Set(selectedSubjectIds), [selectedSubjectIds]);
+  const allVisibleSelected = filteredSubjects.length > 0 && filteredSubjects.every((item) => selectedSet.has(item.id));
+
+  function toggleSubjectSelection(id: string) {
+    setSelectedSubjectIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleAllVisibleSubjects() {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(filteredSubjects.map((item) => item.id));
+      setSelectedSubjectIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+    } else {
+      setSelectedSubjectIds((prev) => Array.from(new Set([...prev, ...filteredSubjects.map((item) => item.id)])));
+    }
+  }
+
+  async function bulkDeleteSubjects() {
+    if (selectedSubjectIds.length === 0) return;
+    const count = selectedSubjectIds.length;
+    if (!await confirm(`Hapus ${count} mata pelajaran terpilih? Mata pelajaran yang masih digunakan data nilai, jadwal, atau ujian akan dilewati secara otomatis.`)) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await request("/mapel/bulk-delete", "POST", { ids: selectedSubjectIds });
+      invalidateCache(["/api/sekolah/akademik", "/api/sekolah/kelas", "/api/sekolah/ringkasan"]);
+      setSelectedSubjectIds([]);
+      const serverMsg = isObject(result) && typeof result.message === "string"
+        ? result.message
+        : `${count} mata pelajaran berhasil dihapus.`;
+      setMessage(serverMsg);
+      setVersion((v) => v + 1);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Mata pelajaran terpilih belum dapat dihapus."));
+    } finally { setBusy(false); }
+  }
+
   async function deleteSchedule(item: Schedule) {
     if (!await confirm("Hapus jadwal ini? Guru bisa kehilangan izin reset siswa di kelas terkait. Untuk koreksi, buat ulang jadwal yang benar.")) return;
     await mutate(`/jadwal/${encodeURIComponent(item.id)}`, "DELETE", undefined, "Jadwal dihapus.");
@@ -137,8 +215,62 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
         {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
       </form></SchoolModal>}</section>}
       {mode === "mapel" && <section>
-        <div className="flex flex-wrap items-center justify-between gap-3"><label><span className="sr-only">Cari mata pelajaran</span><input type="search" className={field} placeholder="Cari mata pelajaran" value={subjectSearch} onChange={(event) => setSubjectSearch(event.target.value)} /></label><p className="text-sm text-slate-600">{data.mapel.length} mata pelajaran</p><button type="button" onClick={() => { setError(""); setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }} className="master-primary gap-2"><Plus size={18} />Tambah Mapel</button></div>
-        {!data.mapel.filter((item) => item.nama.toLowerCase().includes(subjectSearch.trim().toLowerCase())).length ? <EmptyState title={subjectSearch ? "Mata pelajaran tidak ditemukan" : "Belum ada mata pelajaran"} description={subjectSearch ? "Coba kata kunci lain." : "Tambahkan mata pelajaran untuk membuat jadwal."} action={!subjectSearch && <button type="button" className="master-primary" onClick={() => { setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }}>Tambah Mapel</button>} /> : <div className="dashboard-glass mt-4 overflow-x-auto"><table className="w-full min-w-[24rem] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Mata pelajaran</th><th className="p-4">KKM</th><th className="p-4">Aksi</th></tr></thead><tbody>{data.mapel.filter((item) => item.nama.toLowerCase().includes(subjectSearch.trim().toLowerCase())).map((item) => <tr key={item.id} className="border-t border-slate-100 transition hover:bg-indigo-50/60"><td className="p-4 font-semibold">{item.nama}</td><td className="p-4">{item.kkm}</td><td className="p-4"><button type="button" disabled={busy} className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50" onClick={() => { setError(""); setSubjectId(item.id); setSubject({ nama: item.nama, kkm: String(item.kkm) }); setSubjectOpen(true); }}>Ubah</button><button type="button" disabled={busy} onClick={() => deleteItem("mapel", item)} className="ml-3 font-bold text-rose-700 underline disabled:opacity-50">Hapus</button></td></tr>)}</tbody></table></div>}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200/70 bg-indigo-50/50 px-4 py-3 text-sm">
+          <div className="min-w-0">
+            <p className="font-bold text-slate-900">Filter &amp; Mapel Standar Kesetaraan Bawaan Sistem</p>
+            <p className="text-xs text-slate-600">
+              Pilih paket untuk memfilter daftar mapel yang tampil atau lengkapi otomatis mapel standar Paket A, B, C IPA, dan C IPS tanpa menduplikasi data lama.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter dan pilih jenjang paket mapel standar"
+              disabled={busy}
+              value={seedJenjang}
+              onChange={(event) => setSeedJenjang(event.target.value as SubjectJenjangFilter)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+            >
+              {SUBJECT_JENJANG_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void seedDefaultSubjects()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-xs font-bold text-indigo-800 shadow-sm transition hover:bg-indigo-100 disabled:opacity-50"
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              {busy ? "Memuat..." : "Lengkapi Mapel Standar"}
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><label><span className="sr-only">Cari mata pelajaran</span><input type="search" className={field} placeholder="Cari mata pelajaran" value={subjectSearch} onChange={(event) => setSubjectSearch(event.target.value)} /></label><p className="text-sm text-slate-600">{seedJenjang === "ALL" && !subjectSearch.trim() ? `${data.mapel.length} mata pelajaran` : `${filteredSubjects.length} dari ${data.mapel.length} mata pelajaran`}</p><button type="button" onClick={() => { setError(""); setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }} className="master-primary gap-2"><Plus size={18} />Tambah Mapel</button></div>
+        {selectedSubjectIds.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/85 px-4 py-2.5 text-sm">
+            <p className="font-bold text-rose-900">{selectedSubjectIds.length} mata pelajaran dipilih</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSelectedSubjectIds([])}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Batal Pilih
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void bulkDeleteSubjects()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                {busy ? "Menghapus..." : `Hapus Terpilih (${selectedSubjectIds.length})`}
+              </button>
+            </div>
+          </div>
+        )}
+        {!filteredSubjects.length ? <EmptyState title={subjectSearch ? "Mata pelajaran tidak ditemukan" : seedJenjang !== "ALL" ? `Belum ada mata pelajaran untuk ${activeJenjangLabel}` : "Belum ada mata pelajaran"} description={subjectSearch ? "Coba kata kunci lain." : seedJenjang !== "ALL" ? "Klik Lengkapi Mapel Standar untuk menambahkan mapel bawaan paket ini atau tampilkan semua mapel." : "Tambahkan mata pelajaran untuk membuat jadwal."} action={seedJenjang !== "ALL" && !subjectSearch ? <div className="flex flex-wrap justify-center gap-2"><button type="button" disabled={busy} className="master-primary" onClick={() => void seedDefaultSubjects()}>Lengkapi Mapel Standar</button><button type="button" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setSeedJenjang("ALL")}>Tampilkan Semua</button></div> : !subjectSearch && <button type="button" className="master-primary" onClick={() => { setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }}>Tambah Mapel</button>} /> : <div className="dashboard-glass mt-4 overflow-x-auto"><table className="w-full min-w-[26rem] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="w-11 p-4"><input type="checkbox" aria-label="Pilih semua mata pelajaran" checked={allVisibleSelected} onChange={toggleAllVisibleSubjects} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" /></th><th className="p-4">Mata pelajaran</th><th className="p-4">KKM</th><th className="p-4">Aksi</th></tr></thead><tbody>{filteredSubjects.map((item) => { const checked = selectedSet.has(item.id); const badges = getSubjectJenjangBadges(item.nama); return <tr key={item.id} className={`border-t border-slate-100 transition hover:bg-indigo-50/60 ${checked ? "bg-indigo-50/50" : ""}`}><td className="p-4"><input type="checkbox" aria-label={`Pilih ${item.nama}`} checked={checked} onChange={() => toggleSubjectSelection(item.id)} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" /></td><td className="p-4"><p className="font-semibold text-slate-900">{item.nama}</p>{badges.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{badges.map((badge) => <span key={badge} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{badge}</span>)}</div>}</td><td className="p-4">{item.kkm}</td><td className="p-4"><button type="button" disabled={busy} className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50" onClick={() => { setError(""); setSubjectId(item.id); setSubject({ nama: item.nama, kkm: String(item.kkm) }); setSubjectOpen(true); }}>Ubah</button><button type="button" disabled={busy} onClick={() => deleteItem("mapel", item)} className="ml-3 font-bold text-rose-700 underline disabled:opacity-50">Hapus</button></td></tr>; })}</tbody></table></div>}
         {subjectOpen && <SchoolModal title={subjectId ? "Ubah mata pelajaran" : "Tambah mata pelajaran"} busy={busy} onClose={() => { setSubjectOpen(false); setError(""); }}>
           <form onSubmit={saveSubject}>
             <label className="mt-3 block text-sm font-semibold">Nama mata pelajaran<input className={field} required maxLength={100} value={subject.nama} onChange={(e) => setSubject({ ...subject, nama: e.target.value })} /></label>

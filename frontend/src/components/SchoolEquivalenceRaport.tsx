@@ -52,6 +52,7 @@ import {
   savePaketCTrackPreference,
   type PaketCTrack,
 } from "../utils/kesetaraanSubjects";
+import { readRaportDate, writeRaportDate } from "../utils/raportDate";
 
 // ==========================================
 // SHARED TYPES
@@ -1152,6 +1153,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
   // Per-student unsaved draft cache keyed by `${kelasId}::${tahunId}::${siswaId}`
   const [studentDrafts, setStudentDrafts] = useState<Record<string, StudentRaportDraft>>({});
+  const [titiMangsaByYear, setTitiMangsaByYear] = useState<Record<string, string>>({});
+  const [titiMangsaErrors, setTitiMangsaErrors] = useState<Record<string, string>>({});
 
   // Add Tahun Ajaran modal state
   const [addYearOpen, setAddYearOpen] = useState(false);
@@ -1297,6 +1300,38 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
   const effectiveKelasId = data?.selectedKelasId || kelasId;
   const effectiveTahunId = data?.selectedTahunId || tahunId;
+  const titiMangsa = titiMangsaByYear[effectiveTahunId] ?? "";
+  const titiMangsaError = titiMangsaErrors[effectiveTahunId] ?? "";
+
+  useEffect(() => {
+    if (!effectiveTahunId || Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)) return;
+    try {
+      const value = readRaportDate(window.localStorage, effectiveTahunId);
+      setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: value }));
+    } catch (failure) {
+      console.error("Gagal membaca Titi Mangsa Rapor dari browser:", failure);
+      setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: "" }));
+      setTitiMangsaErrors((prev) => ({
+        ...prev,
+        [effectiveTahunId]: "Titi Mangsa Rapor tidak dapat dibaca dari browser. Isi ulang dan pastikan penyimpanan browser tersedia.",
+      }));
+    }
+  }, [effectiveTahunId, titiMangsaByYear]);
+
+  function updateTitiMangsa(value: string) {
+    if (!effectiveTahunId) return;
+    setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: value }));
+    try {
+      writeRaportDate(window.localStorage, effectiveTahunId, value);
+      setTitiMangsaErrors((prev) => ({ ...prev, [effectiveTahunId]: "" }));
+    } catch (failure) {
+      console.error("Gagal menyimpan Titi Mangsa Rapor di browser:", failure);
+      setTitiMangsaErrors((prev) => ({
+        ...prev,
+        [effectiveTahunId]: "Titi Mangsa Rapor hanya berlaku selama halaman ini terbuka karena gagal disimpan di browser.",
+      }));
+    }
+  }
 
   const activeKelasName = data?.kelasList.find((k) => k.id === effectiveKelasId)?.nama ?? "-";
   const activeTahunObj = data?.tahunList.find((t) => t.id === effectiveTahunId) ?? data?.tahunList[0];
@@ -2204,7 +2239,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         {notice && <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{notice}</p>}
 
         <div className={`space-y-3 rounded-2xl p-4 ${panelClass(isDark)}`}>
-          <div className={`grid gap-4 ${raportSubTab === "input" || raportSubTab === "raport" ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div className={`grid gap-4 ${raportSubTab === "input" || raportSubTab === "raport" ? "sm:grid-cols-2 lg:grid-cols-5" : "sm:grid-cols-2 lg:grid-cols-4"}`}>
             <div className="block text-xs font-bold">
               <div className="flex items-center justify-between gap-2">
                 <span>Tahun Ajaran</span>
@@ -2261,6 +2296,17 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                 {data?.kelasList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
               </select>
             </label>
+            <label className="block text-xs font-bold">
+              Titi Mangsa Rapor
+              <input
+                type="date"
+                value={titiMangsa}
+                disabled={loading || !effectiveTahunId || !Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)}
+                onChange={(e) => updateTitiMangsa(e.target.value)}
+                aria-describedby="titi-mangsa-info"
+                className={inputClass(isDark)}
+              />
+            </label>
             {(raportSubTab === "input" || raportSubTab === "raport") && (
               <label className="block text-xs font-bold">
                 Cari Warga Belajar
@@ -2281,6 +2327,10 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
               </label>
             )}
           </div>
+          <p id="titi-mangsa-info" className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+            Berlaku untuk semua kelas pada tahun ajaran dan semester ini, tersimpan hanya di browser ini. Jika kosong, tanggal hari ini digunakan.
+          </p>
+          {titiMangsaError && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">{titiMangsaError}</p>}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/60 pt-3 text-xs">
             {activeProgram === "PAKET_C" ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -3323,6 +3373,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                                           isAllTransferSemester={preview.isAllTransferSemester}
                                           hasTransferScoresInSemester={preview.hasTransferScoresInSemester}
                                           raportExtra={preview.draft.raportExtra}
+                                          titiMangsa={titiMangsa}
                                           catatanWali={preview.draft.catatanWali}
                                           statusKenaikanLabel={
                                             STATUS_KENAIKAN_LABELS[preview.draft.statusKenaikan] ??
@@ -3416,6 +3467,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             isAllTransferSemester={printTargetPreview.isAllTransferSemester}
             hasTransferScoresInSemester={printTargetPreview.hasTransferScoresInSemester}
             raportExtra={printTargetPreview.draft.raportExtra}
+            titiMangsa={titiMangsa}
             catatanWali={printTargetPreview.draft.catatanWali}
             statusKenaikanLabel={
               STATUS_KENAIKAN_LABELS[printTargetPreview.draft.statusKenaikan] ??

@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { useGlassConfirm } from "./GlassConfirm";
 import { TableSkeleton } from "./DashboardUI";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import { useSchoolSubjectOptions } from "./subjectDefaults";
+import { TeacherSubjectMultiSelect } from "./TeacherSubjectMultiSelect";
 
 const fieldClass = "mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-normal";
 const buttonClass = "rounded-xl bg-[#0c192d] px-4 py-2 text-sm font-bold text-white disabled:opacity-50";
@@ -19,6 +21,7 @@ async function postJson(url: string, value: unknown): Promise<void> {
 }
 
 export function TeacherForm({ onSaved, onBusyChange }: { onSaved: () => void; onBusyChange: (busy: boolean) => void }) {
+  const { subjects, loading: subjectsLoading } = useSchoolSubjectOptions("/api/sekolah/akademik");
   const [form, setForm] = useState({ nama: "", nuptk: "", mapelUtama: "", email: "", telepon: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -35,7 +38,13 @@ export function TeacherForm({ onSaved, onBusyChange }: { onSaved: () => void; on
   return <form onSubmit={submit} className="mt-5 space-y-3">
     <label className="block text-sm font-semibold">Nama<input className={fieldClass} required minLength={2} maxLength={200} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></label>
     <label className="block text-sm font-semibold">NUPTK (opsional, 16 angka)<input className={fieldClass} inputMode="numeric" pattern="[0-9]{16}" maxLength={16} value={form.nuptk} onChange={(e) => setForm({ ...form, nuptk: e.target.value })} /></label>
-    <label className="block text-sm font-semibold">Mata pelajaran utama<input className={fieldClass} required minLength={2} maxLength={100} value={form.mapelUtama} onChange={(e) => setForm({ ...form, mapelUtama: e.target.value })} /></label>
+    <TeacherSubjectMultiSelect
+      value={form.mapelUtama}
+      onChange={(nextValue) => setForm({ ...form, mapelUtama: nextValue })}
+      subjects={subjects}
+      loading={subjectsLoading}
+      selectClassName={fieldClass}
+    />
     <label className="block text-sm font-semibold">Email<input className={fieldClass} type="email" required maxLength={254} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
     <label className="block text-sm font-semibold">Telepon<input className={fieldClass} type="tel" required minLength={6} maxLength={30} value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
@@ -44,6 +53,7 @@ export function TeacherForm({ onSaved, onBusyChange }: { onSaved: () => void; on
 }
 
 export function SchoolPersonEditor({ id, onSaved, onBusyChange }: { id: string; onSaved: () => void; onBusyChange: (busy: boolean) => void }) {
+  const { subjects, loading: subjectsLoading } = useSchoolSubjectOptions("/api/sekolah/akademik");
   const [form, setForm] = useState<{ nama: string; identitas: string; email: string; telepon: string; mapelUtama: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,7 +88,13 @@ export function SchoolPersonEditor({ id, onSaved, onBusyChange }: { id: string; 
     {form ? <>
       <label className="block text-sm font-semibold">Nama<input className={fieldClass} required minLength={2} maxLength={200} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></label>
       <label className="block text-sm font-semibold">NUPTK (opsional, 16 angka)<input className={fieldClass} inputMode="numeric" pattern="[0-9]{16}" maxLength={16} value={form.identitas} onChange={(e) => setForm({ ...form, identitas: e.target.value })} /></label>
-      <label className="block text-sm font-semibold">Mata pelajaran utama<input className={fieldClass} required minLength={2} maxLength={100} value={form.mapelUtama} onChange={(e) => setForm({ ...form, mapelUtama: e.target.value })} /></label>
+      <TeacherSubjectMultiSelect
+        value={form.mapelUtama}
+        onChange={(nextValue) => setForm({ ...form, mapelUtama: nextValue })}
+        subjects={subjects}
+        loading={subjectsLoading}
+        selectClassName={fieldClass}
+      />
       <label className="block text-sm font-semibold">Email<input type="email" required maxLength={254} className={fieldClass} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
       <label className="block text-sm font-semibold">Telepon<input type="tel" required maxLength={30} className={fieldClass} value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
       <button disabled={busy} className="master-primary w-full disabled:opacity-50">{busy ? "Menyimpan..." : "Simpan perubahan"}</button>

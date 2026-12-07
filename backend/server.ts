@@ -3646,7 +3646,7 @@ app.patch("/api/lms/guru/profil", async (req, res) => {
 
     const nama = typeof req.body?.nama === "string" ? req.body.nama.trim().slice(0, 120) : "";
     const telepon = typeof req.body?.telepon === "string" ? req.body.telepon.trim().slice(0, 32) : "";
-    const mapelUtama = typeof req.body?.mapelUtama === "string" ? req.body.mapelUtama.trim().slice(0, 120) : "";
+    const mapelUtama = typeof req.body?.mapelUtama === "string" ? req.body.mapelUtama.trim().slice(0, 300) : "";
 
     if (!nama || nama.length < 2) {
       return res.status(400).json({ error: "Nama lengkap guru minimal 2 karakter." });

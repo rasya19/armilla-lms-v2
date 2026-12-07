@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { FALLBACK_KESETARAAN_SUBJECTS } from "./subjectDefaults";
+import { TeacherSubjectMultiSelect } from "./TeacherSubjectMultiSelect";
 import {
   ArrowLeft,
   ArrowRight,
@@ -704,6 +706,12 @@ export function TeacherPortal({
                 school={effectiveSchool}
                 fotoUrl={teacherFotoUrl}
                 isWaliKelas={Boolean(beranda?.isWaliKelas)}
+                subjectOptions={Array.from(
+                  new Set([
+                    ...(beranda?.mapelDiampu.map((m) => m.nama) ?? []),
+                    ...FALLBACK_KESETARAAN_SUBJECTS,
+                  ]),
+                ).sort((a, b) => a.localeCompare(b, "id"))}
                 sandboxRole={sandboxRole}
                 onPasswordChanged={onPasswordChanged}
                 onFotoChanged={(nextUrl) => {
@@ -1799,6 +1807,7 @@ function TeacherProfileSection({
   school,
   fotoUrl,
   isWaliKelas,
+  subjectOptions,
   sandboxRole,
   onPasswordChanged,
   onFotoChanged,
@@ -1808,6 +1817,7 @@ function TeacherProfileSection({
   school: string;
   fotoUrl?: string | null;
   isWaliKelas: boolean;
+  subjectOptions: string[];
   sandboxRole?: "GURU";
   onPasswordChanged?: () => void;
   onFotoChanged?: (nextUrl: string | null) => void;
@@ -1987,7 +1997,7 @@ function TeacherProfileSection({
             </label>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-3">
             <label className="block text-xs font-bold text-slate-700">
               Nomor Telepon / WhatsApp
               <input
@@ -1999,17 +2009,14 @@ function TeacherProfileSection({
                 className="glass-input mt-1 w-full rounded-xl px-3.5 py-2.5 text-sm"
               />
             </label>
-            <label className="block text-xs font-bold text-slate-700">
-              Mata Pelajaran Utama
-              <input
-                type="text"
-                maxLength={120}
-                value={mapelUtama}
-                onChange={(e) => setMapelUtama(e.target.value)}
-                placeholder="Contoh: Bahasa Indonesia"
-                className="glass-input mt-1 w-full rounded-xl px-3.5 py-2.5 text-sm"
-              />
-            </label>
+            <TeacherSubjectMultiSelect
+              value={mapelUtama}
+              onChange={setMapelUtama}
+              subjects={subjectOptions}
+              required={false}
+              labelClassName="block text-xs font-bold text-slate-700"
+              selectClassName="glass-input mt-1 w-full rounded-xl px-3.5 py-2.5 text-sm"
+            />
           </div>
 
           {error && <p role="alert" className="text-xs font-semibold text-rose-700">{error}</p>}

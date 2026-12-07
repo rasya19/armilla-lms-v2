@@ -4,6 +4,7 @@ import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { parseAcademicYear, parseSchedule, parseSubject } from "./academic-input.js";
+import { findMissingDefaultSubjects, parseSubjectJenjangFilter, type SubjectJenjangFilter } from "./default-subjects.js";
 
 export function academicRoutes(schoolForRequest: (req: Request) => Promise<string | null>, _today?: () => Date) {
   const router = Router();
@@ -20,16 +21,66 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     }
   });
 
+  async function seedDefaultSubjectsForSchool(
+    sekolahId: string,
+    jenjang: SubjectJenjangFilter,
+    onlyWhenEmpty: boolean,
+  ): Promise<{ createdCount: number; totalCount: number }> {
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Sekolah" WHERE "id" = ${sekolahId} FOR UPDATE`;
+      const existing = await tx.mapel.findMany({
+        where: { sekolahId },
+        select: { nama: true },
+      });
+      if (onlyWhenEmpty && existing.length > 0) {
+        return { createdCount: 0, totalCount: existing.length };
+      }
+      const missing = findMissingDefaultSubjects(
+        existing.map((item) => item.nama),
+        jenjang,
+      );
+      const remainingCapacity = Math.max(0, 500 - existing.length);
+      const toCreate = missing.slice(0, remainingCapacity);
+      if (toCreate.length > 0) {
+        await tx.mapel.createMany({
+          data: toCreate.map((item) => ({
+            sekolahId,
+            kode: randomBytes(16).toString("hex"),
+            nama: item.nama,
+            kkm: item.kkm,
+          })),
+        });
+      }
+      return { createdCount: toCreate.length, totalCount: existing.length + toCreate.length };
+    });
+  }
+
   router.get("/", async (_req, res) => {
     try {
       const sekolahId: string = res.locals.sekolahId;
-      const [tahun, mapel, kelas, guru, jadwal] = await Promise.all([
+      const [tahun, initialMapel, kelas, guru, jadwal] = await Promise.all([
         prisma.tahunAjaran.findMany({ where: { sekolahId }, select: { id: true, nama: true, semester: true, mulai: true, selesai: true }, orderBy: [{ mulai: "desc" }, { id: "asc" }], take: 501 }),
         prisma.mapel.findMany({ where: { sekolahId }, select: { id: true, nama: true, kkm: true }, orderBy: [{ nama: "asc" }, { id: "asc" }], take: 501 }),
         prisma.kelas.findMany({ where: { sekolahId }, select: { id: true, nama: true }, orderBy: [{ nama: "asc" }, { id: "asc" }], take: 501 }),
         prisma.guru.findMany({ where: { sekolahId, status: "Aktif" }, select: { id: true, nama: true }, orderBy: [{ nama: "asc" }, { id: "asc" }], take: 501 }),
         prisma.jadwalPelajaran.findMany({ where: { sekolahId }, select: { id: true, tahunAjaranId: true, kelasId: true, mapelId: true, guruId: true, hari: true, jamMulai: true, jamSelesai: true }, orderBy: [{ hari: "asc" }, { jamMulai: "asc" }, { id: "asc" }], take: 2001 }),
       ]);
+      let mapel = initialMapel;
+      if (mapel.length === 0) {
+        try {
+          const seeded = await seedDefaultSubjectsForSchool(sekolahId, "ALL", true);
+          if (seeded.createdCount > 0) {
+            mapel = await prisma.mapel.findMany({
+              where: { sekolahId },
+              select: { id: true, nama: true, kkm: true },
+              orderBy: [{ nama: "asc" }, { id: "asc" }],
+              take: 501,
+            });
+          }
+        } catch (seedError) {
+          console.error("Gagal auto-seed mata pelajaran standar kesetaraan:", seedError);
+        }
+      }
       if (tahun.length > 500 || mapel.length > 500 || kelas.length > 500 || guru.length > 500 || jadwal.length > 2000) return res.status(409).json({ error: "Batas data akademik terlampaui." });
       return res.json({ tahun, mapel, kelas, guru, jadwal });
     } catch (error) {
@@ -83,6 +134,34 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     }
   });
 
+  router.post("/mapel/seed-defaults", async (req, res) => {
+    try {
+      const sekolahId: string = res.locals.sekolahId;
+      const jenjang = parseSubjectJenjangFilter(req.body?.jenjang);
+      const seeded = await seedDefaultSubjectsForSchool(sekolahId, jenjang, false);
+      const label =
+        jenjang === "PAKET_A"
+          ? "Paket A"
+          : jenjang === "PAKET_B"
+            ? "Paket B"
+            : jenjang === "PAKET_C_IPA"
+              ? "Paket C (IPA)"
+              : jenjang === "PAKET_C_IPS"
+                ? "Paket C (IPS)"
+                : jenjang === "PAKET_C"
+                  ? "Paket C (IPA & IPS)"
+                  : "Paket A, B, dan C";
+      const message =
+        seeded.createdCount > 0
+          ? `${seeded.createdCount} mata pelajaran standar kesetaraan (${label}) berhasil ditambahkan tanpa mengubah data lama.`
+          : `Semua mata pelajaran standar kesetaraan (${label}) sudah tersedia di sekolah ini.`;
+      return res.json({ ...seeded, jenjang, message });
+    } catch (error) {
+      console.error("Gagal memuat mata pelajaran standar kesetaraan:", error);
+      return res.status(503).json({ error: "Mata pelajaran standar belum dapat dimuat." });
+    }
+  });
+
   router.post("/mapel", async (req, res) => {
     const data = parseSubject(req.body);
     if (!data) return res.status(400).json({ error: "Periksa nama mata pelajaran dan KKM (0–100)." });
@@ -111,6 +190,70 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     } catch (error) {
       console.error("Gagal memperbarui mata pelajaran:", error);
       return res.status(503).json({ error: "Mata pelajaran belum dapat diperbarui." });
+    }
+  });
+
+  router.post("/mapel/bulk-delete", async (req, res) => {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds)) {
+      return res.status(400).json({ error: "Pilih minimal satu mata pelajaran untuk dihapus." });
+    }
+    const ids = Array.from(
+      new Set(
+        rawIds
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0 && id.length <= 128),
+      ),
+    );
+    if (ids.length === 0 || ids.length > 100) {
+      return res.status(400).json({ error: "Jumlah mata pelajaran yang dipilih harus antara 1 sampai 100." });
+    }
+    try {
+      const sekolahId: string = res.locals.sekolahId;
+      const targets = await prisma.mapel.findMany({
+        where: { sekolahId, id: { in: ids } },
+        select: { id: true, nama: true },
+      });
+      if (targets.length === 0) {
+        return res.status(404).json({ error: "Mata pelajaran terpilih tidak ditemukan di sekolah ini." });
+      }
+      let deletedCount = 0;
+      const skippedUsed: string[] = [];
+      for (const target of targets) {
+        try {
+          const outcome = await prisma.$transaction(async (tx) => {
+            const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Mapel" WHERE "id" = ${target.id} AND "sekolahId" = ${sekolahId} FOR UPDATE`;
+            if (!locked.length) return "missing" as const;
+            if (await tx.nilai.count({ where: { mapelId: target.id } })) return "used" as const;
+            await tx.mapel.deleteMany({ where: { id: target.id, sekolahId } });
+            return "deleted" as const;
+          });
+          if (outcome === "deleted") deletedCount += 1;
+          else if (outcome === "used") skippedUsed.push(target.nama);
+        } catch (err) {
+          if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === "P2003" || err.code === "P2014")) {
+            skippedUsed.push(target.nama);
+          } else {
+            throw err;
+          }
+        }
+      }
+      if (deletedCount === 0 && skippedUsed.length > 0) {
+        return res.status(409).json({
+          deletedCount: 0,
+          skippedUsed,
+          error: `${skippedUsed.length} mata pelajaran terpilih masih digunakan data nilai/akademik dan tidak dapat dihapus (${skippedUsed.slice(0, 3).join(", ")}${skippedUsed.length > 3 ? ", ..." : ""}).`,
+        });
+      }
+      const message =
+        skippedUsed.length > 0
+          ? `${deletedCount} mata pelajaran dihapus. ${skippedUsed.length} dilewati karena masih digunakan (${skippedUsed.slice(0, 3).join(", ")}${skippedUsed.length > 3 ? ", ..." : ""}).`
+          : `${deletedCount} mata pelajaran berhasil dihapus.`;
+      return res.json({ deletedCount, skippedUsed, message });
+    } catch (error) {
+      console.error("Gagal menghapus mata pelajaran secara massal:", error);
+      return res.status(503).json({ error: "Mata pelajaran terpilih belum dapat dihapus." });
     }
   });
 

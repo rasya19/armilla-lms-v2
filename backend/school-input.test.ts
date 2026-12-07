@@ -7,6 +7,10 @@ test("validates teacher with optional NUPTK", () => {
   assert.deepEqual(parseTeacher(teacher), { nama: "Guru Uji", nuptk: null, mapelUtama: "Matematika", email: "test@example.invalid", telepon: "08123456789" });
   assert.equal(parseTeacher({ ...teacher, nuptk: "123" }), null);
   assert.ok(parseTeacher({ ...teacher, nuptk: "1234567890123456" }));
+  assert.deepEqual(
+    parseTeacher({ ...teacher, mapelUtama: "Matematika; Fisika; Kimia" }),
+    { nama: "Guru Uji", nuptk: null, mapelUtama: "Matematika; Fisika; Kimia", email: "test@example.invalid", telepon: "08123456789" },
+  );
   assert.equal(parseTeacher({ ...teacher, email: "salah" }), null);
 });
 

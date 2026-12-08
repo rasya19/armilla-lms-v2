@@ -167,7 +167,7 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
       const result = await prisma.$transaction(async (tx) => {
         const students = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Siswa" WHERE "id" = ${s.siswaId} AND "sekolahId" = ${s.sekolahId} AND "kelasId" = ${s.kelasId} AND "status" = 'Aktif' FOR UPDATE`;
         if (!students.length) return { status: 409, error: "Penempatan kelas berubah." };
-        const exam = await tx.ujian.findFirst({ where: { ...examWhere(s, req.params.ujianId), tahunAjaran: { sekolahId: s.sekolahId, mulai: { lte: today() }, selesai: { gte: today() } } }, select: { id: true, judul: true, mulai: true, selesai: true, durasiMenit: true, tokenKode: true, soal: { orderBy: { urutan: "asc" }, select: { id: true, urutan: true, teks: true, opsi: { orderBy: { kode: "asc" }, select: { kode: true, teks: true } } } } } });
+        const exam = await tx.ujian.findFirst({ where: { ...examWhere(s, req.params.ujianId), tahunAjaran: { sekolahId: s.sekolahId, mulai: { lte: today() }, selesai: { gte: today() } } }, select: { id: true, judul: true, mulai: true, selesai: true, durasiMenit: true, tokenKode: true, soal: { orderBy: { urutan: "asc" }, select: { id: true, urutan: true, tipe: true, teks: true, opsi: { orderBy: { kode: "asc" }, select: { kode: true, teks: true } } } } } });
         if (!exam) return { status: 409, error: "Ujian tidak ditemukan." };
         if (exam.soal.length === 0) return { status: 409, error: "Paket ujian ini belum memiliki butir soal." };
         const now = new Date();
@@ -200,7 +200,7 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
           const result = await prisma.$transaction(async (tx) => {
             const students = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Siswa" WHERE "id" = ${s.siswaId} AND "sekolahId" = ${s.sekolahId} AND "kelasId" = ${s.kelasId} AND "status" = 'Aktif' FOR UPDATE`;
             if (!students.length) return { kind: "missing" as const };
-            const exam = await tx.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, mulai: true, selesai: true, durasiMenit: true, tampilNilai: true, soal: { select: { id: true, opsi: { select: { id: true, kode: true, benar: true } } } } } });
+            const exam = await tx.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, mulai: true, selesai: true, durasiMenit: true, tampilNilai: true, soal: { select: { id: true, tipe: true, opsi: { select: { id: true, kode: true, benar: true } } } } } });
             if (!exam) return { kind: "missing" as const };
             const attempt = await tx.percobaanUjian.findUnique({ where: { ujianId_siswaId: { ujianId: exam.id, siswaId: students[0].id } } });
             if (!attempt || isAttemptFinalized(attempt)) return { kind: "submitted" as const };
@@ -209,12 +209,19 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
             if (now < exam.mulai || now.getTime() > deadlineMs + graceMs) return { kind: "expired" as const };
             if (Object.keys(answers).some((id) => !exam.soal.some((question) => question.id === id))) return { kind: "invalid" as const };
             const values = exam.soal.map((question) => {
-              const option = answers[question.id] ? question.opsi.find((item) => item.kode === answers[question.id]) : null;
-              if (answers[question.id] && !option) throw new Error("INVALID_ANSWER");
-              return { soalId: question.id, opsiId: option?.id ?? null, benar: option?.benar ?? false };
+              const isEssay = question.opsi.length === 0 || (question.tipe ?? "PG").toUpperCase() !== "PG";
+              const rawAnswer = answers[question.id];
+              if (isEssay) {
+                const essayText = typeof rawAnswer === "string" ? rawAnswer.trim() : "";
+                return { soalId: question.id, opsiId: null as string | null, jawabanEsai: essayText || null, benar: false, isEssay: true };
+              }
+              const option = rawAnswer ? question.opsi.find((item) => item.kode === rawAnswer) : null;
+              if (rawAnswer && !option) throw new Error("INVALID_ANSWER");
+              return { soalId: question.id, opsiId: option?.id ?? null, jawabanEsai: null as string | null, benar: option?.benar ?? false, isEssay: false };
             });
-            const score = exam.soal.length ? Math.round(values.filter((value) => value.benar).length / exam.soal.length * 10000) / 100 : 0;
-            await tx.jawabanUjian.createMany({ data: values.map(({ soalId, opsiId }) => ({ percobaanId: attempt.id, soalId, opsiId })) });
+            const pgValues = values.filter((value) => !value.isEssay);
+            const score = pgValues.length ? Math.round(pgValues.filter((value) => value.benar).length / pgValues.length * 10000) / 100 : 0;
+            await tx.jawabanUjian.createMany({ data: values.map(({ soalId, opsiId, jawabanEsai }) => ({ percobaanId: attempt.id, soalId, opsiId, jawabanEsai })) });
             await tx.percobaanUjian.update({ where: { id: attempt.id }, data: { status: "SELESAI", dikumpulkanPada: now, nilai: score } });
             return { kind: "saved" as const, nilai: exam.tampilNilai ? score : null };
           });
@@ -232,16 +239,16 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
         const s: Session = res.locals.exam;
         if (s.peran === "SISWA") return res.status(403).json({ error: "Akses ditolak." });
         try {
-          const exam = await prisma.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, judul: true, kelasId: true, soal: { orderBy: { urutan: "asc" }, select: { id: true, teks: true, urutan: true, opsi: { orderBy: { kode: "asc" }, select: { id: true, kode: true, teks: true, benar: true } } } } } });
+          const exam = await prisma.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, judul: true, kelasId: true, soal: { orderBy: { urutan: "asc" }, select: { id: true, tipe: true, teks: true, urutan: true, opsi: { orderBy: { kode: "asc" }, select: { id: true, kode: true, teks: true, benar: true } } } } } });
           if (!exam) return res.status(404).json({ error: "Ujian tidak ditemukan." });
           const students = await prisma.siswa.findMany({ where: { sekolahId: s.sekolahId, kelasId: exam.kelasId, status: "Aktif" }, select: { id: true, nama: true, nisn: true }, orderBy: [{ nama: "asc" }, { id: "asc" }], take: 2001 });
           if (students.length > 2000) return res.status(409).json({ error: "Terlalu banyak siswa." });
-          const attempts = await prisma.percobaanUjian.findMany({ where: { ujianId: exam.id, siswaId: { in: students.map((student) => student.id) } }, select: { siswaId: true, dikumpulkanPada: true, nilai: true, nilaiOverride: true, catatanGuru: true, jawaban: { select: { soalId: true, opsi: { select: { kode: true } } } } } });
+          const attempts = await prisma.percobaanUjian.findMany({ where: { ujianId: exam.id, siswaId: { in: students.map((student) => student.id) } }, select: { siswaId: true, dikumpulkanPada: true, nilai: true, nilaiOverride: true, catatanGuru: true, jawaban: { select: { soalId: true, jawabanEsai: true, opsi: { select: { kode: true } } } } } });
           return res.json({ judul: exam.judul, soal: exam.soal, rows: students.map((student) => {
             const hasil = attempts.find((attempt) => attempt.siswaId === student.id);
             const benar = hasil?.jawaban.filter((answer) => exam.soal.some((question) => question.id === answer.soalId && question.opsi.some((option) => option.kode === answer.opsi?.kode && option.benar))).length ?? 0;
-            const terjawab = hasil?.jawaban.filter((answer) => answer.opsi !== null).length ?? 0;
-            return { ...student, hasil: hasil ? { ...hasil, jumlahBenar: benar, jumlahSalah: terjawab - benar, nilaiAkhir: hasil.nilaiOverride ?? hasil.nilai } : null };
+            const pgTerjawab = hasil?.jawaban.filter((answer) => answer.opsi !== null).length ?? 0;
+            return { ...student, hasil: hasil ? { ...hasil, jumlahBenar: benar, jumlahSalah: pgTerjawab - benar, nilaiAkhir: hasil.nilaiOverride ?? hasil.nilai } : null };
           }) });
         } catch (error) { console.error("Gagal memuat rekap ujian:", error); return res.status(503).json({ error: "Rekap ujian belum tersedia." }); }
       });
@@ -257,24 +264,31 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
         if ((!hasAnswers && !hasOverride && !hasNote) || (hasAnswers && !incoming) || (hasOverride && override !== null && (typeof override !== "number" || !Number.isFinite(override) || override < 0 || override > 100)) || (hasNote && (typeof note !== "string" || note.length > 2000))) return res.status(400).json({ error: "Jawaban, nilai, atau catatan tidak valid." });
         try {
           const result = await prisma.$transaction(async (tx) => {
-            const exam = await tx.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, kelasId: true, soal: { select: { id: true, opsi: { select: { id: true, kode: true, benar: true } } } } } });
+            const exam = await tx.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, kelasId: true, soal: { select: { id: true, tipe: true, opsi: { select: { id: true, kode: true, benar: true } } } } } });
             if (!exam) return false;
             const students = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Siswa" WHERE "id" = ${req.params.siswaId} AND "sekolahId" = ${s.sekolahId} AND "kelasId" = ${exam.kelasId} AND "status" = 'Aktif' FOR UPDATE`;
             if (!students.length) return false;
-            const previous = await tx.percobaanUjian.findUnique({ where: { ujianId_siswaId: { ujianId: exam.id, siswaId: students[0].id } }, include: { jawaban: { select: { soalId: true, opsi: { select: { kode: true } } } } } });
-            const answers = incoming ?? Object.fromEntries((previous?.jawaban ?? []).map((answer) => [answer.soalId, answer.opsi?.kode ?? null]));
+            const previous = await tx.percobaanUjian.findUnique({ where: { ujianId_siswaId: { ujianId: exam.id, siswaId: students[0].id } }, include: { jawaban: { select: { soalId: true, jawabanEsai: true, opsi: { select: { kode: true } } } } } });
+            const answers = incoming ?? Object.fromEntries((previous?.jawaban ?? []).map((answer) => [answer.soalId, answer.opsi?.kode ?? answer.jawabanEsai ?? null]));
             if (Object.keys(answers).some((id) => !exam.soal.some((question) => question.id === id))) throw new Error("INVALID_ANSWER");
             const values = exam.soal.map((question) => {
-              const selected = answers[question.id] ? question.opsi.find((option) => option.kode === answers[question.id]) : null;
-              if (answers[question.id] && !selected) throw new Error("INVALID_ANSWER");
-              return { soalId: question.id, opsiId: selected?.id ?? null, benar: selected?.benar ?? false };
+              const isEssay = question.opsi.length === 0 || (question.tipe ?? "PG").toUpperCase() !== "PG";
+              const rawAnswer = answers[question.id];
+              if (isEssay) {
+                const essayText = typeof rawAnswer === "string" ? rawAnswer.trim() : "";
+                return { soalId: question.id, opsiId: null as string | null, jawabanEsai: essayText || null, benar: false, isEssay: true };
+              }
+              const selected = rawAnswer ? question.opsi.find((option) => option.kode === rawAnswer) : null;
+              if (rawAnswer && !selected) throw new Error("INVALID_ANSWER");
+              return { soalId: question.id, opsiId: selected?.id ?? null, jawabanEsai: null as string | null, benar: selected?.benar ?? false, isEssay: false };
             });
-            const score = exam.soal.length ? Math.round(values.filter((value) => value.benar).length / exam.soal.length * 10000) / 100 : 0;
+            const pgValues = values.filter((value) => !value.isEssay);
+            const score = pgValues.length ? Math.round(pgValues.filter((value) => value.benar).length / pgValues.length * 10000) / 100 : 0;
             const scoreOverride = hasOverride ? (typeof override === "number" ? override : null) : previous?.nilaiOverride ?? null;
             const comment = hasNote && typeof note === "string" ? note.trim() || null : previous?.catatanGuru ?? null;
             const attempt = await tx.percobaanUjian.upsert({ where: { ujianId_siswaId: { ujianId: exam.id, siswaId: students[0].id } }, create: { ujianId: exam.id, siswaId: students[0].id, dikumpulkanPada: new Date(), nilai: score, nilaiOverride: scoreOverride, catatanGuru: comment }, update: { dikumpulkanPada: new Date(), nilai: score, nilaiOverride: scoreOverride, catatanGuru: comment } });
             await tx.jawabanUjian.deleteMany({ where: { percobaanId: attempt.id } });
-            await tx.jawabanUjian.createMany({ data: values.map(({ soalId, opsiId }) => ({ percobaanId: attempt.id, soalId, opsiId })) });
+            await tx.jawabanUjian.createMany({ data: values.map(({ soalId, opsiId, jawabanEsai }) => ({ percobaanId: attempt.id, soalId, opsiId, jawabanEsai })) });
             return true;
           });
           if (!result) return res.status(404).json({ error: "Ujian atau siswa tidak ditemukan." });

@@ -17,13 +17,13 @@ export function examInput(value: unknown) {
 }
 type AnswerChoice = "A" | "B" | "C" | "D" | "E";
 export function answerChoice(value: unknown): value is AnswerChoice { return value === "A" || value === "B" || value === "C" || value === "D" || value === "E"; }
-export function answersInput(value: unknown): Record<string, AnswerChoice | null> | null {
+export function answersInput(value: unknown): Record<string, string | null> | null {
   if (!object(value) || Object.keys(value).length > 100) return null;
-  const answers: Record<string, AnswerChoice | null> = {};
+  const answers: Record<string, string | null> = {};
   for (const [id, answer] of Object.entries(value)) {
     if (!id || id.length > 100) return null;
     if (answer === null) answers[id] = null;
-    else if (answerChoice(answer)) answers[id] = answer;
+    else if (typeof answer === "string" && answer.length <= 10_000) answers[id] = answer;
     else return null;
   }
   return answers;

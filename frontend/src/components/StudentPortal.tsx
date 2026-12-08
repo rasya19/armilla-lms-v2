@@ -134,6 +134,7 @@ type CbtChoice = "A" | "B" | "C" | "D" | "E";
 type ActiveCbtQuestion = {
   id: string;
   urutan: number;
+  tipe?: string;
   teks: string;
   opsi: Array<{ kode: string; teks: string }>;
 };
@@ -2140,13 +2141,23 @@ function StudentCbtRunner({
   const theme = useTenantTheme();
   const storageKey = `cbt:${exam.id}:${exam.siswaId}`;
 
-  const [answers, setAnswers] = useState<Record<string, CbtChoice>>(() => {
+  const isEssayQuestion = useCallback(
+    (q: ActiveCbtQuestion) => q.opsi.length === 0 || (q.tipe ?? "PG").toUpperCase() !== "PG",
+    [],
+  );
+
+  const [answers, setAnswers] = useState<Record<string, string>>(() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-      const valid: Record<string, CbtChoice> = {};
+      const valid: Record<string, string> = {};
       for (const [qId, val] of Object.entries(raw)) {
-        if (typeof val === "string" && isValidChoice(val) && exam.soal.some((q) => q.id === qId)) {
+        const matched = exam.soal.find((q) => q.id === qId);
+        if (!matched || typeof val !== "string") continue;
+        const essay = matched.opsi.length === 0 || (matched.tipe ?? "PG").toUpperCase() !== "PG";
+        if (essay) {
+          if (val.length <= 10_000 && val.trim().length > 0) valid[qId] = val;
+        } else if (isValidChoice(val)) {
           valid[qId] = val;
         }
       }
@@ -2216,9 +2227,7 @@ function StudentCbtRunner({
     }
   }, [remainingMs, submitExamPayload]);
 
-  function selectOption(questionId: string, kode: CbtChoice) {
-    const next = { ...answers, [questionId]: kode };
-    setAnswers(next);
+  function persistDraft(next: Record<string, string>) {
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
@@ -2226,9 +2235,31 @@ function StudentCbtRunner({
     }
   }
 
+  function selectOption(questionId: string, kode: CbtChoice) {
+    const next = { ...answers, [questionId]: kode };
+    setAnswers(next);
+    persistDraft(next);
+  }
+
+  function updateEssayAnswer(questionId: string, text: string) {
+    const next = { ...answers };
+    if (text.length === 0) {
+      delete next[questionId];
+    } else {
+      next[questionId] = text;
+    }
+    setAnswers(next);
+    persistDraft(next);
+  }
+
+  const answeredCount = useMemo(
+    () => exam.soal.filter((q) => Boolean(answers[q.id]?.trim())).length,
+    [answers, exam.soal],
+  );
+
   async function handleSubmit() {
     if (busy) return;
-    const unanswered = exam.soal.length - Object.keys(answers).length;
+    const unanswered = exam.soal.length - answeredCount;
     const confirmed = await confirm(
       unanswered > 0
         ? `Kumpulkan ujian sekarang? Masih ada ${unanswered} soal yang belum dijawab.`
@@ -2274,7 +2305,7 @@ function StudentCbtRunner({
                   </p>
                 </div>
                 <span className="rounded-xl bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                  Terjawab: {Object.keys(answers).length}/{exam.soal.length}
+                  Terjawab: {answeredCount}/{exam.soal.length}
                 </span>
               </div>
 
@@ -2287,41 +2318,71 @@ function StudentCbtRunner({
 
               {question && (
                 <div key={question.id} className="mt-6">
+                  {isEssayQuestion(question) && (
+                    <span className="mb-2 inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
+                      Soal Uraian / Essay
+                    </span>
+                  )}
                   <p className="whitespace-pre-wrap text-base font-semibold leading-relaxed text-slate-900 sm:text-lg">
                     {question.teks}
                   </p>
-                  <div className="mt-5 space-y-2.5">
-                    {question.opsi.map((opt) => {
-                      const code = opt.kode.toUpperCase();
-                      const selected = answers[question.id] === code;
-                      return (
-                        <button
-                          key={opt.kode}
-                          type="button"
-                          aria-pressed={selected}
-                          disabled={busy || remainingMs <= 0}
-                          onClick={() => {
-                            if (isValidChoice(code)) selectOption(question.id, code);
-                          }}
-                          className={`flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left text-sm transition ${
-                            selected
-                              ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-950 shadow-2xs"
-                              : "border-slate-200 bg-white/85 text-slate-800 hover:border-indigo-200 hover:bg-white"
-                          }`}
-                        >
-                          <span
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
-                              selected ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"
+                  {isEssayQuestion(question) ? (
+                    <div className="mt-5 space-y-2">
+                      <label htmlFor={`essay-${question.id}`} className="block text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                        Kolom Jawaban Uraian
+                      </label>
+                      <textarea
+                        id={`essay-${question.id}`}
+                        rows={6}
+                        maxLength={10_000}
+                        disabled={busy || remainingMs <= 0}
+                        value={answers[question.id] ?? ""}
+                        onChange={(event) => updateEssayAnswer(question.id, event.target.value)}
+                        placeholder="Ketik jawaban uraian Anda di sini secara lengkap..."
+                        className="w-full rounded-2xl border border-indigo-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-900 shadow-inner outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-100"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <CheckCircle2 size={13} aria-hidden="true" />
+                          {answers[question.id]?.trim() ? "Draf jawaban tersimpan otomatis di perangkat" : "Ketik jawaban untuk menyimpan draf otomatis"}
+                        </span>
+                        <span className="tabular-nums">{(answers[question.id] ?? "").length} / 10.000 karakter</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-5 space-y-2.5">
+                      {question.opsi.map((opt) => {
+                        const code = opt.kode.toUpperCase();
+                        const selected = answers[question.id] === code;
+                        return (
+                          <button
+                            key={opt.kode}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={busy || remainingMs <= 0}
+                            onClick={() => {
+                              if (isValidChoice(code)) selectOption(question.id, code);
+                            }}
+                            className={`flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left text-sm transition ${
+                              selected
+                                ? "border-indigo-500 bg-indigo-50 font-semibold text-indigo-950 shadow-2xs"
+                                : "border-slate-200 bg-white/85 text-slate-800 hover:border-indigo-200 hover:bg-white"
                             }`}
                           >
-                            {code}
-                          </span>
-                          <span className="flex-1 whitespace-pre-wrap">{opt.teks}</span>
-                          {selected && <CheckCircle2 size={18} className="shrink-0 text-indigo-600" aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                  </div>
+                            <span
+                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+                                selected ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {code}
+                            </span>
+                            <span className="flex-1 whitespace-pre-wrap">{opt.teks}</span>
+                            {selected && <CheckCircle2 size={18} className="shrink-0 text-indigo-600" aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2351,7 +2412,7 @@ function StudentCbtRunner({
                 onClick={() => setDrawerOpen(true)}
                 className="rounded-xl bg-indigo-50 px-3.5 py-2 text-xs font-extrabold text-indigo-800"
               >
-                Navigasi Soal ({Object.keys(answers).length}/{exam.soal.length})
+                Navigasi Soal ({answeredCount}/{exam.soal.length})
               </button>
               {index === exam.soal.length - 1 ? (
                 <button
@@ -2384,7 +2445,7 @@ function StudentCbtRunner({
                   </div>
                   <div className="mt-4 grid max-h-64 grid-cols-5 gap-2 overflow-y-auto sm:grid-cols-8">
                     {exam.soal.map((q, i) => {
-                      const answered = Boolean(answers[q.id]);
+                      const answered = Boolean(answers[q.id]?.trim());
                       const current = i === index;
                       return (
                         <button

@@ -41,7 +41,7 @@ import { SIDEBAR_THEMES } from "./SchoolAccess";
 import { buildRaportCompetencyNarrative, type RaportScoreSource } from "../utils/raportNarrative";
 import { StudentVervalForm } from "./StudentVervalForm";
 import { useTenantTheme } from "./TenantThemeProvider";
-import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import { describeFetchError, fetchWithTimeout, isCallerAborted, readApiErrorMessage } from "./fetchWithTimeout";
 
 export type StudentTodayAttendance = {
   tanggal: string;
@@ -1455,6 +1455,8 @@ function StudentCbtSection({
   const [categoryFilter, setCategoryFilter] = useState<ExamCategory>("SEMUA");
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [startingId, setStartingId] = useState<string | null>(null);
+  const [startError, setStartError] = useState<{ id: string; message: string } | null>(null);
+  const startLockRef = useRef(false);
   const [activeExam, setActiveExam] = useState<ActiveCbtSession | null>(null);
 
   const loadExams = useCallback(async (signal?: AbortSignal) => {
@@ -1488,31 +1490,44 @@ function StudentCbtSection({
   async function handleStartExam(exam: StudentExamItem) {
     const enteredToken = (tokens[exam.id] ?? "").trim().toUpperCase();
     const hasStartedBefore = Boolean(exam.percobaan[0] && !exam.percobaan[0].dikumpulkanPada);
+    if (startLockRef.current) return;
+    setError("");
+    setNotice("");
     if (exam.butuhToken && !hasStartedBefore && !enteredToken) {
-      setError(`Masukkan token ujian untuk "${exam.judul}" terlebih dahulu.`);
+      setStartError({ id: exam.id, message: `Masukkan token ujian untuk "${exam.judul}" terlebih dahulu.` });
       return;
     }
 
+    startLockRef.current = true;
     setStartingId(exam.id);
-    setError("");
-    setNotice("");
+    setStartError(null);
     try {
-      const res = await fetchWithTimeout(`/api/lms/ujian/${encodeURIComponent(exam.id)}/mulai`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
+      const res = await fetchWithTimeout(
+        `/api/lms/ujian/${encodeURIComponent(exam.id)}/mulai`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
+          },
+          body: JSON.stringify({ token: enteredToken }),
         },
-        body: JSON.stringify({ token: enteredToken }),
-      });
-      const body = (await res.json().catch(() => null)) as (ActiveCbtSession & { error?: string }) | null;
-      if (!res.ok || !body || !Array.isArray(body.soal) || body.soal.length === 0) {
-        throw new Error(body?.error || "Ujian belum dapat dimulai saat ini.");
+        20_000,
+      );
+      const body = (await res.json().catch(() => null)) as (ActiveCbtSession & { error?: string; message?: string }) | null;
+      if (!res.ok) {
+        throw new Error(
+          readApiErrorMessage(body, `Ujian belum dapat dimulai (kode ${res.status}). Silakan coba lagi.`),
+        );
+      }
+      if (!body || !Array.isArray(body.soal) || body.soal.length === 0) {
+        throw new Error("Soal ujian belum tersedia atau respons server tidak valid. Hubungi tutor Anda.");
       }
       setActiveExam(body);
     } catch (failure: unknown) {
-      setError(describeFetchError(failure, "Ujian belum dapat dimulai."));
+      setStartError({ id: exam.id, message: describeFetchError(failure, "Ujian belum dapat dimulai.") });
     } finally {
+      startLockRef.current = false;
       setStartingId(null);
     }
   }
@@ -1735,6 +1750,11 @@ function StudentCbtSection({
                               ? "Lanjutkan Mengerjakan Ujian"
                               : "Mulai Kerjakan Ujian"}
                       </button>
+                      {startError?.id === exam.id && (
+                        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                          {startError.message}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <p className="text-xs font-semibold text-slate-500">

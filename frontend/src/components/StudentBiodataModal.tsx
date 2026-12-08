@@ -19,6 +19,7 @@ import type { SchoolProfile } from "./schoolProfile";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 
 type BiodataPayload = {
+  namaPanggilan: string;
   anakKe: string;
   tempatLahir: string;
   tanggalLahir: string;
@@ -152,6 +153,7 @@ export function StudentBiodataModal({
   const [notice, setNotice] = useState("");
   const [meta, setMeta] = useState<BiodataApiResponse | null>(null);
   const [form, setForm] = useState<BiodataPayload>({
+    namaPanggilan: "",
     anakKe: "",
     tempatLahir: "",
     tanggalLahir: "",
@@ -210,6 +212,7 @@ export function StudentBiodataModal({
         );
 
         const loadedForm: BiodataPayload = {
+          namaPanggilan: b.namaPanggilan ?? "",
           anakKe: b.anakKe ?? "",
           tempatLahir: b.tempatLahir ?? (s.tempatLahir ?? ""),
           tanggalLahir: b.tanggalLahir ?? toDateInput(s.tanggalLahir),
@@ -229,7 +232,8 @@ export function StudentBiodataModal({
         setForm(loadedForm);
         savedSnapshotRef.current = loadedForm;
         const hasExisting = Boolean(
-          b.anakKe ||
+          b.namaPanggilan ||
+            b.anakKe ||
             b.tempatLahir ||
             b.alamat ||
             b.namaOrangTuaWali ||
@@ -636,6 +640,17 @@ export function StudentBiodataModal({
 
           {/* Biodata Identitas & Orang Tua/Wali */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block text-xs font-bold text-slate-800 sm:col-span-2">
+              Nama Panggilan <span className="font-normal text-slate-500">(tampil di menu absensi)</span>
+              <input
+                type="text"
+                maxLength={60}
+                value={form.namaPanggilan}
+                onChange={(e) => setForm({ ...form, namaPanggilan: e.target.value })}
+                placeholder="Contoh: Teja / Budi (opsional, lebih ringkas saat absen)"
+                className={inputCls}
+              />
+            </label>
             <label className="block text-xs font-bold text-slate-800">
               Tempat Lahir
               <input
@@ -820,6 +835,7 @@ export function StudentBiodataModal({
           student={{
             id: meta.siswa.id,
             nama: meta.siswa.nama,
+            namaPanggilan: form.namaPanggilan,
             nisn: meta.siswa.nisn,
             nik: meta.siswa.nik,
             jenjang: meta.siswa.jenjang,

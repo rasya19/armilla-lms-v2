@@ -2925,6 +2925,28 @@ async function loadAttendanceSheetPayload(params: {
     }),
   ]);
 
+  const nicknameMap = new Map<string, string>();
+  if (students.length > 0) {
+    const bioPrefix = `raport_biodata:${params.sekolahId}:`;
+    const bioRows = await prisma.platformSetting
+      .findMany({
+        where: { key: { in: students.map((s) => `${bioPrefix}${s.id}`) } },
+        select: { key: true, value: true },
+      })
+      .catch(() => []);
+    for (const row of bioRows) {
+      const siswaId = row.key.slice(bioPrefix.length);
+      try {
+        const parsed = JSON.parse(row.value) as { namaPanggilan?: unknown };
+        if (typeof parsed?.namaPanggilan === "string" && parsed.namaPanggilan.trim()) {
+          nicknameMap.set(siswaId, parsed.namaPanggilan.trim().slice(0, 60));
+        }
+      } catch {
+        // Abaikan JSON rusak
+      }
+    }
+  }
+
   const dailyMap = new Map(dailyRecords.map((r) => [r.siswaId, r]));
   const monthlyMap = new Map<string, { HADIR: number; IZIN: number; SAKIT: number; ALPA: number }>();
   const monthlyMatrix: Record<string, Record<string, "HADIR" | "IZIN" | "SAKIT" | "ALPA">> = {};
@@ -2955,6 +2977,7 @@ async function loadAttendanceSheetPayload(params: {
       return {
         id: s.id,
         nama: s.nama,
+        namaPanggilan: nicknameMap.get(s.id) ?? null,
         nisn: s.nisn,
         status: daily?.status ?? null,
         keterangan: daily?.keterangan ?? "",

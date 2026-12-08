@@ -31,6 +31,7 @@ export type CalendarDaySummary = {
 export type AttendanceStudentRow = {
   id: string;
   nama: string;
+  namaPanggilan?: string | null;
   nisn: string;
   status: PresensiStatus | null;
   keterangan: string;
@@ -669,11 +670,14 @@ export function SchoolAttendance({
             }
           }}
           todayIso={todayIso}
-          rows={data.siswa.map((s) => ({
-            id: s.id,
-            name: s.nama,
-            subtitle: s.nisn ? `NISN: ${s.nisn}` : null,
-          }))}
+          rows={data.siswa.map((s) => {
+            const nickname = s.namaPanggilan?.trim();
+            return {
+              id: s.id,
+              name: nickname || s.nama,
+              subtitle: nickname ? s.nama : s.nisn ? `NISN: ${s.nisn}` : null,
+            };
+          })}
           matrix={optimisticMatrix}
           savingCellKey={savingCellKey}
           onToggleCell={(siswaId, iso, next) => void handleToggleWbGridCell(siswaId, iso, next)}
@@ -962,7 +966,9 @@ export function SchoolAttendance({
                       >
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className={`font-bold ${isDark ? "text-white" : "text-slate-900"}`}>{student.nama}</p>
+                            <p className={`font-bold ${isDark ? "text-white" : "text-slate-900"}`}>
+                              {student.namaPanggilan?.trim() || student.nama}
+                            </p>
                             {isOnlineLogin && (
                               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                                 <Sparkles size={10} aria-hidden="true" />
@@ -970,8 +976,9 @@ export function SchoolAttendance({
                               </span>
                             )}
                           </div>
-                          <p className={`font-mono text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                            NISN {student.nisn || "—"}
+                          <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                            {student.namaPanggilan?.trim() ? `${student.nama} · ` : ""}
+                            <span className="font-mono">NISN {student.nisn || "—"}</span>
                           </p>
                         </td>
                         <td className="px-4 py-3">

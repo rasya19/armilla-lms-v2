@@ -15,6 +15,7 @@ function sanitizeCompetencyNote(raw: string | null | undefined): { isTransfer: b
 }
 
 type RaportExtraBiodata = {
+  namaPanggilan?: string;
   anakKe?: string;
   tempatLahir?: string;
   tanggalLahir?: string;
@@ -135,6 +136,7 @@ function sanitizeRaportBiodata(raw: unknown): RaportExtraBiodata {
     const val = cleanText(obj[key], maxLen);
     if (val) out[key] = val;
   };
+  setStr("namaPanggilan", 60);
   setStr("anakKe", 30);
   setStr("tempatLahir", 100);
   setStr("tanggalLahir", 30);

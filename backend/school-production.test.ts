@@ -104,10 +104,16 @@ test("production routes work without an opt-in while enforcing authentication an
   ] as const) {
     Object.defineProperty(model, "count", {
       configurable: true,
-      value: async ({ where }: { where: { sekolahId?: string; status?: string; AND?: Array<{ sekolahId?: string; status?: string }> } }) => {
+      value: async ({ where }: { where: { sekolahId?: string; status?: string | { notIn?: string[] }; AND?: Array<{ sekolahId?: string; status?: string | { notIn?: string[] } }> } }) => {
         const baseWhere = Array.isArray(where?.AND) ? where.AND[0] : where;
         assert.equal(baseWhere?.sekolahId, "school-id");
-        if (model !== prisma.siswa || baseWhere?.status !== undefined) assert.equal(baseWhere?.status, expectedStatus);
+        if (model !== prisma.siswa) {
+          assert.equal(baseWhere?.status, expectedStatus);
+        } else if (typeof baseWhere?.status === "string") {
+          assert.equal(baseWhere.status, expectedStatus);
+        } else if (baseWhere?.status && typeof baseWhere.status === "object") {
+          assert.ok(Array.isArray(baseWhere.status.notIn) && baseWhere.status.notIn.includes("Alumni") && baseWhere.status.notIn.includes("Lulus"));
+        }
         if (summaryFails) throw new Error("database unavailable");
         return count;
       },
@@ -357,14 +363,24 @@ test("production routes work without an opt-in while enforcing authentication an
     const classList = await request("GET", "/api/sekolah/kelas", { cookie });
     assert.equal(classList.status, 200);
     assert.equal((await classList.json()).kelas[0].jumlahSiswa, 2);
-    const studentEntries = Array.from({ length: 28 }, (_, index) => ({ id: `s${index}`, nama: `Siswa ${index}`, nisn: String(index).padStart(10, "0"), kelasId: index % 2 ? "class-a" : null, status: index === 0 ? "Nonaktif" : "Aktif", akun: null }));
-    type StudentWhere = { sekolahId?: string; status?: string; kelasId?: null | { not: null }; OR?: { nama?: { contains: string }; nisn?: { contains: string } }[]; AND?: [StudentWhere, Record<string, unknown>] };
+    const studentEntries = [
+      ...Array.from({ length: 28 }, (_, index) => ({ id: `s${index}`, nama: `Siswa ${index}`, nisn: String(index).padStart(10, "0"), kelasId: index % 2 ? "class-a" : null, status: index === 0 ? "Nonaktif" : "Aktif", akun: null })),
+      { id: "s-alumni", nama: "Alumni Uji", nisn: "9900000001", kelasId: null, status: "Alumni", akun: null },
+      { id: "s-lulus", nama: "Lulus Uji", nisn: "9900000002", kelasId: null, status: "Lulus", akun: null },
+    ];
+    type StudentStatusFilter = string | { notIn: string[] };
+    type StudentWhere = { sekolahId?: string; status?: StudentStatusFilter; kelasId?: null | { not: null }; OR?: { nama?: { contains: string }; nisn?: { contains: string } }[]; AND?: [StudentWhere, Record<string, unknown>] };
+    const matchStatus = (entryStatus: string, filter?: StudentStatusFilter) => {
+      if (!filter) return true;
+      if (typeof filter === "string") return entryStatus === filter;
+      return !filter.notIn.includes(entryStatus);
+    };
     const matchStudents = (where: StudentWhere) => {
       const baseWhere = Array.isArray(where.AND) ? where.AND[0] : where;
       const sessionClause = Array.isArray(where.AND) ? where.AND[1] : null;
       assert.equal(baseWhere.sekolahId, "school-id");
       if (sessionClause && "akun" in sessionClause) return [];
-      return studentEntries.filter((entry) => (!baseWhere.status || entry.status === baseWhere.status) && (baseWhere.kelasId === undefined || (baseWhere.kelasId === null ? entry.kelasId === null : entry.kelasId !== null)) && (!baseWhere.OR || entry.nama.toLowerCase().includes(baseWhere.OR[0].nama?.contains.toLowerCase() ?? "") || entry.nisn.includes(baseWhere.OR[1].nisn?.contains ?? "")));
+      return studentEntries.filter((entry) => matchStatus(entry.status, baseWhere.status) && (baseWhere.kelasId === undefined || (baseWhere.kelasId === null ? entry.kelasId === null : entry.kelasId !== null)) && (!baseWhere.OR || entry.nama.toLowerCase().includes(baseWhere.OR[0].nama?.contains.toLowerCase() ?? "") || entry.nisn.includes(baseWhere.OR[1].nisn?.contains ?? "")));
     };
     Object.defineProperty(prisma.siswa, "findMany", { configurable: true, value: async ({ where, skip, take }: { where: StudentWhere; skip: number; take: number }) => matchStudents(where).slice(skip, skip + take) });
     Object.defineProperty(prisma.siswa, "count", { configurable: true, value: async ({ where }: { where: StudentWhere }) => matchStudents(where).length });

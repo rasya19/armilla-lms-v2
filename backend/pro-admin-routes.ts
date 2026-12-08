@@ -479,7 +479,7 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
       if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
       const { sekolahId } = auth.session;
 
-      const [alumni, siswaLulusKandidat] = await Promise.all([
+      const [initialAlumni, allSiswa] = await Promise.all([
         prisma.alumniTracer.findMany({
           where: { sekolahId },
           orderBy: [{ tahunLulus: "desc" }, { nama: "asc" }],
@@ -493,6 +493,55 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
         }),
       ]);
 
+      // Pastikan seluruh siswa berstatus Alumni/Lulus yang belum tercatat di AlumniTracer otomatis muncul di menu Alumni
+      const isAlumniStatus = (status: string | null | undefined) => {
+        const normalized = (status ?? "").trim().toLowerCase();
+        return normalized === "alumni" || normalized === "lulus";
+      };
+      const existingSiswaIds = new Set(initialAlumni.map((item) => item.siswaId).filter((v): v is string => Boolean(v)));
+      const existingNisns = new Set(initialAlumni.map((item) => (item.nisn ?? "").trim()).filter(Boolean));
+      const missingAlumniStudents = allSiswa.filter(
+        (s) => isAlumniStatus(s.status) && !existingSiswaIds.has(s.id) && (!s.nisn || !existingNisns.has(s.nisn.trim())),
+      );
+
+      let alumni = initialAlumni;
+      if (missingAlumniStudents.length > 0) {
+        const currentYear = new Date().getFullYear();
+        try {
+          await prisma.alumniTracer.createMany({
+            data: missingAlumniStudents.map((s) => {
+              const lowerJenjang = (s.jenjang ?? "").toLowerCase();
+              const program =
+                lowerJenjang.includes("paket a") || lowerJenjang.includes("sd")
+                  ? "Paket A"
+                  : lowerJenjang.includes("paket b") || lowerJenjang.includes("smp")
+                    ? "Paket B"
+                    : "Paket C";
+              return {
+                sekolahId,
+                siswaId: s.id,
+                nama: s.nama,
+                nisn: s.nisn || null,
+                program,
+                tahunLulus: currentYear,
+                nomorIjazah: s.nomorIjazahTerakhir || null,
+                statusPascaLulus: "LAINNYA",
+                kontakAktif: s.telepon || null,
+                catatan: "Sinkronisasi otomatis dari status siswa Alumni/Lulus.",
+              };
+            }),
+          });
+          alumni = await prisma.alumniTracer.findMany({
+            where: { sekolahId },
+            orderBy: [{ tahunLulus: "desc" }, { nama: "asc" }],
+            take: 500,
+          });
+        } catch (syncError) {
+          console.error("Gagal menyinkronkan siswa alumni ke AlumniTracer:", syncError);
+        }
+      }
+
+      const siswaLulusKandidat = allSiswa.filter((s) => s.status === "Aktif");
       return res.json({ alumni, siswaKandidat: siswaLulusKandidat });
     } catch (error) {
       if (isPrismaMissingSchema(error)) {
@@ -526,9 +575,12 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
       }
 
       if (siswaId) {
-        const student = await prisma.siswa.findFirst({ where: { id: siswaId, sekolahId }, select: { id: true } });
+        const student = await prisma.siswa.findFirst({ where: { id: siswaId, sekolahId }, select: { id: true, akun: { select: { id: true } } } });
         if (!student) return res.status(404).json({ error: "Data warga belajar tidak ditemukan." });
-        await prisma.siswa.update({ where: { id: siswaId }, data: { status: "Alumni" } });
+        await prisma.siswa.update({ where: { id: siswaId }, data: { status: "Alumni", kelasId: null } });
+        if (student.akun?.id) {
+          await prisma.sesiAkun.updateMany({ where: { akunId: student.akun.id, revokedAt: null }, data: { revokedAt: new Date() } });
+        }
       }
 
       const created = await prisma.alumniTracer.create({

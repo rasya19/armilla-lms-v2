@@ -20,6 +20,7 @@ import { SchoolModal } from "./SchoolModal";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { sanitizeHttpUrl } from "../utils/safeUrl";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import { invalidateCache } from "./schoolCache";
 
 function panelClass(isDark: boolean) {
   return isDark
@@ -1566,6 +1567,7 @@ export function DataAlumniView() {
       });
       const body = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) throw new Error(body.error || "Data alumni gagal disimpan.");
+      invalidateCache(["/api/sekolah/siswa", "/api/sekolah/kelas", "/api/sekolah/ringkasan", "/api/sekolah/alumni"]);
       setModalOpen(false);
       setNotice(body.message || "Data alumni disimpan.");
       await loadData();
@@ -1583,6 +1585,7 @@ export function DataAlumniView() {
       const res = await fetchWithTimeout(`/api/sekolah/alumni/${id}`, { method: "DELETE" });
       const body = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) throw new Error(body.error || "Gagal menghapus data alumni.");
+      invalidateCache(["/api/sekolah/alumni"]);
       setNotice(body.message || "Data alumni dihapus.");
       setAlumni((prev) => prev.filter((item) => item.id !== id));
     } catch (failure) {

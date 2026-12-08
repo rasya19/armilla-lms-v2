@@ -270,7 +270,47 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
             </div>
           </div>
         )}
-        {!filteredSubjects.length ? <EmptyState title={subjectSearch ? "Mata pelajaran tidak ditemukan" : seedJenjang !== "ALL" ? `Belum ada mata pelajaran untuk ${activeJenjangLabel}` : "Belum ada mata pelajaran"} description={subjectSearch ? "Coba kata kunci lain." : seedJenjang !== "ALL" ? "Klik Lengkapi Mapel Standar untuk menambahkan mapel bawaan paket ini atau tampilkan semua mapel." : "Tambahkan mata pelajaran untuk membuat jadwal."} action={seedJenjang !== "ALL" && !subjectSearch ? <div className="flex flex-wrap justify-center gap-2"><button type="button" disabled={busy} className="master-primary" onClick={() => void seedDefaultSubjects()}>Lengkapi Mapel Standar</button><button type="button" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setSeedJenjang("ALL")}>Tampilkan Semua</button></div> : !subjectSearch && <button type="button" className="master-primary" onClick={() => { setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }}>Tambah Mapel</button>} /> : <div className="dashboard-glass mt-4 overflow-x-auto"><table className="w-full min-w-[26rem] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="w-11 p-4"><input type="checkbox" aria-label="Pilih semua mata pelajaran" checked={allVisibleSelected} onChange={toggleAllVisibleSubjects} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" /></th><th className="p-4">Mata pelajaran</th><th className="p-4">KKM</th><th className="p-4">Aksi</th></tr></thead><tbody>{filteredSubjects.map((item) => { const checked = selectedSet.has(item.id); const badges = getSubjectJenjangBadges(item.nama); return <tr key={item.id} className={`border-t border-slate-100 transition hover:bg-indigo-50/60 ${checked ? "bg-indigo-50/50" : ""}`}><td className="p-4"><input type="checkbox" aria-label={`Pilih ${item.nama}`} checked={checked} onChange={() => toggleSubjectSelection(item.id)} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" /></td><td className="p-4"><p className="font-semibold text-slate-900">{item.nama}</p>{badges.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{badges.map((badge) => <span key={badge} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{badge}</span>)}</div>}</td><td className="p-4">{item.kkm}</td><td className="p-4"><button type="button" disabled={busy} className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50" onClick={() => { setError(""); setSubjectId(item.id); setSubject({ nama: item.nama, kkm: String(item.kkm) }); setSubjectOpen(true); }}>Ubah</button><button type="button" disabled={busy} onClick={() => deleteItem("mapel", item)} className="ml-3 font-bold text-rose-700 underline disabled:opacity-50">Hapus</button></td></tr>; })}</tbody></table></div>}
+        {!filteredSubjects.length ? <EmptyState title={subjectSearch ? "Mata pelajaran tidak ditemukan" : seedJenjang !== "ALL" ? `Belum ada mata pelajaran untuk ${activeJenjangLabel}` : "Belum ada mata pelajaran"} description={subjectSearch ? "Coba kata kunci lain." : seedJenjang !== "ALL" ? "Klik Lengkapi Mapel Standar untuk menambahkan mapel bawaan paket ini atau tampilkan semua mapel." : "Tambahkan mata pelajaran untuk membuat jadwal."} action={seedJenjang !== "ALL" && !subjectSearch ? <div className="flex flex-wrap justify-center gap-2"><button type="button" disabled={busy} className="master-primary" onClick={() => void seedDefaultSubjects()}>Lengkapi Mapel Standar</button><button type="button" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setSeedJenjang("ALL")}>Tampilkan Semua</button></div> : !subjectSearch && <button type="button" className="master-primary" onClick={() => { setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }}>Tambah Mapel</button>} /> : <>
+          {/* Mobile Card-Row List (< 768px, tanpa scroll horizontal) */}
+          <div className="mt-4 space-y-2.5 md:hidden">
+            <label className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2 text-xs font-bold text-slate-700">
+              <input type="checkbox" aria-label="Pilih semua mata pelajaran" checked={allVisibleSelected} onChange={toggleAllVisibleSubjects} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" />
+              Pilih semua ({filteredSubjects.length})
+            </label>
+            {filteredSubjects.map((item) => {
+              const checked = selectedSet.has(item.id);
+              const badges = getSubjectJenjangBadges(item.nama);
+              return (
+                <div key={item.id} className={`rounded-2xl border p-3.5 shadow-2xs transition ${checked ? "border-indigo-300 bg-indigo-50/50" : "border-slate-200/80 bg-white"}`}>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <input type="checkbox" aria-label={`Pilih ${item.nama}`} checked={checked} onChange={() => toggleSubjectSelection(item.id)} disabled={busy} className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-indigo-600" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold leading-snug text-slate-900">{item.nama}</p>
+                        {badges.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {badges.map((badge) => (
+                              <span key={badge} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{badge}</span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-extrabold tabular-nums text-sky-800">
+                      KKM {item.kkm}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-end gap-2 border-t border-slate-100 pt-2">
+                    <button type="button" disabled={busy} className="rounded-lg border border-indigo-200 px-3 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50" onClick={() => { setError(""); setSubjectId(item.id); setSubject({ nama: item.nama, kkm: String(item.kkm) }); setSubjectOpen(true); }}>Ubah</button>
+                    <button type="button" disabled={busy} onClick={() => deleteItem("mapel", item)} className="rounded-lg border border-rose-200 px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Hapus</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {/* Desktop Table (>= 768px, tidak diubah) */}
+          <div className="dashboard-glass mt-4 hidden overflow-x-auto md:block"><table className="w-full min-w-[26rem] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="w-11 p-4"><input type="checkbox" aria-label="Pilih semua mata pelajaran" checked={allVisibleSelected} onChange={toggleAllVisibleSubjects} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" /></th><th className="p-4">Mata pelajaran</th><th className="p-4">KKM</th><th className="p-4">Aksi</th></tr></thead><tbody>{filteredSubjects.map((item) => { const checked = selectedSet.has(item.id); const badges = getSubjectJenjangBadges(item.nama); return <tr key={item.id} className={`border-t border-slate-100 transition hover:bg-indigo-50/60 ${checked ? "bg-indigo-50/50" : ""}`}><td className="p-4"><input type="checkbox" aria-label={`Pilih ${item.nama}`} checked={checked} onChange={() => toggleSubjectSelection(item.id)} disabled={busy} className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600" /></td><td className="p-4"><p className="font-semibold text-slate-900">{item.nama}</p>{badges.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{badges.map((badge) => <span key={badge} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{badge}</span>)}</div>}</td><td className="p-4">{item.kkm}</td><td className="p-4"><button type="button" disabled={busy} className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50" onClick={() => { setError(""); setSubjectId(item.id); setSubject({ nama: item.nama, kkm: String(item.kkm) }); setSubjectOpen(true); }}>Ubah</button><button type="button" disabled={busy} onClick={() => deleteItem("mapel", item)} className="ml-3 font-bold text-rose-700 underline disabled:opacity-50">Hapus</button></td></tr>; })}</tbody></table></div>
+        </>}
         {subjectOpen && <SchoolModal title={subjectId ? "Ubah mata pelajaran" : "Tambah mata pelajaran"} busy={busy} onClose={() => { setSubjectOpen(false); setError(""); }}>
           <form onSubmit={saveSubject}>
             <label className="mt-3 block text-sm font-semibold">Nama mata pelajaran<input className={field} required maxLength={100} value={subject.nama} onChange={(e) => setSubject({ ...subject, nama: e.target.value })} /></label>

@@ -361,7 +361,7 @@ export function TeacherPortal({
       <div className="mx-auto flex min-h-screen max-w-[1600px]">
         {/* Sidebar Navigasi Guru */}
         <aside
-          className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r transition-all duration-300 ease-in-out ${
+          className={`fixed inset-y-0 left-0 z-[70] flex flex-col border-r transition-all duration-300 ease-in-out lg:z-30 ${
             menuOpen
               ? "visible w-72 translate-x-0 p-3.5 opacity-100"
               : "pointer-events-none invisible w-72 -translate-x-full p-3.5 opacity-0"
@@ -520,13 +520,70 @@ export function TeacherPortal({
             type="button"
             aria-label="Tutup menu guru"
             onClick={() => setMenuOpen(false)}
-            className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[1px] lg:hidden"
+            className="fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-[2px] lg:hidden"
           />
         )}
 
         {/* Konten Utama */}
         <div className="min-w-0 flex-1 transition-all duration-300">
-          <header className="dashboard-header sticky top-0 z-30 mx-4 mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3 sm:mx-6 sm:mt-6 sm:px-6">
+          {/* Mobile Compact Single-Row Header (< 768px) */}
+          <header
+            className={`sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl md:hidden ${
+              isDark
+                ? "border-slate-800/90 bg-slate-950/90 text-white"
+                : "border-slate-200/80 bg-white/92 text-slate-900"
+            }`}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label="Buka atau tutup menu guru"
+                aria-expanded={menuOpen}
+                className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${palette.headerMenuBtn}`}
+              >
+                <Menu size={19} aria-hidden="true" />
+              </button>
+              <div className="min-w-0 flex-1">
+                <p className={`truncate text-sm font-black leading-tight ${isDark ? "text-white" : "text-slate-900"}`}>
+                  Halo, {effectiveName}
+                </p>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold">
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      isDark ? "bg-teal-500/20 text-teal-200" : "bg-teal-100 text-teal-800"
+                    }`}
+                  >
+                    {beranda?.isWaliKelas ? "Wali Kelas" : "Guru / Tutor"}
+                  </span>
+                  <span className={`truncate text-[10px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                    {effectiveSchool}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <SchoolNotificationBell schoolName={effectiveSchool || "Sekolah"} isDark={isDark} />
+              <button
+                type="button"
+                onClick={() => selectView("profil")}
+                aria-current={view === "profil" ? "page" : undefined}
+                aria-label="Profil Guru"
+                className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-black text-white shadow-sm ring-2 transition ${
+                  view === "profil" ? "ring-teal-500" : isDark ? "ring-slate-700" : "ring-white"
+                } ${palette.headerAvatar}`}
+              >
+                {teacherFotoUrl ? (
+                  <img src={teacherFotoUrl} alt={effectiveName} className="h-full w-full object-cover" />
+                ) : (
+                  initials
+                )}
+              </button>
+            </div>
+          </header>
+
+          {/* Desktop Header (>= 768px, tidak diubah) */}
+          <header className="dashboard-header sticky top-0 z-30 mx-4 mt-4 hidden items-center gap-3 rounded-2xl border px-4 py-3 sm:mx-6 sm:mt-6 sm:px-6 md:flex">
             <button
               type="button"
               onClick={toggleSidebar}
@@ -728,15 +785,15 @@ export function TeacherPortal({
         </div>
       </div>
 
-      {/* Navigasi Bawah Mobile */}
+      {/* Navigasi Bawah Mobile (< 768px, disembunyikan saat drawer terbuka) */}
       <nav
         aria-label="Navigasi bawah guru"
-        className={
+        className={`${menuOpen ? "hidden" : ""} ${
           isDark
-            ? "fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-md items-center justify-around gap-1 rounded-full border border-slate-700/60 bg-slate-900/90 px-2 py-1.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-2xl lg:hidden"
-            : "fixed inset-x-0 bottom-0 z-40 flex items-end justify-around border-t border-white/85 bg-white/92 px-1 pt-2 shadow-[0_-8px_30px_rgba(15,76,129,0.08)] backdrop-blur-xl lg:hidden"
-        }
-        style={isDark ? undefined : { paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+            ? "fixed inset-x-3 bottom-2.5 z-40 mx-auto grid max-w-md grid-cols-5 gap-1 rounded-2xl border border-slate-700/70 bg-slate-900/95 p-1.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-2xl md:hidden"
+            : "fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200/90 bg-white/95 px-2 pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.08)] backdrop-blur-xl md:hidden"
+        }`}
+        style={isDark ? undefined : { paddingBottom: "max(0.55rem, env(safe-area-inset-bottom))" }}
       >
         {([
           { label: "Beranda", icon: Home, active: !menuOpen && view === "beranda", onClick: () => selectView("beranda") },
@@ -785,7 +842,7 @@ export function TeacherPortal({
           role="dialog"
           aria-modal="true"
           aria-labelledby="teacher-upgrade-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
           <div className="glass-dialog w-full max-w-md space-y-4">
             <div className="flex items-center gap-3">
@@ -904,37 +961,158 @@ function TeacherBerandaSection({
     },
   ];
 
+  const mobileQuickActions: Array<{
+    label: string;
+    icon: typeof BookOpen;
+    iconBg: string;
+    iconColor: string;
+    onClick: () => void;
+  }> = [
+    { label: "KBM & Materi", icon: BookOpen, iconBg: "bg-blue-100", iconColor: "text-blue-700", onClick: () => onNavigate("materi-tugas") },
+    { label: "Presensi", icon: UserCheck, iconBg: "bg-emerald-100", iconColor: "text-emerald-700", onClick: () => onNavigate("presensi") },
+    { label: "Ujian CBT", icon: MonitorCheck, iconBg: "bg-rose-100", iconColor: "text-rose-700", onClick: () => onNavigate("cbt", "reguler", "Ujian Online (CBT)") },
+    { label: "Nilai & Raport", icon: Award, iconBg: "bg-amber-100", iconColor: "text-amber-700", onClick: () => onNavigate("raport") },
+    { label: "Bank Modul", icon: Library, iconBg: "bg-sky-100", iconColor: "text-sky-700", onClick: () => onNavigate("bank-modul") },
+    { label: "Diskusi", icon: MessageSquare, iconBg: "bg-violet-100", iconColor: "text-violet-700", onClick: () => onNavigate("diskusi") },
+  ];
+
   return (
     <div className="space-y-6">
-      <DashboardHero
-        eyebrow={data?.isWaliKelas ? "PORTAL GURU & WALI KELAS" : "PORTAL GURU / TUTOR"}
-        title={`Selamat datang, ${data?.profil.nama ?? "Guru"}`}
-        description="Kelola materi ajar, tugas kelas, presensi warga belajar, ujian CBT, penilaian raport, dan diskusi kelas dalam satu ruang kerja terpadu."
-        badge={`${stats?.totalKelas ?? 0} Kelas · ${stats?.totalSiswa ?? 0} Siswa`}
-        action={
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate("materi-tugas")}
-              className="dashboard-hero-action whitespace-nowrap"
-            >
-              <BookOpen size={15} aria-hidden="true" />
-              Materi &amp; Tugas Kelas
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate("presensi")}
-              className="dashboard-hero-action dashboard-hero-secondary whitespace-nowrap"
-            >
-              <UserCheck size={15} aria-hidden="true" />
-              Presensi Hari Ini
-            </button>
-          </div>
-        }
-      />
+      {/* Mobile-Banking Style Hero Card & Quick Actions (< 768px) */}
+      <div className="space-y-4 md:hidden">
+        <section
+          className={`relative overflow-hidden rounded-[26px] p-5 text-white shadow-[0_16px_38px_rgba(13,148,136,0.28)] ${
+            isDark
+              ? "bg-gradient-to-br from-teal-700 via-emerald-700 to-sky-700"
+              : "bg-gradient-to-br from-[#0f766e] via-[#0d9488] to-[#0284c7]"
+          }`}
+        >
+          <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/15 blur-2xl" />
+          <div aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-10 h-32 w-32 rounded-full bg-emerald-300/20 blur-2xl" />
+          <div className="relative z-10">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-[10px] font-extrabold uppercase tracking-[0.16em] text-teal-100/90">
+                  {data?.isWaliKelas ? "WALI KELAS & TUTOR" : "PORTAL GURU / TUTOR"}
+                </p>
+                <h2 className="mt-0.5 truncate text-lg font-black tracking-tight text-white">
+                  {data?.profil.nama ?? "Guru"}
+                </h2>
+              </div>
+              <span className="shrink-0 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-extrabold text-white ring-1 ring-white/30">
+                {stats?.totalKelas ?? 0} Rombel
+              </span>
+            </div>
 
-      {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate("materi-tugas")}
+                className="rounded-2xl bg-white/14 p-2.5 text-left backdrop-blur-sm ring-1 ring-white/20 transition active:scale-95"
+              >
+                <p className="text-[10px] font-semibold text-teal-100">Warga Belajar</p>
+                <p className="mt-0.5 text-base font-black tabular-nums text-white">{stats?.totalSiswa ?? 0}</p>
+                <p className="truncate text-[9px] text-teal-100/85">{stats?.totalMateri ?? 0} materi</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate("materi-tugas")}
+                className="rounded-2xl bg-white/14 p-2.5 text-left backdrop-blur-sm ring-1 ring-white/20 transition active:scale-95"
+              >
+                <p className="text-[10px] font-semibold text-teal-100">Koreksi</p>
+                <p className="mt-0.5 text-base font-black tabular-nums text-white">{stats?.tugasPerluDikoreksi ?? 0}</p>
+                <p className="truncate text-[9px] text-teal-100/85">{stats?.totalTugas ?? 0} tugas</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate("cbt", "reguler", "Ujian Online (CBT)")}
+                className="rounded-2xl bg-amber-400/95 p-2.5 text-left text-slate-950 shadow-sm transition active:scale-95"
+              >
+                <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-900/75">Ujian CBT</p>
+                <p className="mt-0.5 text-base font-black tabular-nums">{stats?.totalUjianCbt ?? 0}</p>
+                <p className="truncate text-[9px] font-bold text-slate-900/80">Kelola ujian</p>
+              </button>
+            </div>
+
+            <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-[11px]">
+              <span className="truncate font-semibold text-teal-50">
+                {data?.profil.mapelUtama ? `Mapel: ${data.profil.mapelUtama}` : `${stats?.totalMapel ?? 0} mata pelajaran`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate("presensi")}
+                className="shrink-0 rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-teal-800 shadow-xs transition active:scale-95"
+              >
+                Isi Presensi
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Grid Menu Cepat Guru (3x2) */}
+        <section aria-label="Menu cepat guru">
+          <div className="mb-2 flex items-center justify-between px-0.5">
+            <h3 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? "text-slate-300" : "text-slate-500"}`}>
+              Menu Mengajar
+            </h3>
+            <span className={`text-[11px] font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              Akses cepat tutor
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2.5">
+            {mobileQuickActions.map(({ label, icon: Icon, iconBg, iconColor, onClick }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick}
+                className={`flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition active:scale-95 ${
+                  isDark
+                    ? "border-slate-800 bg-slate-900/85 text-slate-200"
+                    : "border-slate-200/80 bg-white/95 text-slate-800 shadow-[0_4px_14px_rgba(15,23,42,0.04)]"
+                }`}
+              >
+                <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${iconBg} ${iconColor}`}>
+                  <Icon size={20} aria-hidden="true" />
+                </span>
+                <span className="text-[11px] font-bold leading-tight">{label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* Desktop Hero & KPI Cards (>= 768px, tidak diubah) */}
+      <div className="hidden md:block">
+        <DashboardHero
+          eyebrow={data?.isWaliKelas ? "PORTAL GURU & WALI KELAS" : "PORTAL GURU / TUTOR"}
+          title={`Selamat datang, ${data?.profil.nama ?? "Guru"}`}
+          description="Kelola materi ajar, tugas kelas, presensi warga belajar, ujian CBT, penilaian raport, dan diskusi kelas dalam satu ruang kerja terpadu."
+          badge={`${stats?.totalKelas ?? 0} Kelas · ${stats?.totalSiswa ?? 0} Siswa`}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate("materi-tugas")}
+                className="dashboard-hero-action whitespace-nowrap"
+              >
+                <BookOpen size={15} aria-hidden="true" />
+                Materi &amp; Tugas Kelas
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate("presensi")}
+                className="dashboard-hero-action dashboard-hero-secondary whitespace-nowrap"
+              >
+                <UserCheck size={15} aria-hidden="true" />
+                Presensi Hari Ini
+              </button>
+            </div>
+          }
+        />
+      </div>
+
+      {/* 4 KPI Cards (Desktop >= 768px) */}
+      <div className="hidden grid-cols-1 gap-4 sm:grid-cols-2 md:grid xl:grid-cols-4">
         {kpis.map((item) => {
           const Icon = item.icon;
           return (

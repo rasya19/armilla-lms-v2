@@ -5113,9 +5113,10 @@ app.get("/api/sekolah/:jenis", async (req, res) => {
       if (search !== undefined && (typeof search !== "string" || search.trim().length > 100)) return res.status(400).json({ error: "Pencarian maksimal 100 karakter." });
       const term = typeof search === "string" ? search.trim().replace(/[\\%_]/g, "\\$&") : "";
       const now = new Date();
+      const ALUMNI_STATUSES = ["Alumni", "Lulus", "ALUMNI", "LULUS"];
       const baseWhere: Prisma.SiswaWhereInput = {
         sekolahId,
-        ...(active === "1" ? { status: "Aktif" } : {}),
+        status: active === "1" ? "Aktif" : { notIn: ALUMNI_STATUSES },
         ...(filter === "belum" ? { kelasId: null } : filter === "sudah" ? { kelasId: { not: null } } : {}),
         ...(term ? { OR: [{ nama: { contains: term, mode: "insensitive" } }, { nisn: { contains: term, mode: "insensitive" } }] } : {}),
       };

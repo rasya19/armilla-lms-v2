@@ -1111,7 +1111,7 @@ export function SchoolHome() {
         onSelectView={selectView}
         onLogout={logout}
       />
-      {menuOpen && <button type="button" aria-label="Tutup menu sekolah" onClick={() => setMenuOpen(false)} className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[1px] lg:hidden" />}
+      {menuOpen && <button type="button" aria-label="Tutup menu sekolah" onClick={() => setMenuOpen(false)} className="fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-[2px] lg:hidden" />}
       <div className="min-w-0 flex-1 transition-all duration-300">
         <SchoolPortalHeader
           school={school}
@@ -1122,7 +1122,7 @@ export function SchoolHome() {
           onToggleSidebar={toggleSidebar}
         />
         {error && <p role="alert" className="glass-panel m-4 rounded-xl p-4 text-rose-700">{error}</p>}
-        <div className={`animate-page-enter ${transitionAlternate ? "page-enter-alternate" : ""} mx-auto ${desktopSidebarOpen ? "max-w-7xl" : "max-w-full"} space-y-6 p-6 pb-28 transition-all duration-300 md:pb-6`}>
+        <div className={`animate-page-enter ${transitionAlternate ? "page-enter-alternate" : ""} mx-auto ${desktopSidebarOpen ? "max-w-7xl" : "max-w-full"} space-y-5 p-4 pb-28 transition-all duration-300 sm:p-6 md:space-y-6 md:pb-6`}>
           {view === "dashboard" && (
             <SchoolOverview
               school={school}
@@ -1381,7 +1381,7 @@ function SchoolSidebar({
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r transition-all duration-300 ease-in-out ${
+      className={`fixed inset-y-0 left-0 z-[70] flex flex-col border-r transition-all duration-300 ease-in-out lg:z-30 ${
         menuOpen
           ? "visible w-72 translate-x-0 p-3.5 opacity-100"
           : "pointer-events-none invisible w-72 -translate-x-full p-3.5 opacity-0"
@@ -1599,8 +1599,72 @@ function SchoolPortalHeader({
       : isTenantTrialStatus({ expiresAt: effectiveExpiresAt })
         ? "trial"
         : "active");
+  const compactStatusLabel =
+    resolvedStatus === "expired"
+      ? "KEDALUWARSA"
+      : resolvedStatus === "trial"
+        ? `TRIAL${typeof daysLeftDisplay === "number" ? ` · ${daysLeftDisplay} hr` : ""}`
+        : "AKTIF";
+  const compactStatusCls =
+    resolvedStatus === "expired"
+      ? isDark
+        ? "bg-rose-500/20 text-rose-200"
+        : "bg-rose-100 text-rose-800"
+      : resolvedStatus === "trial"
+        ? isDark
+          ? "bg-blue-500/20 text-blue-200"
+          : "bg-blue-100 text-blue-800"
+        : isDark
+          ? "bg-emerald-500/20 text-emerald-200"
+          : "bg-emerald-100 text-emerald-800";
+
   return (
-    <header className="dashboard-header sticky top-0 z-30 mx-4 mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3 sm:mx-6 sm:mt-6 sm:px-6">
+    <>
+      {/* Mobile Compact Single-Row Header (< 768px) */}
+      <header
+        className={`sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl md:hidden ${
+          isDark
+            ? "border-slate-800/90 bg-slate-950/90 text-white"
+            : "border-slate-200/80 bg-white/92 text-slate-900"
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            aria-label="Buka atau tutup menu sekolah"
+            aria-expanded={menuOpen}
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${palette.headerMenuBtn}`}
+          >
+            <Menu size={19} aria-hidden="true" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className={`truncate text-sm font-black leading-tight ${isDark ? "text-white" : "text-slate-900"}`}>
+              {school}
+            </p>
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold">
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${compactStatusCls}`}>
+                {compactStatusLabel}
+              </span>
+              <span className={`truncate text-[10px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                Admin PKBM
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <SchoolNotificationBell schoolName={school || "Sekolah"} canBroadcast isDark={isDark} />
+          <span
+            aria-label="Admin Sekolah"
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-black text-white shadow-sm ${palette.headerAvatar}`}
+          >
+            AD
+          </span>
+        </div>
+      </header>
+
+      {/* Desktop Header (>= 768px, tidak diubah) */}
+      <header className="dashboard-header sticky top-0 z-30 mx-4 mt-4 hidden items-center gap-3 rounded-2xl border px-4 py-3 sm:mx-6 sm:mt-6 sm:px-6 md:flex">
       <button
         type="button"
         onClick={onToggleSidebar}
@@ -1715,6 +1779,7 @@ function SchoolPortalHeader({
         </div>
       )}
     </header>
+    </>
   );
 }
 
@@ -1735,17 +1800,17 @@ function SchoolMobileNav({
   return (
     <nav
       aria-label="Navigasi bawah sekolah"
-      className={
+      className={`${menuOpen ? "hidden" : ""} ${
         isDark
-          ? "fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-md items-center justify-around gap-1 rounded-full border border-slate-700/60 bg-slate-900/90 px-2 py-1.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-2xl md:hidden"
-          : "fixed inset-x-0 bottom-0 z-40 flex items-end justify-around border-t border-white/85 bg-white/90 px-1 pt-2 shadow-[0_-8px_30px_rgba(15,76,129,0.08)] backdrop-blur-xl md:hidden"
-      }
-      style={isDark ? undefined : { paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+          ? "fixed inset-x-3 bottom-2.5 z-40 mx-auto grid max-w-md grid-cols-5 gap-1 rounded-2xl border border-slate-700/70 bg-slate-900/95 p-1.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-2xl md:hidden"
+          : "fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200/90 bg-white/95 px-2 pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.08)] backdrop-blur-xl md:hidden"
+      }`}
+      style={isDark ? undefined : { paddingBottom: "max(0.55rem, env(safe-area-inset-bottom))" }}
     >
       {([
         { label: "Beranda", icon: Home, active: !menuOpen && view === "dashboard", click: () => onSelectView("dashboard") },
         { label: "Siswa", icon: Users, active: !menuOpen && view === "siswa", click: () => onSelectView("siswa") },
-        { label: "Materi", icon: BookOpen, active: !menuOpen && (view === "materi-tugas" || view === "materi-ajar" || view === "tugas-penilaian" || view === "ruang-kbm"), click: () => onSelectView("materi-tugas") },
+        { label: "KBM", icon: BookOpen, active: !menuOpen && (view === "materi-tugas" || view === "materi-ajar" || view === "tugas-penilaian" || view === "ruang-kbm"), click: () => onSelectView("materi-tugas") },
         { label: "PPDB", icon: ClipboardList, active: !menuOpen && view === "ppdb", click: () => onSelectView("ppdb") },
         { label: "Menu", icon: LayoutGrid, active: menuOpen || (view !== "dashboard" && view !== "siswa" && view !== "materi-tugas" && view !== "materi-ajar" && view !== "tugas-penilaian" && view !== "ruang-kbm" && view !== "ppdb"), click: onOpenMenu },
       ] as const).map(({ label, icon: Icon, active, click }) =>
@@ -1755,13 +1820,13 @@ function SchoolMobileNav({
             type="button"
             aria-current={active ? "page" : undefined}
             onClick={click}
-            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 text-[10px] transition ${
+            className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] transition ${
               active
-                ? "bg-gradient-to-r from-amber-400 to-amber-500 font-extrabold text-slate-950 shadow-[0_0_18px_rgba(245,158,11,0.35)]"
+                ? "bg-amber-400/20 font-extrabold text-amber-300"
                 : "font-medium text-slate-400 hover:text-white"
             }`}
           >
-            <Icon size={17} />
+            <Icon size={19} aria-hidden="true" />
             <span className="truncate">{label}</span>
           </button>
         ) : (
@@ -1770,20 +1835,12 @@ function SchoolMobileNav({
             type="button"
             aria-current={active ? "page" : undefined}
             onClick={click}
-            className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1 text-[10px] ${
-              active ? `font-semibold ${palette.mobileAccentText}` : "font-medium text-slate-600"
+            className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] transition ${
+              active ? `font-extrabold ${palette.mobileAccentBg} ${palette.mobileAccentText}` : "font-medium text-slate-500"
             }`}
           >
-            <span
-              className={
-                label === "Materi"
-                  ? `-mt-6 flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg ${palette.mobileFab}`
-                  : `rounded-xl p-1.5 ${active ? palette.mobileAccentBg : ""}`
-              }
-            >
-              <Icon size={20} />
-            </span>
-            {label}
+            <Icon size={19} aria-hidden="true" />
+            <span className="truncate">{label}</span>
           </button>
         ),
       )}
@@ -1942,13 +1999,135 @@ function SchoolOverview({
     },
   ];
 
+  const adminMobileQuickActions: Array<{
+    label: string;
+    icon: LucideIcon;
+    iconBg: string;
+    iconColor: string;
+    onClick: () => void;
+  }> = [
+    { label: "Data Siswa", icon: Users, iconBg: "bg-blue-100", iconColor: "text-blue-700", onClick: () => onSelect("siswa") },
+    { label: "Data Tutor", icon: GraduationCap, iconBg: "bg-violet-100", iconColor: "text-violet-700", onClick: () => onSelect("guru") },
+    { label: "Presensi", icon: UserCheck, iconBg: "bg-emerald-100", iconColor: "text-emerald-700", onClick: () => onOpenView("presensi") },
+    { label: "Mapel & SKK", icon: Layers, iconBg: "bg-sky-100", iconColor: "text-sky-700", onClick: () => onSelect("mapel") },
+    { label: "Ujian CBT", icon: MonitorCheck, iconBg: "bg-rose-100", iconColor: "text-rose-700", onClick: () => onOpenView("cbt-bank-soal", "reguler", "Ujian Online (CBT)") },
+    { label: "Kas & SPP", icon: Wallet, iconBg: "bg-amber-100", iconColor: "text-amber-700", onClick: () => onOpenView("keuangan-spp", "pro", "Keuangan & SPP") },
+  ];
+
   return (
     <div className="space-y-6">
-      <DashboardHero
-        eyebrow="DASHBOARD SEKOLAH"
-        title={`Selamat Datang di Portal ${school}`}
-        description="Kelola operasional lembaga, warga belajar, dan aktivitas akademik dalam satu panel terpadu."
-      />
+      {/* Mobile-Banking Style Operational Card & Quick Actions (< 768px) */}
+      {summary && (
+        <div className="space-y-4 md:hidden">
+          <section
+            className={`relative overflow-hidden rounded-[26px] p-5 text-white shadow-[0_16px_38px_rgba(37,99,235,0.28)] ${
+              isDark
+                ? "bg-gradient-to-br from-indigo-700 via-blue-700 to-sky-700"
+                : "bg-gradient-to-br from-[#1d4ed8] via-[#2563eb] to-[#0ea5e9]"
+            }`}
+          >
+            <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/15 blur-2xl" />
+            <div aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-10 h-32 w-32 rounded-full bg-sky-300/20 blur-2xl" />
+            <div className="relative z-10">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-extrabold uppercase tracking-[0.16em] text-blue-100/90">
+                    OPERASIONAL LEMBAGA
+                  </p>
+                  <h2 className="mt-0.5 truncate text-lg font-black tracking-tight text-white">
+                    {school}
+                  </h2>
+                </div>
+                <span className="shrink-0 rounded-full bg-white/20 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white ring-1 ring-white/30">
+                  {activePlan.name}
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelect("siswa")}
+                  className="rounded-2xl bg-white/14 p-2.5 text-left backdrop-blur-sm ring-1 ring-white/20 transition active:scale-95"
+                >
+                  <p className="text-[10px] font-semibold text-blue-100">Siswa Aktif</p>
+                  <p className="mt-0.5 text-base font-black tabular-nums text-white">{summary.siswa}</p>
+                  <p className="truncate text-[9px] text-blue-100/85">{summary.kelas} rombel</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelect("guru")}
+                  className="rounded-2xl bg-white/14 p-2.5 text-left backdrop-blur-sm ring-1 ring-white/20 transition active:scale-95"
+                >
+                  <p className="text-[10px] font-semibold text-blue-100">Guru / Tutor</p>
+                  <p className="mt-0.5 text-base font-black tabular-nums text-white">{summary.guru}</p>
+                  <p className="truncate text-[9px] text-blue-100/85">Pengajar aktif</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelect("ppdb")}
+                  className="rounded-2xl bg-amber-400/95 p-2.5 text-left text-slate-950 shadow-sm transition active:scale-95"
+                >
+                  <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-900/75">PPDB Baru</p>
+                  <p className="mt-0.5 text-base font-black tabular-nums">{summary.ppdb}</p>
+                  <p className="truncate text-[9px] font-bold text-slate-900/80">{totalPpdb} total</p>
+                </button>
+              </div>
+
+              <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-[11px]">
+                <span className="truncate font-semibold text-blue-50">
+                  {countdown.hasExpiry ? `Aktif s.d. ${countdown.formattedDate}` : "Layanan Lembaga Aktif"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenView("presensi")}
+                  className="shrink-0 rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-blue-800 shadow-xs transition active:scale-95"
+                >
+                  Rekap Presensi
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section aria-label="Menu cepat admin sekolah">
+            <div className="mb-2 flex items-center justify-between px-0.5">
+              <h3 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? "text-slate-300" : "text-slate-500"}`}>
+                Menu Pengelolaan
+              </h3>
+              <span className={`text-[11px] font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                Akses cepat operator
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              {adminMobileQuickActions.map(({ label, icon: Icon, iconBg, iconColor, onClick }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={onClick}
+                  className={`flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition active:scale-95 ${
+                    isDark
+                      ? "border-slate-800 bg-slate-900/85 text-slate-200"
+                      : "border-slate-200/80 bg-white/95 text-slate-800 shadow-[0_4px_14px_rgba(15,23,42,0.04)]"
+                  }`}
+                >
+                  <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${iconBg} ${iconColor}`}>
+                    <Icon size={20} aria-hidden="true" />
+                  </span>
+                  <span className="text-[11px] font-bold leading-tight">{label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Desktop Hero (>= 768px, tidak diubah) */}
+      <div className="hidden md:block">
+        <DashboardHero
+          eyebrow="DASHBOARD SEKOLAH"
+          title={`Selamat Datang di Portal ${school}`}
+          description="Kelola operasional lembaga, warga belajar, dan aktivitas akademik dalam satu panel terpadu."
+        />
+      </div>
 
       {error ? (
         <div role="alert" className="glass-panel rounded-2xl p-6 text-sm">
@@ -1961,7 +2140,7 @@ function SchoolOverview({
         <CardGridSkeleton count={4} columns={4} />
       ) : (
         <>
-          <div className="page-stagger grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="page-stagger hidden grid-cols-1 gap-5 sm:grid-cols-2 md:grid lg:grid-cols-4">
             {kpiCards.map((card) => {
               const Icon = card.icon;
               return (

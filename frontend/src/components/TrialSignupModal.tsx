@@ -16,6 +16,12 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { describeFetchError, fetchWithTimeout } from "./fetchWithTimeout";
+import {
+  EMPTY_REGION_SELECTION,
+  formatRegionSummary,
+  RegionCascadeSelect,
+  type RegionSelection,
+} from "./RegionCascadeSelect";
 import { getPlanBySlug, type PlanSlug } from "./subscriptionPlans";
 import { formatEndDateId, previewTrialEndDate, TRIAL_DURATION_DAYS } from "./trialDates";
 
@@ -90,12 +96,12 @@ export function TrialSignupModal({
   const [form, setForm] = useState({
     namaSekolah: "",
     npsn: "",
-    wilayah: "",
     namaKontak: "",
     emailKontak: "",
     teleponKontak: "",
     password: "",
   });
+  const [region, setRegion] = useState<RegionSelection>(EMPTY_REGION_SELECTION);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [trialResult, setTrialResult] = useState<TrialActivationResult | null>(null);
@@ -163,7 +169,13 @@ export function TrialSignupModal({
         body: JSON.stringify({
           namaSekolah: form.namaSekolah,
           npsn: form.npsn.trim().toUpperCase(),
-          wilayah: form.wilayah,
+          wilayah: formatRegionSummary(region),
+          provinceId: region.provinceId || null,
+          provinceName: region.provinceName || null,
+          regencyId: region.regencyId || null,
+          regencyName: region.regencyName || null,
+          districtId: region.districtId || null,
+          districtName: region.districtName || null,
           namaKontak: form.namaKontak,
           emailKontak: form.emailKontak,
           teleponKontak: form.teleponKontak,
@@ -186,12 +198,12 @@ export function TrialSignupModal({
       setForm({
         namaSekolah: "",
         npsn: "",
-        wilayah: "",
         namaKontak: "",
         emailKontak: "",
         teleponKontak: "",
         password: "",
       });
+      setRegion(EMPTY_REGION_SELECTION);
     } catch (failure) {
       setError(describeFetchError(failure, `Aktivasi uji coba gratis ${TRIAL_DURATION_DAYS} hari belum dapat diproses.`));
     } finally {
@@ -444,16 +456,16 @@ export function TrialSignupModal({
                   />
                 </label>
 
-                <label className="block text-xs font-semibold text-slate-700">
-                  Wilayah (opsional)
-                  <input
-                    className={compactInputClass}
-                    maxLength={200}
-                    placeholder="Contoh: Kabupaten Bandung"
-                    value={form.wilayah}
-                    onChange={(e) => setForm((prev) => ({ ...prev, wilayah: e.target.value }))}
+                <div className="sm:col-span-2">
+                  <RegionCascadeSelect
+                    value={region}
+                    onChange={setRegion}
+                    disabled={busy}
+                    compact
+                    labelClassName="block text-xs font-semibold text-slate-700"
+                    selectClassName={compactInputClass}
                   />
-                </label>
+                </div>
 
                 <label className="block text-xs font-semibold text-slate-700">
                   Nama penanggung jawab

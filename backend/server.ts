@@ -30,6 +30,7 @@ import { Prisma } from "@prisma/client";
 import {
   deleteSchoolTenantCompletely,
   internalProvisionRoutes,
+  tenantSubscriptionStatusKey,
 } from "./internal-provision.js";
 import { internalAuditLogsRoutes } from "./internal-audit-logs.js";
 import { forwardRegistrationToMaster } from "./master-admin-registration.js";
@@ -71,6 +72,7 @@ import { moduleBankRoutes } from "./module-bank-routes.js";
 import { moduleResourcePreviewHandler, pdfPreviewProxyHandler } from "./pdf-preview-proxy.js";
 import { schoolNotificationRoutes } from "./school-notifications-routes.js";
 import { masterBillingProxyRoutes } from "./master-billing-sync.js";
+import { wilayahProxyRoutes } from "./wilayah-proxy.js";
 import { cloneMasterContentToSchool } from "./master-content-shared.js";
 import { resolveTeacherScope, type SchoolSessionInfo } from "./school-modules-shared.js";
 import { createLoginFailureLimiter, createPpdbSubmissionLimiter, resolveSafeClientIp } from "./rate-limit.js";
@@ -238,6 +240,8 @@ app.use("/api", async (req, res, next) => {
     path === "/auth/me" ||
     path === "/public" ||
     path.startsWith("/public/") ||
+    path === "/wilayah" ||
+    path.startsWith("/wilayah/") ||
     path === "/pendaftaran-sekolah" ||
     path.startsWith("/pendaftaran-sekolah/") ||
     path === "/internal" ||
@@ -497,6 +501,7 @@ async function handlePublicSchoolLookup(req: express.Request, res: express.Respo
 
 app.get("/api/public/sekolah", (req, res) => handlePublicSchoolLookup(req, res));
 app.get("/api/public/sekolah/:slug", (req, res) => handlePublicSchoolLookup(req, res, req.params.slug));
+app.use("/api/wilayah", wilayahProxyRoutes());
 
 const limitProductionTrial = registrationRateLimit(loginPool, limitSecret, !!process.env.VERCEL && process.env.VERCEL_ENV === "preview", "registration");
 
@@ -530,7 +535,25 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
   if ("error" in parsed) {
     return res.status(400).json({ error: parsed.error, code: "TRIAL_SIGNUP_INVALID" });
   }
-  const { namaSekolah, slug: requestedSlug, autoSlug, npsn, wilayah, namaKontak, emailKontak, teleponKontak, password, planSlug, paketLabel } = parsed.data;
+  const {
+    namaSekolah,
+    slug: requestedSlug,
+    autoSlug,
+    npsn,
+    wilayah,
+    provinceId,
+    provinceName,
+    regencyId,
+    regencyName,
+    districtId,
+    districtName,
+    namaKontak,
+    emailKontak,
+    teleponKontak,
+    password,
+    planSlug,
+    paketLabel,
+  } = parsed.data;
 
   const isPrismaUniqueError = (error: unknown): boolean =>
     (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") ||
@@ -608,7 +631,13 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
               nama: namaSekolah,
               slug: candidateSlug,
               npsn,
-              kabupatenKota: wilayah,
+              kabupatenKota: regencyName || wilayah,
+              provinceId,
+              provinceName,
+              regencyId,
+              regencyName,
+              districtId,
+              districtName,
               status: "ACTIVE",
               plan: planSlug,
               themeKey: globalTheme,
@@ -674,6 +703,12 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
           namaSekolah,
           npsn,
           wilayah,
+          provinceId,
+          provinceName,
+          regencyId,
+          regencyName,
+          districtId,
+          districtName,
           namaKontak,
           emailKontak,
           teleponKontak,
@@ -696,6 +731,12 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
           namaSekolah,
           npsn,
           wilayah,
+          provinceId,
+          provinceName,
+          regencyId,
+          regencyName,
+          districtId,
+          districtName,
           namaKontak,
           emailKontak,
           teleponKontak,
@@ -1291,18 +1332,29 @@ app.post("/api/auth/sekolah/login", async (req, res) => {
 async function buildSchoolProfilePayload(req: express.Request) {
   const session = await getSession(req, "ADMIN");
   if (!session || !session.akun.sekolahId) return null;
-  const school = await prisma.sekolah.findUnique({
-    where: { id: session.akun.sekolahId },
-    select: { nama: true, slug: true, plan: true, themeKey: true, expiresAt: true },
-  });
+  const [school, subStatusSetting] = await Promise.all([
+    prisma.sekolah.findUnique({
+      where: { id: session.akun.sekolahId },
+      select: { id: true, nama: true, slug: true, plan: true, status: true, themeKey: true, expiresAt: true },
+    }),
+    prisma.platformSetting
+      .findUnique({
+        where: { key: tenantSubscriptionStatusKey(session.akun.sekolahId) },
+        select: { value: true },
+      })
+      .catch(() => null),
+  ]);
   if (!school) return null;
   const themeKey = await getGlobalTheme(prisma, school.themeKey);
+  const storedSubStatus = (subStatusSetting?.value ?? "").trim().toUpperCase();
+  const effectiveStatus = school.status === "ACTIVE" && storedSubStatus === "TRIAL" ? "TRIAL" : school.status;
   return {
     nama: session.akun.nama,
     email: session.akun.email ?? null,
     isDeveloper: isDeveloperAccount(session.akun.email),
     sekolah: school.nama,
     slug: school.slug,
+    status: effectiveStatus,
     plan: normalizeTenantPlan(school.plan),
     rawPlan: school.plan ?? null,
     themeKey,
@@ -5356,14 +5408,31 @@ app.get("/api/master/sekolah", async (req, res) => {
         throw err;
       }
     }
+    const pageRows = schools.slice(0, pageSize);
+    const subStatusSettings = pageRows.length
+      ? await prisma.platformSetting
+          .findMany({
+            where: { key: { in: pageRows.map((s) => tenantSubscriptionStatusKey(s.id)) } },
+            select: { key: true, value: true },
+          })
+          .catch(() => [])
+      : [];
+    const subStatusByKey = new Map(
+      subStatusSettings.map((item) => [item.key, item.value.trim().toUpperCase()]),
+    );
     return res.json({
-      sekolah: schools.slice(0, pageSize).map((school) => ({
-        ...school,
-        plan: normalizeTenantPlan(school.plan),
-        expiresAt: school.expiresAt ? school.expiresAt.toISOString() : null,
-        kabupatenKota: school.kabupatenKota ?? null,
-        izinVervalDinas: school.izinVervalDinas ?? true,
-      })),
+      sekolah: pageRows.map((school) => {
+        const storedSubStatus = subStatusByKey.get(tenantSubscriptionStatusKey(school.id));
+        const effectiveStatus = school.status === "ACTIVE" && storedSubStatus === "TRIAL" ? "TRIAL" : school.status;
+        return {
+          ...school,
+          status: effectiveStatus,
+          plan: normalizeTenantPlan(school.plan),
+          expiresAt: school.expiresAt ? school.expiresAt.toISOString() : null,
+          kabupatenKota: school.kabupatenKota ?? null,
+          izinVervalDinas: school.izinVervalDinas ?? true,
+        };
+      }),
       page,
       hasNext: schools.length > pageSize,
     });

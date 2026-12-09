@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "crypto";
 import express, { Router } from "express";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { generateTemporaryPassword, hashPassword } from "./password.js";
-import { parseRegistration } from "./school-registration.js";
+import { parseRegistration, parseStructuredRegion } from "./school-registration.js";
 import { toCleanPlanCode } from "./lms-plan-sync.js";
 import type { TenantPlan } from "./plan-utils.js";
 import { getGlobalTheme, isGlobalThemeKey, type GlobalThemeKey } from "./global-theme.js";
@@ -21,6 +21,13 @@ type Provision = {
   plan: string;
   expiresAt: Date;
   isiKontenSiapPakai?: boolean;
+  kabupatenKota?: string | null;
+  provinceId?: string | null;
+  provinceName?: string | null;
+  regencyId?: string | null;
+  regencyName?: string | null;
+  districtId?: string | null;
+  districtName?: string | null;
 };
 type ProvisionResult =
   | string
@@ -77,6 +84,12 @@ export type InternalTenantRecord = {
   adminEmail: string | null;
   adminPhone: string | null;
   kabupatenKota: string | null;
+  provinceId?: string | null;
+  provinceName?: string | null;
+  regencyId?: string | null;
+  regencyName?: string | null;
+  districtId?: string | null;
+  districtName?: string | null;
   totalSiswa: number;
   totalGuru: number;
   createdAt: string;
@@ -155,6 +168,10 @@ function provisionInput(body: unknown): Provision | null {
   const plan = rawPlan.trim();
   if (!/^[a-z0-9]{1,63}$/.test(subdomain) || subdomain === "www" || !plan || plan.length > 100) return null;
   const isiKontenSiapPakai = input.isiKontenSiapPakai === true || input.seedMasterContent === true;
+  const structuredRegion = parseStructuredRegion(input);
+  if (!structuredRegion) return null;
+  const rawRegion = typeof input.region === "string" ? input.region.trim() : typeof input.wilayah === "string" ? input.wilayah.trim() : "";
+  const kabupatenKota = structuredRegion.regencyName || (rawRegion ? rawRegion.slice(0, 120) : null);
   return {
     institutionName: parsed.namaSekolah,
     npsn: parsed.npsn,
@@ -165,6 +182,8 @@ function provisionInput(body: unknown): Provision | null {
     plan,
     expiresAt,
     isiKontenSiapPakai,
+    kabupatenKota,
+    ...structuredRegion,
   };
 }
 
@@ -305,7 +324,18 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
               const cleanPlan = toCleanPlanCode(data.plan) ?? data.plan;
               await tx.sekolah.update({
                 where: { id: existingByNpsn.id },
-                data: { status: "ACTIVE", expiresAt: data.expiresAt, plan: cleanPlan },
+                data: {
+                  status: "ACTIVE",
+                  expiresAt: data.expiresAt,
+                  plan: cleanPlan,
+                  ...(data.kabupatenKota ? { kabupatenKota: data.kabupatenKota } : {}),
+                  ...(data.provinceId ? { provinceId: data.provinceId } : {}),
+                  ...(data.provinceName ? { provinceName: data.provinceName } : {}),
+                  ...(data.regencyId ? { regencyId: data.regencyId } : {}),
+                  ...(data.regencyName ? { regencyName: data.regencyName } : {}),
+                  ...(data.districtId ? { districtId: data.districtId } : {}),
+                  ...(data.districtName ? { districtName: data.districtName } : {}),
+                },
               });
               return { tenantId: existingByNpsn.id, subdomain: existingByNpsn.slug, idempotent: true };
             }
@@ -332,6 +362,13 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
               plan: cleanPlan,
               adminPhone: data.adminPhone,
               themeKey: globalTheme,
+              ...(data.kabupatenKota ? { kabupatenKota: data.kabupatenKota } : {}),
+              ...(data.provinceId ? { provinceId: data.provinceId } : {}),
+              ...(data.provinceName ? { provinceName: data.provinceName } : {}),
+              ...(data.regencyId ? { regencyId: data.regencyId } : {}),
+              ...(data.regencyName ? { regencyName: data.regencyName } : {}),
+              ...(data.districtId ? { districtId: data.districtId } : {}),
+              ...(data.districtName ? { districtName: data.districtName } : {}),
             },
           });
           await tx.akun.create({
@@ -560,6 +597,12 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
           themeKey: true,
           adminPhone: true,
           kabupatenKota: true,
+          provinceId: true,
+          provinceName: true,
+          regencyId: true,
+          regencyName: true,
+          districtId: true,
+          districtName: true,
           createdAt: true,
           akun: {
             where: { peran: "ADMIN" },
@@ -589,6 +632,12 @@ export function prismaInternalStore(prisma: PrismaClient): InternalStore {
         adminEmail: school.akun[0]?.email ?? null,
         adminPhone: school.adminPhone ?? null,
         kabupatenKota: school.kabupatenKota ?? null,
+        provinceId: school.provinceId ?? null,
+        provinceName: school.provinceName ?? null,
+        regencyId: school.regencyId ?? null,
+        regencyName: school.regencyName ?? null,
+        districtId: school.districtId ?? null,
+        districtName: school.districtName ?? null,
         totalSiswa: school._count.siswa,
         totalGuru: school._count.guru,
         createdAt: school.createdAt.toISOString(),
@@ -787,6 +836,17 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
     return "pkbm.siput.id";
   }
 
+  function normalizeIncomingSubStatus(rawStatus: unknown): "ACTIVE" | "TRIAL" | "SUSPENDED" | "EXPIRED" | null {
+    const raw = typeof rawStatus === "string" ? rawStatus.trim().toUpperCase() : "";
+    if (raw === "ACTIVE" || raw === "TRIAL" || raw === "SUSPENDED" || raw === "EXPIRED") {
+      return raw;
+    }
+    if (raw === "INACTIVE" || raw === "PENDING") {
+      return "SUSPENDED";
+    }
+    return null;
+  }
+
   async function handlePlanUpdate(req: express.Request, res: express.Response, paramNpsn?: string) {
     if (!store.updatePlan) {
       return res.status(503).json({ error: "Pembaruan paket belum tersedia." });
@@ -801,11 +861,7 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
         return res.status(404).json({ error: "Tenant tidak ditemukan di LMS." });
       }
       // Jika payload webhook juga menyertakan status (mis. TRIAL/ACTIVE/SUSPENDED) atau expiresAt, ikut perbarui sekaligus!
-      const rawStatus = typeof req.body?.status === "string" ? req.body.status.trim().toUpperCase() : "";
-      const normalizedRawStatus: "ACTIVE" | "TRIAL" | "SUSPENDED" | "EXPIRED" | null =
-        rawStatus === "ACTIVE" || rawStatus === "TRIAL" || rawStatus === "SUSPENDED" || rawStatus === "EXPIRED"
-          ? rawStatus
-          : null;
+      const normalizedRawStatus = normalizeIncomingSubStatus(req.body?.status);
       const parsedExpires = req.body?.expiresAt ? dateValue(req.body.expiresAt) : null;
       if (normalizedRawStatus) {
         const dbStatus: Status =
@@ -859,13 +915,7 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
       (typeof body.slug === "string" ? extractSubdomainSlug(body.slug) : null) ??
       (typeof body.subdomain === "string" ? extractSubdomainSlug(body.subdomain) : null);
 
-    const rawStatus = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
-    const normalizedRawStatus: "ACTIVE" | "TRIAL" | "SUSPENDED" | "EXPIRED" | null =
-      rawStatus === "ACTIVE" || rawStatus === "TRIAL" || rawStatus === "SUSPENDED" || rawStatus === "EXPIRED"
-        ? rawStatus
-        : rawStatus === "INACTIVE" || rawStatus === "PENDING"
-          ? "SUSPENDED"
-          : null;
+    const normalizedRawStatus = normalizeIncomingSubStatus(body.status);
     const expiresAt = body.expiresAt ? dateValue(body.expiresAt) : null;
     const dbStatus: Status | null =
       normalizedRawStatus === "ACTIVE" || normalizedRawStatus === "TRIAL"
@@ -879,7 +929,7 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
       !dbStatus ||
       !normalizedRawStatus ||
       (body.expiresAt !== undefined && body.expiresAt !== null && body.expiresAt !== "" && !expiresAt) ||
-      (dbStatus === "ACTIVE" && expiresAt !== null && expiresAt <= new Date())
+      (normalizedRawStatus === "ACTIVE" && expiresAt !== null && expiresAt <= new Date())
     ) {
       return res.status(400).json({ error: "NPSN/slug, status, atau expiresAt UTC tidak valid." });
     }
@@ -1094,6 +1144,15 @@ export function internalProvisionRouter(store: InternalStore, settings: { secret
       const tenantId = typeof rawResult === "string" ? rawResult : rawResult.tenantId;
       const resolvedSubdomain = typeof rawResult === "string" ? data.subdomain : rawResult.subdomain;
       const idempotent = typeof rawResult !== "string" && rawResult.idempotent === true;
+
+      const requestedSubStatus = normalizeIncomingSubStatus(req.body?.status);
+      if (requestedSubStatus === "TRIAL") {
+        await store.updateStatus(data.npsn, "ACTIVE", data.expiresAt, "TRIAL", {
+          sekolahId: tenantId,
+          npsn: data.npsn,
+          slug: resolvedSubdomain,
+        });
+      }
 
       let seedSummary = null;
       if (!idempotent && data.isiKontenSiapPakai && store.seedMasterContent) {

@@ -1,5 +1,11 @@
 import { isValidPasswordLength } from "./password.js";
-import { parseRegistrationPlan, type RegistrationPlan } from "./school-registration.js";
+import {
+  formatStructuredRegionLabel,
+  parseRegistrationPlan,
+  parseStructuredRegion,
+  type RegistrationPlan,
+  type StructuredRegion,
+} from "./school-registration.js";
 
 export const TRIAL_DURATION_DAYS = 7;
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -158,7 +164,7 @@ export function formatIndonesianDateTime(value: Date | string | null | undefined
   });
 }
 
-export type ParsedTrialSignup = {
+export type ParsedTrialSignup = StructuredRegion & {
   namaSekolah: string;
   slug: string;
   autoSlug: boolean;
@@ -306,7 +312,12 @@ export function parseTrialSignup(
   const rawSlug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
   const autoSlug = rawSlug.length === 0;
   const rawNpsn = typeof body.npsn === "string" ? body.npsn.trim().toUpperCase() : "";
-  const wilayah = typeof body.wilayah === "string" ? body.wilayah.trim() : "";
+  const structuredRegion = parseStructuredRegion(body);
+  if (!structuredRegion) {
+    return { ok: false, error: "Data wilayah (provinsi, kabupaten/kota, kecamatan) tidak valid." };
+  }
+  const rawWilayah = typeof body.wilayah === "string" ? body.wilayah.trim() : "";
+  const wilayah = rawWilayah || formatStructuredRegionLabel(structuredRegion) || "";
   const namaKontak = typeof body.namaKontak === "string" ? body.namaKontak.trim() : "";
   const emailKontak = typeof body.emailKontak === "string" ? body.emailKontak.trim().toLowerCase() : "";
   const teleponKontak = typeof body.teleponKontak === "string" ? body.teleponKontak.trim() : "";
@@ -363,6 +374,7 @@ export function parseTrialSignup(
       autoSlug,
       npsn: rawNpsn,
       wilayah: wilayah || null,
+      ...structuredRegion,
       namaKontak,
       emailKontak,
       teleponKontak,

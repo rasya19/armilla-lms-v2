@@ -202,6 +202,12 @@ model PendaftaranSekolah {
   namaSekolah     String
   npsn            String?
   wilayah         String?
+  provinceId      String?
+  provinceName    String?
+  regencyId       String?
+  regencyName     String?
+  districtId      String?
+  districtName    String?
   namaKontak      String
   emailKontak     String
   teleponKontak   String
@@ -230,6 +236,12 @@ model Sekolah {
   themeKey           String                @default("ocean")
   adminPhone         String?
   kabupatenKota         String?
+  provinceId            String?
+  provinceName          String?
+  regencyId             String?
+  regencyName           String?
+  districtId            String?
+  districtName          String?
   izinVervalDinas       Boolean               @default(true)
   penerimaBosp          Boolean               @default(true)
   tanggalCutOffDapodik  DateTime?             @db.Date

@@ -378,7 +378,7 @@ test("status webhook supports TRIAL, slug targets, and combined plan + status up
   const app = express().use(
     internalProvisionRouter(
       {
-        provision: async () => "unused",
+        provision: async (data) => ({ tenantId: "provisioned-1", subdomain: data.subdomain }),
         async updateStatus(npsn, dbStatus, _expiresAt, rawSubscriptionStatus, target) {
           statusCalls.push({
             npsn,
@@ -444,12 +444,42 @@ test("status webhook supports TRIAL, slug targets, and combined plan + status up
     });
     assert.equal(planWithStatusRes.status, 200);
 
-    assert.equal(statusCalls.length, 3);
+    // 4) Switching an EXPIRED tenant to TRIAL with an old past expiresAt still succeeds cleanly
+    const expiredToTrialRes = await fetch(`${base}/tenants/P9996315/status`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "TRIAL", expiresAt: "2000-01-01T00:00:00Z" }),
+    });
+    assert.equal(expiredToTrialRes.status, 200);
+
+    // 5) INACTIVE status on /tenants/:npsn/plan normalizes to SUSPENDED
+    const inactivePlanRes = await fetch(`${base}/tenants/P9996315/plan`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ plan: "Basic", status: "INACTIVE" }),
+    });
+    assert.equal(inactivePlanRes.status, 200);
+
+    // 6) POST /provision with status: "TRIAL" triggers TRIAL subscription sync immediately
+    const provisionTrialRes = await fetch(`${base}/provision`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...valid, status: "TRIAL" }),
+    });
+    assert.equal(provisionTrialRes.status, 201);
+
+    assert.equal(statusCalls.length, 6);
     assert.equal(statusCalls[0].rawSubStatus, "TRIAL");
     assert.equal(statusCalls[0].dbStatus, "ACTIVE");
     assert.equal(statusCalls[1].slug, "bangkit-mandiri");
     assert.equal(statusCalls[2].rawSubStatus, "ACTIVE");
-    assert.equal(planCalls.length, 2);
+    assert.equal(statusCalls[3].rawSubStatus, "TRIAL");
+    assert.equal(statusCalls[3].dbStatus, "ACTIVE");
+    assert.equal(statusCalls[4].rawSubStatus, "SUSPENDED");
+    assert.equal(statusCalls[4].dbStatus, "SUSPENDED");
+    assert.equal(statusCalls[5].rawSubStatus, "TRIAL");
+    assert.equal(statusCalls[5].dbStatus, "ACTIVE");
+    assert.equal(planCalls.length, 3);
   } finally {
     server.close();
     await once(server, "close");
@@ -464,10 +494,12 @@ test("provisioning is atomic and database constraints reject duplicates", { skip
   const data = { ...valid, institutionName: id, npsn, subdomain: `test-${id}`, adminEmail: `${id}@example.invalid`, expiresAt: new Date(future) };
   const store = prismaInternalStore(prisma);
   try {
-    const tenantId = await store.provision(data, "hash");
-    const school = await prisma.sekolah.findUniqueOrThrow({ where: { id: tenantId }, include: { akun: true } });
+    const provisionResult = await store.provision(data, "hash");
+    const tenantId = typeof provisionResult === "string" ? provisionResult : provisionResult.tenantId;
+    const school = await prisma.sekolah.findUniqueOrThrow({ where: { id: tenantId } });
+    const adminCount = await prisma.akun.count({ where: { sekolahId: tenantId } });
     assert.equal(school.status, "ACTIVE");
-    assert.equal(school.akun.length, 1);
+    assert.equal(adminCount, 1);
     await assert.rejects(() => store.provision({ ...data, subdomain: `other-${id}` }, "hash"), /NPSN/);
     await assert.rejects(() => store.provision({ ...data, npsn: "K0000000" }, "hash"), /Subdomain/);
     assert.equal(await store.updateStatus(npsn, "SUSPENDED", new Date(future)), true);

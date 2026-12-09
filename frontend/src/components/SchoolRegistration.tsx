@@ -5,6 +5,12 @@ import { BrandLogo } from "./BrandLogo";
 import { getPlanBySlug, resolvePlanSlug, SUBSCRIPTION_PLANS, type PlanSlug } from "./subscriptionPlans";
 import { describeFetchError, fetchWithTimeout } from "./fetchWithTimeout";
 import { TrialSignupModal } from "./TrialSignupModal";
+import {
+  EMPTY_REGION_SELECTION,
+  formatRegionSummary,
+  RegionCascadeSelect,
+  type RegionSelection,
+} from "./RegionCascadeSelect";
 
 const inputClass = "mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-[#142137]";
 
@@ -19,11 +25,11 @@ export function SchoolRegistration() {
   const [form, setForm] = useState({
     namaSekolah: "",
     npsn: "",
-    wilayah: "",
     namaKontak: "",
     emailKontak: "",
     teleponKontak: "",
   });
+  const [region, setRegion] = useState<RegionSelection>(EMPTY_REGION_SELECTION);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -65,7 +71,13 @@ export function SchoolRegistration() {
         body: JSON.stringify({
           namaSekolah: form.namaSekolah,
           npsn: form.npsn,
-          wilayah: form.wilayah,
+          wilayah: formatRegionSummary(region),
+          provinceId: region.provinceId || null,
+          provinceName: region.provinceName || null,
+          regencyId: region.regencyId || null,
+          regencyName: region.regencyName || null,
+          districtId: region.districtId || null,
+          districtName: region.districtName || null,
           namaKontak: form.namaKontak,
           emailKontak: form.emailKontak,
           teleponKontak: form.teleponKontak,
@@ -89,11 +101,11 @@ export function SchoolRegistration() {
       setForm({
         namaSekolah: "",
         npsn: "",
-        wilayah: "",
         namaKontak: "",
         emailKontak: "",
         teleponKontak: "",
       });
+      setRegion(EMPTY_REGION_SELECTION);
     } catch (failure) {
       setError(describeFetchError(failure, "Pendaftaran belum dapat disimpan."));
     } finally {
@@ -221,16 +233,12 @@ export function SchoolRegistration() {
               </span>
             </label>
 
-            <label className="block text-sm font-semibold">
-              Wilayah (opsional)
-              <input
-                className={inputClass}
-                maxLength={200}
-                placeholder="Contoh: Kabupaten Bandung"
-                value={form.wilayah}
-                onChange={(e) => setForm({ ...form, wilayah: e.target.value })}
-              />
-            </label>
+            <RegionCascadeSelect
+              value={region}
+              onChange={setRegion}
+              disabled={busy}
+              selectClassName={inputClass}
+            />
 
             <label className="block text-sm font-semibold">
               Nama penanggung jawab

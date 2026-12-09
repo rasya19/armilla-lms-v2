@@ -65,6 +65,12 @@ export type PendaftaranSekolahCreateArgs = {
     namaSekolah: string;
     npsn: string;
     wilayah?: string | null;
+    provinceId?: string | null;
+    provinceName?: string | null;
+    regencyId?: string | null;
+    regencyName?: string | null;
+    districtId?: string | null;
+    districtName?: string | null;
     namaKontak: string;
     emailKontak: string;
     teleponKontak: string;
@@ -79,10 +85,51 @@ export async function saveRegistrationRecord(
   registrationId: string,
   data: Registration,
 ): Promise<void> {
-  const { nominalTahunan, paket, wilayah, namaSekolah, npsn, namaKontak, emailKontak, teleponKontak } = data;
+  const {
+    nominalTahunan,
+    paket,
+    wilayah,
+    provinceId,
+    provinceName,
+    regencyId,
+    regencyName,
+    districtId,
+    districtName,
+    namaSekolah,
+    npsn,
+    namaKontak,
+    emailKontak,
+    teleponKontak,
+  } = data;
   const baseRequired = { id: registrationId, namaSekolah, npsn, namaKontak, emailKontak, teleponKontak };
+  const structuredRegionFields = {
+    ...(provinceId ? { provinceId } : {}),
+    ...(provinceName ? { provinceName } : {}),
+    ...(regencyId ? { regencyId } : {}),
+    ...(regencyName ? { regencyName } : {}),
+    ...(districtId ? { districtId } : {}),
+    ...(districtName ? { districtName } : {}),
+  };
+  const hasStructuredRegion = Object.keys(structuredRegionFields).length > 0;
   const paketNote = formatPaketNote(paket, nominalTahunan);
   const wilayahNote = wilayah ? `Wilayah: ${wilayah}` : null;
+
+  if (hasStructuredRegion) {
+    try {
+      await pendaftaranSekolah.create({
+        data: {
+          ...baseRequired,
+          wilayah,
+          ...structuredRegionFields,
+          ...(paket ? { paket } : {}),
+        },
+        select: { id: true },
+      });
+      return;
+    } catch (error) {
+      if (!isMissingColumnError(error)) throw error;
+    }
+  }
 
   try {
     await pendaftaranSekolah.create({

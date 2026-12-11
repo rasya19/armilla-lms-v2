@@ -7,6 +7,152 @@ const PAKET_A_ONLY_REGEX = /\b(ipas|ilmu pengetahuan alam dan sosial)\b/i;
 const PAKET_B_TERPADU_IPA_REGEX = /^ipa(?:\s*\(|$)|\bilmu pengetahuan alam\b/i;
 const PAKET_B_TERPADU_IPS_REGEX = /^ips(?:\s*\(|$)|\bilmu pengetahuan sosial\b/i;
 
+function normalizeSubjectKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const CANONICAL_SUBJECT_GROUPS: Array<{ canonical: string; aliases: string[] }> = [
+  {
+    canonical: "Pendidikan Agama dan Budi Pekerti",
+    aliases: [
+      "pendidikan agama",
+      "pendidikan agama islam",
+      "pendidikan agama islam pai",
+      "pai",
+      "pabp",
+      "agama",
+      "agama islam",
+    ],
+  },
+  {
+    canonical: "Pendidikan Pancasila",
+    aliases: [
+      "ppkn",
+      "pkn",
+      "pendidikan pancasila ppkn",
+      "pendidikan pancasila dan kewarganegaraan",
+      "pendidikan kewarganegaraan",
+    ],
+  },
+  {
+    canonical: "Bahasa Indonesia",
+    aliases: ["b indonesia", "bindo", "b indo", "bahasa indo"],
+  },
+  {
+    canonical: "Matematika",
+    aliases: ["mtk", "mat", "matematika umum"],
+  },
+  {
+    canonical: "Bahasa Inggris",
+    aliases: ["b inggris", "bing", "b ing", "english"],
+  },
+  {
+    canonical: "Ilmu Pengetahuan Alam (IPA)",
+    aliases: ["ipa", "ilmu pengetahuan alam"],
+  },
+  {
+    canonical: "Ilmu Pengetahuan Sosial (IPS)",
+    aliases: ["ips", "ilmu pengetahuan sosial"],
+  },
+  {
+    canonical: "Ilmu Pengetahuan Alam dan Sosial (IPAS)",
+    aliases: ["ipas", "ilmu pengetahuan alam dan sosial"],
+  },
+  {
+    canonical: "Seni dan Budaya",
+    aliases: ["seni budaya", "sbdp", "seni rupa", "seni musik", "seni"],
+  },
+  {
+    canonical: "Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)",
+    aliases: ["pjok", "penjaskes", "penjas", "olahraga", "pendidikan jasmani olahraga dan kesehatan"],
+  },
+  {
+    canonical: "Sejarah",
+    aliases: ["sejarah indonesia"],
+  },
+  {
+    canonical: "Informatika",
+    aliases: [
+      "tik",
+      "informatika tik",
+      "teknologi informasi dan komunikasi",
+      "teknologi informasi dan komunikasi tik",
+    ],
+  },
+  {
+    canonical: "Pemberdayaan",
+    aliases: ["program pemberdayaan", "pemberdayaan masyarakat"],
+  },
+  {
+    canonical: "Keterampilan",
+    aliases: [
+      "prakarya",
+      "prakarya dan kewirausahaan",
+      "prakarya kewirausahaan",
+      "keterampilan vokasi",
+      "keterampilan fungsional",
+    ],
+  },
+];
+
+const CANONICAL_BY_KEY = new Map<string, string>();
+for (const group of CANONICAL_SUBJECT_GROUPS) {
+  const canonicalKey = normalizeSubjectKey(group.canonical);
+  CANONICAL_BY_KEY.set(canonicalKey, group.canonical);
+  for (const alias of group.aliases) {
+    CANONICAL_BY_KEY.set(normalizeSubjectKey(alias), group.canonical);
+  }
+}
+
+export function getCanonicalSubjectName(mapelNama: string): string {
+  const key = normalizeSubjectKey(mapelNama);
+  return CANONICAL_BY_KEY.get(key) ?? mapelNama.trim();
+}
+
+export function getCanonicalSubjectKey(mapelNama: string): string {
+  return normalizeSubjectKey(getCanonicalSubjectName(mapelNama));
+}
+
+export function deduplicateCanonicalItems<T>(
+  items: T[],
+  getMapelNama: (item: T) => string,
+  scoreItem?: (item: T) => number,
+): T[] {
+  const winnerByKey = new Map<string, { item: T; score: number; isExactCanonical: boolean; order: number }>();
+
+  items.forEach((item, index) => {
+    const rawName = getMapelNama(item).trim();
+    const canonicalName = getCanonicalSubjectName(rawName);
+    const key = normalizeSubjectKey(canonicalName);
+    if (!key) return;
+
+    const score = scoreItem ? scoreItem(item) : 0;
+    const isExactCanonical = normalizeSubjectKey(rawName) === key;
+    const existing = winnerByKey.get(key);
+
+    if (!existing) {
+      winnerByKey.set(key, { item, score, isExactCanonical, order: index });
+      return;
+    }
+
+    const shouldReplace =
+      score > existing.score ||
+      (score === existing.score && isExactCanonical && !existing.isExactCanonical);
+
+    if (shouldReplace) {
+      winnerByKey.set(key, { item, score, isExactCanonical, order: existing.order });
+    }
+  });
+
+  return Array.from(winnerByKey.values())
+    .sort((a, b) => a.order - b.order)
+    .map((entry) => entry.item);
+}
+
 export function detectKesetaraanProgram(kelasName: string, jenjang?: string | null): KesetaraanProgram {
   const combined = `${kelasName} ${jenjang ?? ""}`.toLowerCase();
   if (/\bpaket\s*a\b/.test(combined)) return "PAKET_A";
@@ -64,15 +210,17 @@ export function isSubjectAllowedForProgram(
 
   if (program === "PAKET_C") {
     if (PAKET_A_ONLY_REGEX.test(name)) return false;
+    // Pada Paket C, IPA & IPS terpadu (mapel Paket B) tidak ditampilkan karena sudah terpecah:
+    // - Paket C IPA -> Fisika, Kimia, Biologi
+    // - Paket C IPS -> Geografi, Ekonomi, Sosiologi, Sejarah
+    if (PAKET_B_TERPADU_IPA_REGEX.test(name)) return false;
+    if (PAKET_B_TERPADU_IPS_REGEX.test(name) && !/sejarah/i.test(name)) return false;
     if (paketCTrack === "IPA") {
-      // Hide IPS-only subjects when Paket C is IPA
       if (IPS_SPECIALIST_REGEX.test(name)) return false;
-      if (PAKET_B_TERPADU_IPS_REGEX.test(name) && !/sejarah/i.test(name)) return false;
       return true;
     }
     // paketCTrack === "IPS": Hide IPA-only subjects when Paket C is IPS
     if (IPA_SPECIALIST_REGEX.test(name)) return false;
-    if (PAKET_B_TERPADU_IPA_REGEX.test(name)) return false;
     return true;
   }
 
@@ -85,12 +233,25 @@ export function filterItemsByKesetaraanTrack<T>(
   kelasName: string,
   paketCTrack: PaketCTrack,
   jenjang?: string | null,
+  options?: {
+    scoreItem?: (item: T) => number;
+    deduplicate?: boolean;
+  },
 ): T[] {
+  const shouldDeduplicate = options?.deduplicate !== false;
   const program = detectKesetaraanProgram(kelasName, jenjang);
-  if (program === "UNKNOWN") return items;
-  const filtered = items.filter((item) => isSubjectAllowedForProgram(getMapelNama(item), program, paketCTrack));
-  // Safety fallback: if filtering somehow empties everything (custom mapel names), return original list
-  return filtered.length > 0 ? filtered : items;
+  const trackFiltered =
+    program === "UNKNOWN"
+      ? items
+      : (() => {
+          const matched = items.filter((item) => isSubjectAllowedForProgram(getMapelNama(item), program, paketCTrack));
+          // Safety fallback: if filtering somehow empties everything (custom mapel names), return original list
+          return matched.length > 0 ? matched : items;
+        })();
+
+  return shouldDeduplicate
+    ? deduplicateCanonicalItems(trackFiltered, getMapelNama, options?.scoreItem)
+    : trackFiltered;
 }
 
 export function predikatFromScore(score: number | null): string {

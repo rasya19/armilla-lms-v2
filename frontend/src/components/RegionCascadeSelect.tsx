@@ -74,7 +74,10 @@ export function RegionCascadeSelect({
     const controller = new AbortController();
     setLoadingProvinces(true);
     setLoadError("");
-    fetchWithTimeout("/api/wilayah/provinces", { signal: controller.signal })
+    fetchWithTimeout("/api/wilayah/provinces", {
+      signal: controller.signal,
+      cache: retryTick > 0 ? "no-store" : "default",
+    })
       .then(async (res) => {
         if (!res.ok) throw new Error("Daftar provinsi belum dapat dimuat.");
         const body: unknown = await res.json();

@@ -2,11 +2,19 @@ export type SubjectJenjang = "PAKET_A" | "PAKET_B" | "PAKET_C_IPA" | "PAKET_C_IP
 export type SubjectJenjangFilter = "ALL" | SubjectJenjang | "PAKET_C";
 export type SubjectGroup = "UMUM" | "PEMINATAN" | "KHUSUS";
 
+export type Permen12SkkByPhase = {
+  paketA: number;
+  paketB: number;
+  paketCFaseE: number;
+  paketCFaseF: number;
+};
+
 export type DefaultSubjectPreset = {
   nama: string;
   kkm: number;
   kelompok: SubjectGroup;
   jenjang: SubjectJenjang[];
+  skk: Permen12SkkByPhase;
   aliases: string[];
 };
 
@@ -16,6 +24,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: [
       "pendidikan agama",
       "pendidikan agama islam",
@@ -30,6 +39,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: [
       "ppkn",
       "pkn",
@@ -43,6 +53,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 3, paketB: 3, paketCFaseE: 3, paketCFaseF: 3 },
     aliases: ["b indonesia", "bindo", "b indo", "bahasa indo"],
   },
   {
@@ -50,6 +61,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 70,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 3, paketB: 3, paketCFaseE: 3, paketCFaseF: 3 },
     aliases: ["mtk", "mat", "matematika umum"],
   },
   {
@@ -57,6 +69,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 72,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B"],
+    skk: { paketA: 2, paketB: 3, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: ["ipa", "ilmu pengetahuan alam", "ipas", "ilmu pengetahuan alam dan sosial"],
   },
   {
@@ -64,6 +77,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 72,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: ["ips", "ilmu pengetahuan sosial"],
   },
   {
@@ -71,6 +85,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 72,
     kelompok: "UMUM",
     jenjang: ["PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 1, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: ["b inggris", "bing", "b ing", "english"],
   },
   {
@@ -78,6 +93,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 1, paketCFaseE: 1, paketCFaseF: 1 },
     aliases: ["seni budaya", "sbdp", "seni rupa", "seni musik", "seni"],
   },
   {
@@ -85,6 +101,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "UMUM",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: [
       "pjok",
       "penjaskes",
@@ -98,6 +115,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "UMUM",
     jenjang: ["PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 1, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: ["sejarah indonesia", "sejarah peminatan"],
   },
   {
@@ -105,6 +123,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 72,
     kelompok: "PEMINATAN",
     jenjang: ["PAKET_C_IPA"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 3 },
     aliases: ["fisika peminatan"],
   },
   {
@@ -112,6 +131,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 72,
     kelompok: "PEMINATAN",
     jenjang: ["PAKET_C_IPA"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 3 },
     aliases: ["kimia peminatan"],
   },
   {
@@ -119,6 +139,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 72,
     kelompok: "PEMINATAN",
     jenjang: ["PAKET_C_IPA"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 3 },
     aliases: ["biologi peminatan"],
   },
   {
@@ -126,6 +147,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "PEMINATAN",
     jenjang: ["PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 3 },
     aliases: ["ekonomi peminatan"],
   },
   {
@@ -133,6 +155,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "PEMINATAN",
     jenjang: ["PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 3 },
     aliases: ["sosiologi peminatan"],
   },
   {
@@ -140,6 +163,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "PEMINATAN",
     jenjang: ["PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 3 },
     aliases: ["geografi peminatan"],
   },
   {
@@ -147,6 +171,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "KHUSUS",
     jenjang: ["PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 1, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: [
       "tik",
       "informatika tik",
@@ -159,6 +184,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "KHUSUS",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 2, paketCFaseF: 2 },
     aliases: ["program pemberdayaan", "pemberdayaan masyarakat"],
   },
   {
@@ -166,6 +192,7 @@ export const DEFAULT_KESETARAAN_SUBJECTS: DefaultSubjectPreset[] = [
     kkm: 75,
     kelompok: "KHUSUS",
     jenjang: ["PAKET_A", "PAKET_B", "PAKET_C_IPA", "PAKET_C_IPS"],
+    skk: { paketA: 2, paketB: 2, paketCFaseE: 3, paketCFaseF: 2 },
     aliases: [
       "prakarya",
       "prakarya dan kewirausahaan",
@@ -216,4 +243,42 @@ export function findMissingDefaultSubjects(
     const presetKeys = [normalizeSubjectKey(preset.nama), ...preset.aliases.map((alias) => normalizeSubjectKey(alias))];
     return !presetKeys.some((key) => existingKeys.has(key));
   });
+}
+
+const PRESET_BY_KEY = new Map<string, DefaultSubjectPreset>();
+for (const preset of DEFAULT_KESETARAAN_SUBJECTS) {
+  PRESET_BY_KEY.set(normalizeSubjectKey(preset.nama), preset);
+  for (const alias of preset.aliases) {
+    PRESET_BY_KEY.set(normalizeSubjectKey(alias), preset);
+  }
+}
+
+export function detectPermen12Phase(kelasOrJenjang?: string | null): keyof Permen12SkkByPhase {
+  const lower = (kelasOrJenjang ?? "").toLowerCase();
+  const gradeMatch = lower.match(/\b(?:kelas|kls|tingkat)?\s*(1[0-2]|[1-9])\b/);
+  if (gradeMatch) {
+    const grade = Number(gradeMatch[1]);
+    if (grade >= 1 && grade <= 6) return "paketA";
+    if (grade >= 7 && grade <= 9) return "paketB";
+    if (grade === 10) return "paketCFaseE";
+    if (grade === 11 || grade === 12) return "paketCFaseF";
+  }
+  if (/\bpaket\s*a\b/.test(lower) || /\bfase\s*[abc]\b/.test(lower)) return "paketA";
+  if (/\bpaket\s*b\b/.test(lower) || /\bfase\s*d\b/.test(lower)) return "paketB";
+  if (/\bfase\s*e\b/.test(lower)) return "paketCFaseE";
+  if (/\bfase\s*f\b/.test(lower) || /\bpaket\s*c\b/.test(lower)) return "paketCFaseF";
+  return "paketCFaseF";
+}
+
+/**
+ * Mengembalikan bobot SKK per semester mengacu pada Struktur Kurikulum Pendidikan Kesetaraan
+ * Permendikbudristek No. 12 Tahun 2024 (bukan default 4 rata untuk seluruh mata pelajaran).
+ * Untuk muatan lokal / mapel tambahan di luar katalog standar, fallback 2 SKK sesuai batas maks Mulok.
+ */
+export function resolvePermen12Skk(mapelNama: string, kelasOrJenjang?: string | null): number {
+  const key = normalizeSubjectKey(mapelNama);
+  const preset = PRESET_BY_KEY.get(key);
+  if (!preset) return 2;
+  const phase = detectPermen12Phase(kelasOrJenjang);
+  return preset.skk[phase];
 }

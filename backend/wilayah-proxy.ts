@@ -49,32 +49,56 @@ export function normalizeRegionList(payload: unknown): RegionOption[] {
   return normalized.sort((a, b) => a.name.localeCompare(b.name, "id"));
 }
 
-function resolveBaseUrls(): string[] {
+type UpstreamCandidate = {
+  url: string;
+  useSiputAuth: boolean;
+};
+
+function resolveSiputBaseUrls(): string[] {
   const configured = (process.env.SIPUT_WILAYAH_API_URL || "").trim().replace(/\/+$/, "");
-  const defaults = ["https://siput.id/api/wilayah", "https://siput.id/api/regions"];
+  const defaults = ["https://www.siput.id/api/wilayah", "https://www.siput.id/api/regions"];
   return configured ? [configured, ...defaults.filter((u) => u !== configured)] : defaults;
 }
 
-function buildCandidateUrls(level: "provinces" | "regencies" | "districts", parentId?: string): string[] {
-  const bases = resolveBaseUrls();
-  const urls: string[] = [];
-  for (const base of bases) {
+function formatDottedRegencyCode(code: string): string {
+  const clean = code.trim();
+  if (/^\d{4}$/.test(clean)) return `${clean.slice(0, 2)}.${clean.slice(2)}`;
+  return clean;
+}
+
+function buildCandidateUrls(level: "provinces" | "regencies" | "districts", parentId?: string): UpstreamCandidate[] {
+  const siputBases = resolveSiputBaseUrls();
+  const candidates: UpstreamCandidate[] = [];
+
+  for (const base of siputBases) {
     if (level === "provinces") {
-      urls.push(`${base}/provinces`);
-      urls.push(`${base}/provinces.json`);
+      candidates.push({ url: `${base}/provinces`, useSiputAuth: true });
     } else if (level === "regencies" && parentId) {
       const encoded = encodeURIComponent(parentId);
-      urls.push(`${base}/regencies?provinceId=${encoded}`);
-      urls.push(`${base}/regencies/${encoded}`);
-      urls.push(`${base}/regencies/${encoded}.json`);
+      candidates.push({ url: `${base}/regencies?provinceId=${encoded}`, useSiputAuth: true });
+      candidates.push({ url: `${base}/regencies/${encoded}`, useSiputAuth: true });
     } else if (level === "districts" && parentId) {
       const encoded = encodeURIComponent(parentId);
-      urls.push(`${base}/districts?regencyId=${encoded}`);
-      urls.push(`${base}/districts/${encoded}`);
-      urls.push(`${base}/districts/${encoded}.json`);
+      candidates.push({ url: `${base}/districts?regencyId=${encoded}`, useSiputAuth: true });
+      candidates.push({ url: `${base}/districts/${encoded}`, useSiputAuth: true });
     }
   }
-  return urls;
+
+  // Fallback publik resmi Kemendagri (wilayah.id) bila endpoint siput.id memerlukan sesi / tidak dapat diakses
+  if (level === "provinces") {
+    candidates.push({ url: "https://wilayah.id/api/provinces.json", useSiputAuth: false });
+  } else if (level === "regencies" && parentId) {
+    const encoded = encodeURIComponent(parentId.trim());
+    candidates.push({ url: `https://wilayah.id/api/regencies/${encoded}.json`, useSiputAuth: false });
+  } else if (level === "districts" && parentId) {
+    const dotted = formatDottedRegencyCode(parentId);
+    candidates.push({ url: `https://wilayah.id/api/districts/${encodeURIComponent(dotted)}.json`, useSiputAuth: false });
+    if (dotted !== parentId.trim()) {
+      candidates.push({ url: `https://wilayah.id/api/districts/${encodeURIComponent(parentId.trim())}.json`, useSiputAuth: false });
+    }
+  }
+
+  return candidates;
 }
 
 export async function fetchRegionsFromSiput(
@@ -88,15 +112,20 @@ export async function fetchRegionsFromSiput(
     return cached.items;
   }
 
+  const siputToken = (process.env.SIPUT_WILAYAH_API_TOKEN || process.env.MASTER_PROVISION_SECRET || "").trim();
   const candidates = buildCandidateUrls(level, parentId);
   let lastError: unknown = null;
 
-  for (const url of candidates) {
+  for (const candidate of candidates) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const response = await fetcher(url, {
-        headers: { accept: "application/json" },
+      const headers: Record<string, string> = { accept: "application/json" };
+      if (candidate.useSiputAuth && siputToken) {
+        headers.authorization = `Bearer ${siputToken}`;
+      }
+      const response = await fetcher(candidate.url, {
+        headers,
         signal: controller.signal,
       });
       if (!response.ok) continue;
@@ -114,7 +143,7 @@ export async function fetchRegionsFromSiput(
   }
 
   if (lastError) {
-    console.warn(`[WilayahProxy] Gagal mengambil data ${level} dari siput.id:`, lastError instanceof Error ? lastError.message : "unknown");
+    console.warn(`[WilayahProxy] Gagal mengambil data ${level}:`, lastError instanceof Error ? lastError.message : "unknown");
   }
   return [];
 }
@@ -123,8 +152,8 @@ export function wilayahProxyRoutes(fetcher: typeof fetch = fetch) {
   const router = Router();
 
   router.get("/provinces", async (_req, res) => {
-    res.setHeader("Cache-Control", "public, max-age=3600");
     const data = await fetchRegionsFromSiput("provinces", undefined, fetcher);
+    res.setHeader("Cache-Control", data.length > 0 ? "public, max-age=3600" : "no-store");
     return res.json({ data });
   });
 
@@ -137,8 +166,8 @@ export function wilayahProxyRoutes(fetcher: typeof fetch = fetch) {
     if (!isValidRegionId(provinceId)) {
       return res.status(400).json({ error: "Kode provinsi tidak valid." });
     }
-    res.setHeader("Cache-Control", "public, max-age=3600");
     const data = await fetchRegionsFromSiput("regencies", provinceId, fetcher);
+    res.setHeader("Cache-Control", data.length > 0 ? "public, max-age=3600" : "no-store");
     return res.json({ data });
   });
 
@@ -151,8 +180,8 @@ export function wilayahProxyRoutes(fetcher: typeof fetch = fetch) {
     if (!isValidRegionId(regencyId)) {
       return res.status(400).json({ error: "Kode kabupaten/kota tidak valid." });
     }
-    res.setHeader("Cache-Control", "public, max-age=3600");
     const data = await fetchRegionsFromSiput("districts", regencyId, fetcher);
+    res.setHeader("Cache-Control", data.length > 0 ? "public, max-age=3600" : "no-store");
     return res.json({ data });
   });
 

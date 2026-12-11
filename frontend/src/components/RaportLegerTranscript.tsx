@@ -573,6 +573,12 @@ export function RaportSixSemesterLegerPanel({
             data?.selectedKelasNama ?? "",
             paketCTrack,
             activeRow.siswa.jenjang,
+            {
+              scoreItem: (s) =>
+                (s.nilaiTranskrip !== null ? 10 : 0) +
+                (s.nilaiUpk !== null ? 5 : 0) +
+                s.semesterBreakdown.filter((b) => b.nilai !== null).length,
+            },
           )
         : [],
     [activeRow, data?.selectedKelasNama, paketCTrack],
@@ -1329,17 +1335,24 @@ export function RaportTranscriptPanel({
 
   const rawActiveRow = data?.rows.find((r) => r.siswa.id === selectedSiswaId) ?? data?.rows[0] ?? null;
   const transcriptProgram = detectKesetaraanProgram(data?.selectedKelasNama ?? "", rawActiveRow?.siswa.jenjang);
-  const visibleMapels = useMemo(
-    () =>
-      filterItemsByKesetaraanTrack(
-        data?.mapel ?? [],
-        (m) => m.nama,
-        data?.selectedKelasNama ?? "",
-        paketCTrack,
-        rawActiveRow?.siswa.jenjang,
-      ),
-    [data?.mapel, data?.selectedKelasNama, paketCTrack, rawActiveRow?.siswa.jenjang],
-  );
+  const visibleMapels = useMemo(() => {
+    const scoreCountByMapelId = new Map<string, number>();
+    for (const row of data?.rows ?? []) {
+      for (const s of row.subjects) {
+        if (s.nilaiTranskrip !== null || s.semesterBreakdown.some((b) => b.nilai !== null)) {
+          scoreCountByMapelId.set(s.mapelId, (scoreCountByMapelId.get(s.mapelId) ?? 0) + 1);
+        }
+      }
+    }
+    return filterItemsByKesetaraanTrack(
+      data?.mapel ?? [],
+      (m) => m.nama,
+      data?.selectedKelasNama ?? "",
+      paketCTrack,
+      rawActiveRow?.siswa.jenjang,
+      { scoreItem: (m) => scoreCountByMapelId.get(m.id) ?? 0 },
+    );
+  }, [data?.mapel, data?.rows, data?.selectedKelasNama, paketCTrack, rawActiveRow?.siswa.jenjang]);
   const filteredRows = useMemo(() => {
     if (!data) return [];
     return data.rows.map((r) => {
@@ -1349,6 +1362,12 @@ export function RaportTranscriptPanel({
         data.selectedKelasNama,
         paketCTrack,
         r.siswa.jenjang,
+        {
+          scoreItem: (s) =>
+            (s.nilaiTranskrip !== null ? 10 : 0) +
+            (s.nilaiUpk !== null ? 5 : 0) +
+            s.semesterBreakdown.filter((b) => b.nilai !== null).length,
+        },
       );
       const vals = subjects.map((s) => s.nilaiTranskrip).filter((v): v is number => v !== null && Number.isFinite(v));
       const avg = vals.length > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : null;

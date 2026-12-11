@@ -2,10 +2,12 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
   DEFAULT_KESETARAAN_SUBJECTS,
+  detectPermen12Phase,
   findMissingDefaultSubjects,
   getDefaultSubjectsForJenjang,
   normalizeSubjectKey,
   parseSubjectJenjangFilter,
+  resolvePermen12Skk,
 } from "./default-subjects.js";
 
 test("normalizeSubjectKey normalizes punctuation, casing, and extra whitespace", () => {
@@ -81,4 +83,22 @@ test("getDefaultSubjectsForJenjang separates Paket A, Paket B, Paket C IPA, and 
   assert.equal(paketCIps.has("Biologi"), false);
 
   assert.ok(DEFAULT_KESETARAAN_SUBJECTS.every((item) => Number.isInteger(item.kkm) && item.kkm >= 0 && item.kkm <= 100));
+});
+
+test("resolvePermen12Skk returns phase-aware SKK per Permendikbudristek No. 12/2024 instead of flat 4", () => {
+  assert.equal(detectPermen12Phase("Kelas 5 Paket A"), "paketA");
+  assert.equal(detectPermen12Phase("Kelas 8 Paket B"), "paketB");
+  assert.equal(detectPermen12Phase("Kelas 10 (IPS)"), "paketCFaseE");
+  assert.equal(detectPermen12Phase("Kelas 12 IPS"), "paketCFaseF");
+
+  assert.equal(resolvePermen12Skk("Bahasa Indonesia", "Kelas 12 IPS"), 3);
+  assert.equal(resolvePermen12Skk("Matematika", "Kelas 10 (IPA)"), 3);
+  assert.equal(resolvePermen12Skk("Pendidikan Agama dan Budi Pekerti", "Kelas 12 IPS"), 2);
+  assert.equal(resolvePermen12Skk("PAI", "Kelas 12 IPS"), 2);
+  assert.equal(resolvePermen12Skk("Seni dan Budaya", "Kelas 12 IPS"), 1);
+  assert.equal(resolvePermen12Skk("Ekonomi", "Kelas 10 (IPS)"), 2);
+  assert.equal(resolvePermen12Skk("Ekonomi", "Kelas 12 (IPS)"), 3);
+  assert.equal(resolvePermen12Skk("Keterampilan", "Kelas 10 (IPS)"), 3);
+  assert.equal(resolvePermen12Skk("Keterampilan", "Kelas 12 (IPS)"), 2);
+  assert.equal(resolvePermen12Skk("Bahasa Sunda", "Kelas 12 (IPS)"), 2);
 });

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { randomBytes } from "crypto";
 import { prisma } from "./db.js";
+import { resolvePermen12Skk } from "./default-subjects.js";
 import { readSchoolKopSurat } from "./kop-surat-helper.js";
 
 const TRANSFER_LEGER_MARKER = "__LEGER_PINDAHAN__";
@@ -904,7 +905,27 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         raportExtras[sId] = { biodata, ...semExtra };
       }
 
+      const activeKelasJenjang = (() => {
+        const lower = (activeKelas?.nama ?? "").toLowerCase();
+        if (/\bpaket\s*a\b/.test(lower)) return "PAKET_A";
+        if (/\bpaket\s*b\b/.test(lower)) return "PAKET_B";
+        if (/\bpaket\s*c\b/.test(lower)) return "PAKET_C";
+        const gm = lower.match(/\b(?:kelas|kls|tingkat)?\s*(1[0-2]|[1-9])\b/);
+        if (gm) {
+          const g = Number(gm[1]);
+          if (g >= 1 && g <= 6) return "PAKET_A";
+          if (g >= 7 && g <= 9) return "PAKET_B";
+          if (g >= 10 && g <= 12) return "PAKET_C";
+        }
+        return "";
+      })();
+
       const skkByMapel = new Map<string, number>();
+      for (const m of modulList) {
+        if (m.mapelId && activeKelasJenjang && m.jenjang === activeKelasJenjang && !skkByMapel.has(m.mapelId)) {
+          skkByMapel.set(m.mapelId, m.skkTotal);
+        }
+      }
       for (const m of modulList) {
         if (m.mapelId && !skkByMapel.has(m.mapelId)) {
           skkByMapel.set(m.mapelId, m.skkTotal);
@@ -928,7 +949,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         waliKelasNama: waliNama,
         mapel: mapelList.map((m) => ({
           ...m,
-          skk: skkByMapel.get(m.id) ?? 4,
+          skk: skkByMapel.get(m.id) ?? resolvePermen12Skk(m.nama, activeKelas?.nama),
         })),
         siswa: siswaList,
         nilai: (() => {
@@ -2039,7 +2060,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
 
       const mapelPayload = mapelList.map((m) => ({
         ...m,
-        skk: skkByMapel.get(m.id) ?? 4,
+        skk: skkByMapel.get(m.id) ?? resolvePermen12Skk(m.nama, activeKelas?.nama),
       }));
 
       const studentsTranscript = siswaList.map((st) => {

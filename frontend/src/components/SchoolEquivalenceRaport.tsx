@@ -1351,17 +1351,20 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
   const activeProgram = detectKesetaraanProgram(activeKelasName, activeSiswa?.jenjang);
 
-  const filteredMapels = useMemo(
-    () =>
-      filterItemsByKesetaraanTrack(
-        data?.mapel ?? [],
-        (m) => m.nama,
-        activeKelasName,
-        paketCTrack,
-        activeSiswa?.jenjang,
-      ),
-    [data?.mapel, activeKelasName, paketCTrack, activeSiswa?.jenjang],
-  );
+  const filteredMapels = useMemo(() => {
+    const gradeCountByMapelId = new Map<string, number>();
+    for (const row of data?.nilai ?? []) {
+      gradeCountByMapelId.set(row.mapelId, (gradeCountByMapelId.get(row.mapelId) ?? 0) + 1);
+    }
+    return filterItemsByKesetaraanTrack(
+      data?.mapel ?? [],
+      (m) => m.nama,
+      activeKelasName,
+      paketCTrack,
+      activeSiswa?.jenjang,
+      { scoreItem: (m) => gradeCountByMapelId.get(m.id) ?? 0 },
+    );
+  }, [data?.mapel, data?.nilai, activeKelasName, paketCTrack, activeSiswa?.jenjang]);
 
   const filteredSiswaList = useMemo(() => {
     const all = data?.siswa ?? [];

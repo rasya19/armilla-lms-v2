@@ -4,7 +4,51 @@ import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { parseAcademicYear, parseSchedule, parseSubject } from "./academic-input.js";
-import { findMissingDefaultSubjects, parseSubjectJenjangFilter, type SubjectJenjangFilter } from "./default-subjects.js";
+import {
+  findMissingDefaultSubjects,
+  getCanonicalSubjectName,
+  normalizeSubjectKey,
+  parseSubjectJenjangFilter,
+  planSubjectDeduplication,
+  type SubjectJenjangFilter,
+} from "./default-subjects.js";
+
+async function migrateMapelReferences(
+  tx: Prisma.TransactionClient,
+  sekolahId: string,
+  sourceMapelId: string,
+  targetMapelId: string,
+): Promise<void> {
+  if (sourceMapelId === targetMapelId) return;
+  await tx.nilai.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+  await tx.jadwalPelajaran.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+  await tx.agendaMengajar.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+  await tx.materiAjar.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+  await tx.tugas.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+  await tx.ujian.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+  await tx.modulKesetaraan.updateMany({
+    where: { sekolahId, mapelId: sourceMapelId },
+    data: { mapelId: targetMapelId },
+  });
+}
 
 export function academicRoutes(schoolForRequest: (req: Request) => Promise<string | null>, _today?: () => Date) {
   const router = Router();
@@ -193,6 +237,45 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     }
   });
 
+  router.post("/mapel/deduplicate", async (_req, res) => {
+    try {
+      const sekolahId: string = res.locals.sekolahId;
+      const summary = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "Sekolah" WHERE "id" = ${sekolahId} FOR UPDATE`;
+        const allSubjects = await tx.mapel.findMany({
+          where: { sekolahId },
+          select: { id: true, nama: true },
+          orderBy: { nama: "asc" },
+        });
+        const plans = planSubjectDeduplication(allSubjects);
+        const mergedDetails: Array<{ removed: string; kept: string }> = [];
+        for (const plan of plans) {
+          for (const dup of plan.duplicates) {
+            await migrateMapelReferences(tx, sekolahId, dup.id, plan.keeper.id);
+            await tx.mapel.deleteMany({ where: { id: dup.id, sekolahId } });
+            mergedDetails.push({ removed: dup.nama, kept: plan.keeper.nama });
+          }
+        }
+        return {
+          removedCount: mergedDetails.length,
+          mergedDetails,
+        };
+      });
+
+      const message =
+        summary.removedCount > 0
+          ? `${summary.removedCount} mata pelajaran ganda berhasil digabung dan dihapus (${summary.mergedDetails
+              .slice(0, 3)
+              .map((item) => `${item.removed} → ${item.kept}`)
+              .join(", ")}${summary.mergedDetails.length > 3 ? ", ..." : ""}).`
+          : "Tidak ditemukan mata pelajaran ganda di sekolah ini.";
+      return res.json({ ...summary, message });
+    } catch (error) {
+      console.error("Gagal merapikan mata pelajaran ganda:", error);
+      return res.status(503).json({ error: "Mata pelajaran ganda belum dapat dirapikan." });
+    }
+  });
+
   router.post("/mapel/bulk-delete", async (req, res) => {
     const rawIds = req.body?.ids;
     if (!Array.isArray(rawIds)) {
@@ -211,12 +294,22 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     }
     try {
       const sekolahId: string = res.locals.sekolahId;
-      const targets = await prisma.mapel.findMany({
-        where: { sekolahId, id: { in: ids } },
+      const allSubjects = await prisma.mapel.findMany({
+        where: { sekolahId },
         select: { id: true, nama: true },
       });
+      const idSet = new Set(ids);
+      const targets = allSubjects.filter((item) => idSet.has(item.id));
       if (targets.length === 0) {
         return res.status(404).json({ error: "Mata pelajaran terpilih tidak ditemukan di sekolah ini." });
+      }
+      const remainingByCanonical = new Map<string, { id: string; nama: string }>();
+      for (const item of allSubjects) {
+        if (idSet.has(item.id)) continue;
+        const canonicalKey = normalizeSubjectKey(getCanonicalSubjectName(item.nama));
+        if (!remainingByCanonical.has(canonicalKey)) {
+          remainingByCanonical.set(canonicalKey, item);
+        }
       }
       let deletedCount = 0;
       const skippedUsed: string[] = [];
@@ -225,7 +318,13 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
           const outcome = await prisma.$transaction(async (tx) => {
             const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Mapel" WHERE "id" = ${target.id} AND "sekolahId" = ${sekolahId} FOR UPDATE`;
             if (!locked.length) return "missing" as const;
-            if (await tx.nilai.count({ where: { mapelId: target.id } })) return "used" as const;
+            const canonicalKey = normalizeSubjectKey(getCanonicalSubjectName(target.nama));
+            const sibling = remainingByCanonical.get(canonicalKey);
+            if (sibling) {
+              await migrateMapelReferences(tx, sekolahId, target.id, sibling.id);
+            } else if (await tx.nilai.count({ where: { mapelId: target.id } })) {
+              return "used" as const;
+            }
             await tx.mapel.deleteMany({ where: { id: target.id, sekolahId } });
             return "deleted" as const;
           });
@@ -261,9 +360,22 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     try {
       const sekolahId: string = res.locals.sekolahId;
       const result = await prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Mapel" WHERE "id" = ${req.params.id} AND "sekolahId" = ${sekolahId} FOR UPDATE`;
+        const locked = await tx.$queryRaw<{ id: string; nama: string }[]>`SELECT "id", "nama" FROM "Mapel" WHERE "id" = ${req.params.id} AND "sekolahId" = ${sekolahId} FOR UPDATE`;
         if (!locked.length) return "missing";
-        if (await tx.nilai.count({ where: { mapelId: req.params.id } })) return "used";
+        const targetNama = locked[0].nama;
+        const canonicalKey = normalizeSubjectKey(getCanonicalSubjectName(targetNama));
+        const others = await tx.mapel.findMany({
+          where: { sekolahId, id: { not: req.params.id } },
+          select: { id: true, nama: true },
+        });
+        const sibling = others.find(
+          (item) => normalizeSubjectKey(getCanonicalSubjectName(item.nama)) === canonicalKey,
+        );
+        if (sibling) {
+          await migrateMapelReferences(tx, sekolahId, req.params.id, sibling.id);
+        } else if (await tx.nilai.count({ where: { mapelId: req.params.id } })) {
+          return "used";
+        }
         await tx.mapel.deleteMany({ where: { id: req.params.id, sekolahId } });
         return "deleted";
       });

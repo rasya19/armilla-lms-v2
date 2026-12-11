@@ -11,6 +11,7 @@ import {
   SUBJECT_JENJANG_OPTIONS,
   type SubjectJenjangFilter,
 } from "./subjectDefaults";
+import { getCanonicalSubjectKey, getCanonicalSubjectName } from "../utils/kesetaraanSubjects";
 
 type Named = { id: string; nama: string };
 type Year = Named & { semester: string; mulai: string; selesai: string };
@@ -123,6 +124,64 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
     if (!await confirm(`Hapus ${kind === "tahun" ? "tahun ajaran" : "mata pelajaran"} ${item.nama}? Data yang masih digunakan tidak dapat dihapus.`)) return;
     await mutate(`/${kind}/${encodeURIComponent(item.id)}`, "DELETE", undefined, "Data dihapus.");
   }
+  const duplicateSubjectPairs = useMemo(() => {
+    if (!data) return [];
+    const grouped = new Map<string, { canonical: string; items: Subject[] }>();
+    for (const item of data.mapel) {
+      const canonical = getCanonicalSubjectName(item.nama);
+      const key = getCanonicalSubjectKey(item.nama);
+      if (!key) continue;
+      const entry = grouped.get(key);
+      if (entry) entry.items.push(item);
+      else grouped.set(key, { canonical, items: [item] });
+    }
+    const pairs: Array<{ removed: string; kept: string }> = [];
+    for (const { canonical, items } of grouped.values()) {
+      if (items.length < 2) continue;
+      const canonicalKey = getCanonicalSubjectKey(canonical);
+      const keeper = items.find((item) => getCanonicalSubjectKey(item.nama) === canonicalKey && item.nama.trim().toLowerCase() === canonical.toLowerCase()) ?? items[0];
+      for (const dup of items) {
+        if (dup.id !== keeper.id) {
+          pairs.push({ removed: dup.nama, kept: keeper.nama });
+        }
+      }
+    }
+    return pairs;
+  }, [data]);
+
+  async function deduplicateSubjects() {
+    if (duplicateSubjectPairs.length === 0) return;
+    const preview = duplicateSubjectPairs
+      .slice(0, 4)
+      .map((pair) => `${pair.removed} → ${pair.kept}`)
+      .join(", ");
+    if (
+      !(await confirm(
+        `Gabungkan dan hapus ${duplicateSubjectPairs.length} mata pelajaran ganda (${preview}${duplicateSubjectPairs.length > 4 ? ", ..." : ""})? Seluruh jadwal, materi, tugas, ujian, dan nilai terkait akan otomatis dipindahkan ke mata pelajaran standar tanpa kehilangan data.`,
+      ))
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await request("/mapel/deduplicate", "POST");
+      invalidateCache(["/api/sekolah/akademik", "/api/sekolah/kelas", "/api/sekolah/ringkasan"]);
+      setSelectedSubjectIds([]);
+      const serverMsg =
+        isObject(result) && typeof result.message === "string"
+          ? result.message
+          : `${duplicateSubjectPairs.length} mata pelajaran ganda berhasil dirapikan.`;
+      setMessage(serverMsg);
+      setVersion((v) => v + 1);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Mata pelajaran ganda belum dapat dirapikan."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const filteredSubjects = useMemo(() => {
     if (!data) return [];
     const query = subjectSearch.trim().toLowerCase();
@@ -246,6 +305,31 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3"><label><span className="sr-only">Cari mata pelajaran</span><input type="search" className={field} placeholder="Cari mata pelajaran" value={subjectSearch} onChange={(event) => setSubjectSearch(event.target.value)} /></label><p className="text-sm text-slate-600">{seedJenjang === "ALL" && !subjectSearch.trim() ? `${data.mapel.length} mata pelajaran` : `${filteredSubjects.length} dari ${data.mapel.length} mata pelajaran`}</p><button type="button" onClick={() => { setError(""); setSubjectId(null); setSubject({ nama: "", kkm: "75" }); setSubjectOpen(true); }} className="master-primary gap-2"><Plus size={18} />Tambah Mapel</button></div>
+        {duplicateSubjectPairs.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-sm">
+            <div className="min-w-0">
+              <p className="font-bold text-amber-950">
+                Ditemukan {duplicateSubjectPairs.length} mata pelajaran ganda
+              </p>
+              <p className="text-xs text-amber-900">
+                {duplicateSubjectPairs
+                  .slice(0, 3)
+                  .map((pair) => `${pair.removed} → ${pair.kept}`)
+                  .join(" · ")}
+                {duplicateSubjectPairs.length > 3 ? ` · +${duplicateSubjectPairs.length - 3} lainnya` : ""}. Klik tombol di samping untuk menggabungkan relasi dan menghapus duplikatnya secara aman.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void deduplicateSubjects()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50"
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              {busy ? "Merapikan..." : `Rapikan & Hapus Ganda (${duplicateSubjectPairs.length})`}
+            </button>
+          </div>
+        )}
         {selectedSubjectIds.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/85 px-4 py-2.5 text-sm">
             <p className="font-bold text-rose-900">{selectedSubjectIds.length} mata pelajaran dipilih</p>

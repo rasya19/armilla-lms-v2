@@ -282,3 +282,48 @@ export function resolvePermen12Skk(mapelNama: string, kelasOrJenjang?: string | 
   const phase = detectPermen12Phase(kelasOrJenjang);
   return preset.skk[phase];
 }
+
+export function getCanonicalSubjectName(mapelNama: string): string {
+  const key = normalizeSubjectKey(mapelNama);
+  return PRESET_BY_KEY.get(key)?.nama ?? mapelNama.trim();
+}
+
+export type SubjectMergePlan = {
+  canonicalName: string;
+  keeper: { id: string; nama: string };
+  duplicates: Array<{ id: string; nama: string }>;
+};
+
+export function planSubjectDeduplication<T extends { id: string; nama: string }>(
+  subjects: T[],
+): SubjectMergePlan[] {
+  const groups = new Map<string, { canonicalName: string; items: T[] }>();
+  for (const subject of subjects) {
+    const canonicalName = getCanonicalSubjectName(subject.nama);
+    const key = normalizeSubjectKey(canonicalName);
+    if (!key) continue;
+    const entry = groups.get(key);
+    if (entry) {
+      entry.items.push(subject);
+    } else {
+      groups.set(key, { canonicalName, items: [subject] });
+    }
+  }
+
+  const plans: SubjectMergePlan[] = [];
+  for (const { canonicalName, items } of groups.values()) {
+    if (items.length < 2) continue;
+    const canonicalKey = normalizeSubjectKey(canonicalName);
+    const exactMatch = items.find((item) => normalizeSubjectKey(item.nama) === canonicalKey);
+    const keeper = exactMatch ?? items[0];
+    const duplicates = items.filter((item) => item.id !== keeper.id);
+    if (duplicates.length > 0) {
+      plans.push({
+        canonicalName,
+        keeper: { id: keeper.id, nama: keeper.nama },
+        duplicates: duplicates.map((item) => ({ id: item.id, nama: item.nama })),
+      });
+    }
+  }
+  return plans;
+}

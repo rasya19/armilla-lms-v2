@@ -7,6 +7,7 @@ import {
   getDefaultSubjectsForJenjang,
   normalizeSubjectKey,
   parseSubjectJenjangFilter,
+  planSubjectDeduplication,
   resolvePermen12Skk,
 } from "./default-subjects.js";
 
@@ -101,4 +102,23 @@ test("resolvePermen12Skk returns phase-aware SKK per Permendikbudristek No. 12/2
   assert.equal(resolvePermen12Skk("Keterampilan", "Kelas 10 (IPS)"), 3);
   assert.equal(resolvePermen12Skk("Keterampilan", "Kelas 12 (IPS)"), 2);
   assert.equal(resolvePermen12Skk("Bahasa Sunda", "Kelas 12 (IPS)"), 2);
+});
+
+test("planSubjectDeduplication pairs B. Inggris/Bahasa Inggris and PAI/Pendidikan Agama dan Budi Pekerti", () => {
+  const plans = planSubjectDeduplication([
+    { id: "1", nama: "B. Inggris" },
+    { id: "2", nama: "Bahasa Inggris" },
+    { id: "3", nama: "Pendidikan Agama Islam (PAI)" },
+    { id: "4", nama: "Pendidikan Agama dan Budi Pekerti" },
+    { id: "5", nama: "Matematika" },
+  ]);
+
+  assert.equal(plans.length, 2);
+  const inggris = plans.find((p) => p.canonicalName === "Bahasa Inggris");
+  const agama = plans.find((p) => p.canonicalName === "Pendidikan Agama dan Budi Pekerti");
+
+  assert.deepEqual(inggris?.keeper, { id: "2", nama: "Bahasa Inggris" });
+  assert.deepEqual(inggris?.duplicates, [{ id: "1", nama: "B. Inggris" }]);
+  assert.deepEqual(agama?.keeper, { id: "4", nama: "Pendidikan Agama dan Budi Pekerti" });
+  assert.deepEqual(agama?.duplicates, [{ id: "3", nama: "Pendidikan Agama Islam (PAI)" }]);
 });

@@ -45,6 +45,30 @@ function isAttemptFinalized(attempt: { dikumpulkanPada?: Date | null; status?: s
   return normalizedStatus === "SELESAI" || normalizedStatus === "COMPLETED";
 }
 
+function isAttemptLocked(attempt: { status?: string | null; tabViolations?: number | null } | null | undefined, maxTabTolerance: number): boolean {
+  if (!attempt) return false;
+  const normalizedStatus = typeof attempt.status === "string" ? attempt.status.trim().toUpperCase() : "";
+  if (normalizedStatus === "TERKUNCI") return true;
+  const violations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
+  return violations > maxTabTolerance;
+}
+
+async function resolveSchoolTabTolerance(sekolahId: string): Promise<number> {
+  try {
+    const settings = await prisma.cbtPengaturan.findUnique({
+      where: { sekolahId },
+      select: { batasToleransiKeluarTab: true },
+    });
+    const raw = settings?.batasToleransiKeluarTab;
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      return Math.max(0, Math.min(20, Math.round(raw)));
+    }
+  } catch {
+    // Fallback to default tolerance if settings table is unavailable
+  }
+  return 3;
+}
+
 export function examRoutes(getSession: (req: Request) => Promise<Session | null>, today: () => Date) {
   const router = Router();
   router.use(async (req, res, next) => {
@@ -103,7 +127,7 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
             _count: { select: { soal: true } },
             percobaan: {
               where: { siswaId: s.siswaId },
-              select: { dimulaiPada: true, dikumpulkanPada: true, nilai: true, nilaiOverride: true, catatanGuru: true },
+              select: { status: true, tabViolations: true, dimulaiPada: true, dikumpulkanPada: true, nilai: true, nilaiOverride: true, catatanGuru: true },
             },
           },
           orderBy: { mulai: "desc" },
@@ -183,12 +207,129 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
         }
         const deadline = new Date(Math.min(exam.selesai.getTime(), attempt.dimulaiPada.getTime() + exam.durasiMenit * 60000));
         if (now > deadline) return { status: 409, error: "Waktu pengerjaan telah berakhir." };
+        const batasToleransiKeluarTab = await resolveSchoolTabTolerance(s.sekolahId);
+        const tabViolations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
+        const terkunci = isAttemptLocked(attempt, batasToleransiKeluarTab);
+        if (terkunci && attempt.status !== "TERKUNCI") {
+          await tx.percobaanUjian.update({
+            where: { id: attempt.id },
+            data: { status: "TERKUNCI" },
+          });
+        }
         const safeExam = sanitizeStudentExamPayload(exam);
-        return { exam: { ...safeExam, deadline, siswaId: s.siswaId } };
+        return {
+          exam: {
+            ...safeExam,
+            deadline,
+            siswaId: s.siswaId,
+            antiCheat: {
+              batasToleransiKeluarTab,
+              tabViolations,
+              sisaToleransi: Math.max(0, batasToleransiKeluarTab - tabViolations),
+              terkunci,
+              status: terkunci ? "TERKUNCI" : (attempt.status || "SEDANG_MENGERJAKAN"),
+            },
+          },
+        };
       });
       if ("error" in result) return res.status(result.status).json({ error: result.error });
       return res.json(result.exam);
     } catch (error) { console.error("Gagal memulai ujian:", error); return res.status(503).json({ error: "Ujian belum dapat dimulai." }); }
+  });
+  router.get("/:ujianId/status-sesi", async (req, res) => {
+    const s: Session = res.locals.exam;
+    if (s.peran !== "SISWA" || !s.siswaId || !s.kelasId) return res.status(403).json({ error: "Hanya siswa yang dapat memeriksa status sesi ujian." });
+    try {
+      const [exam, batasToleransiKeluarTab] = await Promise.all([
+        prisma.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true, selesai: true, durasiMenit: true } }),
+        resolveSchoolTabTolerance(s.sekolahId),
+      ]);
+      if (!exam) return res.status(404).json({ error: "Ujian tidak ditemukan." });
+      const attempt = await prisma.percobaanUjian.findUnique({
+        where: { ujianId_siswaId: { ujianId: exam.id, siswaId: s.siswaId } },
+        select: { id: true, status: true, tabViolations: true, dimulaiPada: true, dikumpulkanPada: true },
+      });
+      if (!attempt) return res.status(404).json({ error: "Sesi ujian belum dimulai." });
+      const tabViolations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
+      const selesai = isAttemptFinalized(attempt);
+      const terkunci = !selesai && isAttemptLocked(attempt, batasToleransiKeluarTab);
+      const deadline = new Date(Math.min(exam.selesai.getTime(), attempt.dimulaiPada.getTime() + exam.durasiMenit * 60000));
+      return res.json({
+        status: selesai ? "SELESAI" : terkunci ? "TERKUNCI" : (attempt.status || "SEDANG_MENGERJAKAN"),
+        selesai,
+        terkunci,
+        tabViolations,
+        batasToleransiKeluarTab,
+        sisaToleransi: Math.max(0, batasToleransiKeluarTab - tabViolations),
+        deadline,
+      });
+    } catch (error) {
+      console.error("Gagal memeriksa status sesi ujian:", error);
+      return res.status(503).json({ error: "Status sesi ujian belum dapat diperiksa." });
+    }
+  });
+  router.post("/:ujianId/pelanggaran", async (req, res) => {
+    const s: Session = res.locals.exam;
+    if (s.peran !== "SISWA" || !s.siswaId || !s.kelasId) return res.status(403).json({ error: "Hanya siswa yang dapat melaporkan aktivitas sesi ujian." });
+    try {
+      const batasToleransiKeluarTab = await resolveSchoolTabTolerance(s.sekolahId);
+      const result = await prisma.$transaction(async (tx) => {
+        const exam = await tx.ujian.findFirst({ where: examWhere(s, req.params.ujianId), select: { id: true } });
+        if (!exam) return { kind: "missing" as const };
+        const attempt = await tx.percobaanUjian.findUnique({
+          where: { ujianId_siswaId: { ujianId: exam.id, siswaId: s.siswaId ?? "" } },
+          select: { id: true, status: true, tabViolations: true, dikumpulkanPada: true },
+        });
+        if (!attempt) return { kind: "missing" as const };
+        if (isAttemptFinalized(attempt)) return { kind: "finalized" as const };
+
+        const currentViolations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
+        if (isAttemptLocked(attempt, batasToleransiKeluarTab)) {
+          if (attempt.status !== "TERKUNCI") {
+            await tx.percobaanUjian.update({ where: { id: attempt.id }, data: { status: "TERKUNCI" } });
+          }
+          return {
+            kind: "ok" as const,
+            tabViolations: currentViolations,
+            batasToleransiKeluarTab,
+            sisaToleransi: 0,
+            terkunci: true,
+            status: "TERKUNCI",
+          };
+        }
+
+        const nextViolations = currentViolations + 1;
+        const shouldLock = nextViolations > batasToleransiKeluarTab;
+        const nextStatus = shouldLock ? "TERKUNCI" : (attempt.status || "SEDANG_MENGERJAKAN");
+        await tx.percobaanUjian.update({
+          where: { id: attempt.id },
+          data: {
+            tabViolations: nextViolations,
+            status: nextStatus,
+          },
+        });
+        return {
+          kind: "ok" as const,
+          tabViolations: nextViolations,
+          batasToleransiKeluarTab,
+          sisaToleransi: Math.max(0, batasToleransiKeluarTab - nextViolations),
+          terkunci: shouldLock,
+          status: nextStatus,
+        };
+      });
+      if (result.kind === "missing") return res.status(404).json({ error: "Sesi ujian tidak ditemukan." });
+      if (result.kind === "finalized") return res.status(409).json({ error: "Ujian sudah dikumpulkan." });
+      return res.json({
+        tabViolations: result.tabViolations,
+        batasToleransiKeluarTab: result.batasToleransiKeluarTab,
+        sisaToleransi: result.sisaToleransi,
+        terkunci: result.terkunci,
+        status: result.status,
+      });
+    } catch (error) {
+      console.error("Gagal mencatat pelanggaran tab ujian:", error);
+      return res.status(503).json({ error: "Status keamanan ujian belum dapat diperbarui." });
+    }
   });
       router.post("/:ujianId/kumpulkan", async (req, res) => {
         const s: Session = res.locals.exam;

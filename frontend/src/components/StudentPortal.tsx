@@ -42,6 +42,13 @@ import { buildRaportCompetencyNarrative, type RaportScoreSource } from "../utils
 import { StudentVervalForm } from "./StudentVervalForm";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { describeFetchError, fetchWithTimeout, isCallerAborted, readApiErrorMessage } from "./fetchWithTimeout";
+import {
+  ExamAntiCheatBar,
+  ExamAntiCheatLockScreen,
+  ExamAntiCheatWarningModal,
+  useExamAntiCheat,
+  type ExamAntiCheatState,
+} from "./useExamAntiCheat";
 
 export type StudentTodayAttendance = {
   tanggal: string;
@@ -114,6 +121,8 @@ type StudentExamItem = {
   guru: { nama: string };
   tahunAjaran: { nama: string; semester: string };
   percobaan: Array<{
+    status?: string;
+    tabViolations?: number;
     dimulaiPada: string;
     dikumpulkanPada: string | null;
     nilai: number | null;
@@ -145,6 +154,7 @@ type ActiveCbtSession = {
   siswaId: string;
   deadline: string;
   soal: ActiveCbtQuestion[];
+  antiCheat?: ExamAntiCheatState;
 };
 
 type StudentGradesPayload = {
@@ -1820,7 +1830,10 @@ function StudentCbtSection({
       <StudentCbtRunner
         exam={activeExam}
         sandboxRole={sandboxRole}
-        onExit={() => setActiveExam(null)}
+        onExit={() => {
+          setActiveExam(null);
+          void loadExams();
+        }}
         onSubmitted={(score) => {
           setActiveExam(null);
           setNotice(
@@ -1935,6 +1948,7 @@ function StudentCbtSection({
             const isFinished = Boolean(attempt?.dikumpulkanPada);
             const isOngoing = !Number.isNaN(startMs) && !Number.isNaN(endMs) && now >= startMs && now <= endMs;
             const isUpcoming = !Number.isNaN(startMs) && now < startMs;
+            const isLocked = Boolean(attempt && !attempt.dikumpulkanPada && attempt.status === "TERKUNCI");
             const isInProgress = Boolean(attempt && !attempt.dikumpulkanPada);
             const finalScore = attempt ? (attempt.nilaiOverride ?? attempt.nilai) : null;
 
@@ -1954,14 +1968,16 @@ function StudentCbtSection({
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
                         isFinished
                           ? "bg-emerald-100 text-emerald-800"
-                          : isOngoing
-                            ? "bg-indigo-100 text-indigo-800"
-                            : isUpcoming
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-slate-200 text-slate-600"
+                          : isLocked
+                            ? "bg-rose-100 text-rose-800"
+                            : isOngoing
+                              ? "bg-indigo-100 text-indigo-800"
+                              : isUpcoming
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-200 text-slate-600"
                       }`}
                     >
-                      {isFinished ? "Selesai" : isInProgress ? "Sedang Berjalan" : isOngoing ? "Tersedia Sekarang" : isUpcoming ? "Akan Datang" : "Berakhir"}
+                      {isFinished ? "Selesai" : isLocked ? "Terkunci (Anti-Contek)" : isInProgress ? "Sedang Berjalan" : isOngoing ? "Tersedia Sekarang" : isUpcoming ? "Akan Datang" : "Berakhir"}
                     </span>
                   </div>
 
@@ -2018,9 +2034,11 @@ function StudentCbtSection({
                           ? "Memuat Soal CBT..."
                           : exam.jumlahSoal === 0
                             ? "Soal Belum Tersedia"
-                            : isInProgress
-                              ? "Lanjutkan Mengerjakan Ujian"
-                              : "Mulai Kerjakan Ujian"}
+                            : isLocked
+                              ? "Buka Status Kunci / Kumpulkan"
+                              : isInProgress
+                                ? "Lanjutkan Mengerjakan Ujian"
+                                : "Mulai Kerjakan Ujian"}
                       </button>
                       {startError?.id === exam.id && (
                         <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
@@ -2175,6 +2193,18 @@ function StudentCbtRunner({
   const answersRef = useRef(answers);
   answersRef.current = answers;
 
+  const antiCheat = useExamAntiCheat({
+    examId: exam.id,
+    basePath: "/api/lms/ujian",
+    initialAntiCheat: exam.antiCheat,
+    disabled: busy || remainingMs <= 0 || autoSubmittedRef.current,
+    sandboxRole,
+  });
+
+  useEffect(() => {
+    if (antiCheat.locked) setDrawerOpen(false);
+  }, [antiCheat.locked]);
+
   const submitExamPayload = useCallback(async (isAutoSubmit: boolean) => {
     setBusy(true);
     setError("");
@@ -2296,7 +2326,31 @@ function StudentCbtRunner({
               </span>
             </div>
 
-            <div className="dashboard-glass rounded-3xl p-5 sm:p-7">
+            <ExamAntiCheatBar
+              violations={antiCheat.violations}
+              maxTolerance={antiCheat.maxTolerance}
+              locked={antiCheat.locked}
+              canFullscreen={antiCheat.canFullscreen}
+              isFullscreen={antiCheat.isFullscreen}
+              onToggleFullscreen={antiCheat.toggleFullscreen}
+              copyNotice={antiCheat.copyNotice}
+            />
+
+            {antiCheat.locked ? (
+              <ExamAntiCheatLockScreen
+                examTitle={exam.judul}
+                violations={antiCheat.violations}
+                maxTolerance={antiCheat.maxTolerance}
+                answeredCount={answeredCount}
+                totalQuestions={exam.soal.length}
+                busy={busy}
+                checkingUnlock={antiCheat.checkingUnlock}
+                unlockNotice={antiCheat.unlockNotice}
+                onCheckUnlock={antiCheat.checkUnlockStatus}
+                onSubmitNow={() => void handleSubmit()}
+              />
+            ) : (
+            <div className="dashboard-glass select-none rounded-3xl p-5 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">{exam.judul}</p>
@@ -2339,7 +2393,7 @@ function StudentCbtRunner({
                         value={answers[question.id] ?? ""}
                         onChange={(event) => updateEssayAnswer(question.id, event.target.value)}
                         placeholder="Ketik jawaban uraian Anda di sini secara lengkap..."
-                        className="w-full rounded-2xl border border-indigo-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-900 shadow-inner outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-100"
+                        className="w-full select-text rounded-2xl border border-indigo-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-900 shadow-inner outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-100"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                         <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
@@ -2386,6 +2440,7 @@ function StudentCbtRunner({
                 </div>
               )}
             </div>
+            )}
 
             {error && (
               <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800">
@@ -2398,6 +2453,7 @@ function StudentCbtRunner({
               </p>
             )}
 
+            {!antiCheat.locked && (
             <div className="sticky bottom-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/70 bg-white/95 p-3 shadow-xl backdrop-blur-xl">
               <button
                 type="button"
@@ -2433,8 +2489,11 @@ function StudentCbtRunner({
                 </button>
               )}
             </div>
+            )}
 
-            {drawerOpen && (
+            <ExamAntiCheatWarningModal warning={antiCheat.warningModal} onDismiss={antiCheat.dismissWarning} />
+
+            {drawerOpen && !antiCheat.locked && (
               <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
                 <div role="dialog" aria-modal="true" aria-label="Navigasi nomor soal" className="w-full max-w-xl rounded-t-3xl bg-white p-5 text-slate-900 shadow-2xl sm:rounded-3xl">
                   <div className="flex items-center justify-between">

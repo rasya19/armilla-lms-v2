@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlock,
   UploadCloud,
   X,
 } from "lucide-react";
@@ -189,7 +190,7 @@ type PesertaMonitoring = {
   siswaId: string;
   nama: string;
   nisn: string;
-  status: "BELUM_MULAI" | "SEDANG_MENGERJAKAN" | "SELESAI";
+  status: "BELUM_MULAI" | "SEDANG_MENGERJAKAN" | "TERKUNCI" | "SELESAI";
   dimulaiPada: string | null;
   dikumpulkanPada: string | null;
   terjawab: number;
@@ -2235,6 +2236,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
   const { ujianList, loading, error, setError } = useCbtOverview(sandboxRole);
   const [selectedId, setSelectedId] = useState("");
   const [peserta, setPeserta] = useState<PesertaMonitoring[]>([]);
+  const [batasToleransi, setBatasToleransi] = useState(3);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -2247,9 +2249,12 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
     try {
       const headers = sandboxHeaders(sandboxRole);
       const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${ujianId}/monitoring`, headers ? { headers } : undefined);
-      const body = (await res.json()) as { peserta?: PesertaMonitoring[]; error?: string };
+      const body = (await res.json()) as { peserta?: PesertaMonitoring[]; batasToleransiKeluarTab?: number; error?: string };
       if (!res.ok) throw new Error(body.error || "Gagal memuat monitoring.");
       setPeserta(body.peserta ?? []);
+      if (typeof body.batasToleransiKeluarTab === "number") {
+        setBatasToleransi(body.batasToleransiKeluarTab);
+      }
     } catch (failure) {
       setError(describeFetchError(failure, "Data monitoring belum dapat dimuat."));
     }
@@ -2259,9 +2264,32 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
     if (selectedId) void loadMonitoring(selectedId);
   }, [selectedId, loadMonitoring]);
 
+  async function unlockPeserta(siswaId: string) {
+    if (!selectedId) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${selectedId}/buka-kunci-peserta`, {
+        method: "POST",
+        headers: sandboxHeaders(sandboxRole, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ siswaId }),
+      });
+      const body = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(body.error || "Kunci sesi peserta belum dapat dibuka.");
+      setNotice(body.message || "Kunci sesi peserta dibuka.");
+      await loadMonitoring(selectedId);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Kunci sesi peserta belum dapat dibuka."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function resetPeserta(siswaId: string) {
     if (!selectedId) return;
     setBusy(true);
+    setError("");
     setNotice("");
     try {
       const res = await fetchWithTimeout(`/api/sekolah/cbt/ujian/${selectedId}/reset-peserta`, {
@@ -2282,6 +2310,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
 
   const belumMulai = peserta.filter((p) => p.status === "BELUM_MULAI").length;
   const mengerjakan = peserta.filter((p) => p.status === "SEDANG_MENGERJAKAN").length;
+  const terkunci = peserta.filter((p) => p.status === "TERKUNCI").length;
   const selesai = peserta.filter((p) => p.status === "SELESAI").length;
 
   return (
@@ -2289,7 +2318,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
       <DashboardHero
         eyebrow="Pengawas CBT · Paket Reguler+"
         title="Monitoring Ujian Live"
-        description="Pantau status peserta secara langsung per sesi ujian (Belum Mulai, Sedang Mengerjakan, Selesai, skor otomatis PG) serta reset sesi peserta bila terkendala jaringan."
+        description="Pantau status peserta secara langsung per sesi ujian (Belum Mulai, Sedang Mengerjakan, Terkunci Anti-Contek, Selesai), buka kunci peserta yang terkendala, atau reset sesi bila perlu."
         action={
           <button type="button" onClick={() => selectedId && void loadMonitoring(selectedId)} className="dashboard-hero-action">
             <RefreshCw size={15} />
@@ -2308,9 +2337,10 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
             {ujianList.map((u) => <option key={u.id} value={u.id}>{u.judul} — {u.kelas.nama} (Token: {u.tokenKode || "-"})</option>)}
           </select>
         </label>
-        <div className="flex gap-3 text-xs font-bold">
+        <div className="flex flex-wrap gap-2 text-xs font-bold">
           <span className="rounded-xl bg-slate-200 px-3 py-2 text-slate-800">Belum Mulai: {belumMulai}</span>
           <span className="rounded-xl bg-amber-100 px-3 py-2 text-amber-900">Mengerjakan: {mengerjakan}</span>
+          {terkunci > 0 && <span className="rounded-xl bg-rose-100 px-3 py-2 text-rose-900">Terkunci: {terkunci}</span>}
           <span className="rounded-xl bg-emerald-100 px-3 py-2 text-emerald-900">Selesai: {selesai}</span>
         </div>
       </div>
@@ -2328,7 +2358,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
                 <th className="px-4 py-3">Status Sesi</th>
                 <th className="px-4 py-3 text-center">Terjawab</th>
                 <th className="px-4 py-3 text-center">Nilai PG</th>
-                <th className="px-4 py-3 text-center">Keluar Tab</th>
+                <th className="px-4 py-3 text-center">Keluar Tab (Batas {batasToleransi}x)</th>
                 <th className="px-4 py-3 text-right">Aksi Pengawas</th>
               </tr>
             </thead>
@@ -2343,22 +2373,49 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
                     <span className={`inline-flex rounded-md px-2.5 py-1 text-[11px] font-extrabold ${
                       p.status === "SELESAI"
                         ? "bg-emerald-100 text-emerald-900"
-                        : p.status === "SEDANG_MENGERJAKAN"
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-slate-200 text-slate-700"
+                        : p.status === "TERKUNCI"
+                          ? "bg-rose-100 text-rose-900"
+                          : p.status === "SEDANG_MENGERJAKAN"
+                            ? "bg-amber-100 text-amber-900"
+                            : "bg-slate-200 text-slate-700"
                     }`}>
-                      {p.status.replace(/_/g, " ")}
+                      {p.status === "TERKUNCI" ? "TERKUNCI (ANTI-CONTEK)" : p.status.replace(/_/g, " ")}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-center tabular-nums font-semibold">{p.terjawab} / {p.totalSoal}</td>
                   <td className="px-4 py-3 text-center tabular-nums font-black text-sky-700">{p.nilai !== null ? p.nilai : "-"}</td>
-                  <td className="px-4 py-3 text-center tabular-nums">{p.tabViolations}x</td>
+                  <td className={`px-4 py-3 text-center tabular-nums font-bold ${
+                    p.tabViolations > batasToleransi
+                      ? "text-rose-700"
+                      : p.tabViolations > 0
+                        ? "text-amber-700"
+                        : ""
+                  }`}>
+                    {p.tabViolations} / {batasToleransi}x
+                  </td>
                   <td className="px-4 py-3 text-right">
-                    {p.status !== "BELUM_MULAI" && (
-                      <button type="button" disabled={busy} onClick={() => void resetPeserta(p.siswaId)} className="inline-flex items-center gap-1 rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50">
-                        <RotateCcw size={12} /> Reset Sesi
-                      </button>
-                    )}
+                    <div className="inline-flex flex-wrap justify-end gap-1.5">
+                      {p.status === "TERKUNCI" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void unlockPeserta(p.siswaId)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                        >
+                          <Unlock size={12} aria-hidden="true" /> Buka Kunci
+                        </button>
+                      )}
+                      {p.status !== "BELUM_MULAI" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void resetPeserta(p.siswaId)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          <RotateCcw size={12} aria-hidden="true" /> Reset Sesi
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -2486,7 +2543,7 @@ export function CbtPengaturanView() {
                 className={fieldCls(isDark)}
               />
               <span className={`mt-1 block text-[11px] font-normal ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                Isi 0 untuk mengunci tanpa toleransi keluar tab.
+                Peserta mendapat peringatan hingga batas ini. Pelanggaran berikutnya otomatis mengunci layar soal hingga dibuka pengawas di Monitoring Live (atau siswa mengumpulkan jawaban). Isi 0 untuk langsung mengunci pada pindah tab pertama.
               </span>
             </label>
             <label className="block text-xs font-bold">

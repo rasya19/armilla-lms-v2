@@ -1909,7 +1909,7 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
         return res.status(403).json({ error: "Anda tidak memiliki akses untuk memantau ujian ini." });
       }
 
-      const [students, attempts] = await Promise.all([
+      const [students, attempts, settings] = await Promise.all([
         prisma.siswa.findMany({
           where: { sekolahId, kelasId: ujian.kelasId, status: "Aktif" },
           select: { id: true, nama: true, nisn: true },
@@ -1919,15 +1919,25 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
           where: { ujianId: ujian.id },
           include: { _count: { select: { jawaban: true } } },
         }),
+        prisma.cbtPengaturan.findUnique({
+          where: { sekolahId },
+          select: { batasToleransiKeluarTab: true },
+        }).catch(() => null),
       ]);
+      const batasToleransiKeluarTab = typeof settings?.batasToleransiKeluarTab === "number"
+        ? Math.max(0, Math.min(20, Math.round(settings.batasToleransiKeluarTab)))
+        : 3;
 
       const attemptMap = new Map(attempts.map((a) => [a.siswaId, a]));
       const peserta = students.map((student) => {
         const attempt = attemptMap.get(student.id);
+        const tabViolations = attempt?.tabViolations ?? 0;
         const status = attempt
           ? attempt.dikumpulkanPada
             ? "SELESAI"
-            : attempt.status || "SEDANG_MENGERJAKAN"
+            : attempt.status === "TERKUNCI" || tabViolations > batasToleransiKeluarTab
+              ? "TERKUNCI"
+              : attempt.status || "SEDANG_MENGERJAKAN"
           : "BELUM_MULAI";
         return {
           siswaId: student.id,
@@ -1940,14 +1950,49 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
           terjawab: attempt?._count.jawaban ?? 0,
           totalSoal: ujian._count.soal,
           nilai: attempt?.nilai ?? null,
-          tabViolations: attempt?.tabViolations ?? 0,
+          tabViolations,
         };
       });
 
-      return res.json({ ujian, peserta });
+      return res.json({ ujian, peserta, batasToleransiKeluarTab });
     } catch (error) {
       console.error("Gagal memuat monitoring CBT:", error);
       return res.status(503).json({ error: "Data monitoring ujian belum dapat dimuat." });
+    }
+  });
+
+  router.post("/cbt/ujian/:id/buka-kunci-peserta", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const { sekolahId } = auth.session;
+
+      const siswaId = cleanText(req.body?.siswaId, 100);
+      if (!siswaId) return res.status(400).json({ error: "ID peserta wajib diisi." });
+
+      const ujian = await prisma.ujian.findFirst({ where: { id: req.params.id, sekolahId }, select: { id: true, guruId: true, kelasId: true, mapelId: true } });
+      if (!ujian) return res.status(404).json({ error: "Paket ujian tidak ditemukan." });
+      if (!await canTeacherAccessExam(auth.session, ujian)) {
+        return res.status(403).json({ error: "Anda tidak memiliki akses untuk membuka kunci peserta pada ujian ini." });
+      }
+
+      const attempt = await prisma.percobaanUjian.findUnique({
+        where: { ujianId_siswaId: { ujianId: ujian.id, siswaId } },
+        select: { id: true, dikumpulkanPada: true, status: true },
+      });
+      if (!attempt) return res.status(404).json({ error: "Sesi ujian peserta tidak ditemukan." });
+      if (attempt.dikumpulkanPada || attempt.status === "SELESAI") {
+        return res.status(409).json({ error: "Sesi peserta sudah selesai dikumpulkan. Gunakan Reset Sesi jika ingin mengulang." });
+      }
+
+      await prisma.percobaanUjian.update({
+        where: { id: attempt.id },
+        data: { status: "SEDANG_MENGERJAKAN", tabViolations: 0 },
+      });
+      return res.json({ message: "Kunci sesi peserta berhasil dibuka. Peserta dapat melanjutkan ujian tanpa kehilangan draf jawaban." });
+    } catch (error) {
+      console.error("Gagal membuka kunci sesi peserta CBT:", error);
+      return res.status(503).json({ error: "Kunci sesi peserta belum dapat dibuka." });
     }
   });
 

@@ -45,10 +45,11 @@ function isAttemptFinalized(attempt: { dikumpulkanPada?: Date | null; status?: s
   return normalizedStatus === "SELESAI" || normalizedStatus === "COMPLETED";
 }
 
-function isAttemptLocked(attempt: { status?: string | null; tabViolations?: number | null } | null | undefined, maxTabTolerance: number): boolean {
+function isFocusLockRequired(attempt: { status?: string | null; tabViolations?: number | null } | null | undefined, maxTabTolerance: number): boolean {
+  if (maxTabTolerance === 0) return true;
   if (!attempt) return false;
   const normalizedStatus = typeof attempt.status === "string" ? attempt.status.trim().toUpperCase() : "";
-  if (normalizedStatus === "TERKUNCI") return true;
+  if (normalizedStatus === "MODE_FOKUS" || normalizedStatus === "TERKUNCI") return true;
   const violations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
   return violations > maxTabTolerance;
 }
@@ -209,11 +210,12 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
         if (now > deadline) return { status: 409, error: "Waktu pengerjaan telah berakhir." };
         const batasToleransiKeluarTab = await resolveSchoolTabTolerance(s.sekolahId);
         const tabViolations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
-        const terkunci = isAttemptLocked(attempt, batasToleransiKeluarTab);
-        if (terkunci && attempt.status !== "TERKUNCI") {
+        const modeFokusWajib = isFocusLockRequired(attempt, batasToleransiKeluarTab);
+        const nextStatus = modeFokusWajib ? "MODE_FOKUS" : (attempt.status || "SEDANG_MENGERJAKAN");
+        if (modeFokusWajib && attempt.status !== "MODE_FOKUS") {
           await tx.percobaanUjian.update({
             where: { id: attempt.id },
-            data: { status: "TERKUNCI" },
+            data: { status: "MODE_FOKUS" },
           });
         }
         const safeExam = sanitizeStudentExamPayload(exam);
@@ -226,8 +228,9 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
               batasToleransiKeluarTab,
               tabViolations,
               sisaToleransi: Math.max(0, batasToleransiKeluarTab - tabViolations),
-              terkunci,
-              status: terkunci ? "TERKUNCI" : (attempt.status || "SEDANG_MENGERJAKAN"),
+              modeFokusWajib,
+              terkunci: modeFokusWajib,
+              status: nextStatus,
             },
           },
         };
@@ -252,12 +255,13 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
       if (!attempt) return res.status(404).json({ error: "Sesi ujian belum dimulai." });
       const tabViolations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
       const selesai = isAttemptFinalized(attempt);
-      const terkunci = !selesai && isAttemptLocked(attempt, batasToleransiKeluarTab);
+      const modeFokusWajib = !selesai && isFocusLockRequired(attempt, batasToleransiKeluarTab);
       const deadline = new Date(Math.min(exam.selesai.getTime(), attempt.dimulaiPada.getTime() + exam.durasiMenit * 60000));
       return res.json({
-        status: selesai ? "SELESAI" : terkunci ? "TERKUNCI" : (attempt.status || "SEDANG_MENGERJAKAN"),
+        status: selesai ? "SELESAI" : modeFokusWajib ? "MODE_FOKUS" : (attempt.status || "SEDANG_MENGERJAKAN"),
         selesai,
-        terkunci,
+        modeFokusWajib,
+        terkunci: modeFokusWajib,
         tabViolations,
         batasToleransiKeluarTab,
         sisaToleransi: Math.max(0, batasToleransiKeluarTab - tabViolations),
@@ -284,23 +288,9 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
         if (isAttemptFinalized(attempt)) return { kind: "finalized" as const };
 
         const currentViolations = typeof attempt.tabViolations === "number" ? attempt.tabViolations : 0;
-        if (isAttemptLocked(attempt, batasToleransiKeluarTab)) {
-          if (attempt.status !== "TERKUNCI") {
-            await tx.percobaanUjian.update({ where: { id: attempt.id }, data: { status: "TERKUNCI" } });
-          }
-          return {
-            kind: "ok" as const,
-            tabViolations: currentViolations,
-            batasToleransiKeluarTab,
-            sisaToleransi: 0,
-            terkunci: true,
-            status: "TERKUNCI",
-          };
-        }
-
-        const nextViolations = currentViolations + 1;
-        const shouldLock = nextViolations > batasToleransiKeluarTab;
-        const nextStatus = shouldLock ? "TERKUNCI" : (attempt.status || "SEDANG_MENGERJAKAN");
+        const nextViolations = Math.min(99, currentViolations + 1);
+        const modeFokusWajib = batasToleransiKeluarTab === 0 || nextViolations > batasToleransiKeluarTab || attempt.status === "MODE_FOKUS" || attempt.status === "TERKUNCI";
+        const nextStatus = modeFokusWajib ? "MODE_FOKUS" : (attempt.status || "SEDANG_MENGERJAKAN");
         await tx.percobaanUjian.update({
           where: { id: attempt.id },
           data: {
@@ -313,7 +303,8 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
           tabViolations: nextViolations,
           batasToleransiKeluarTab,
           sisaToleransi: Math.max(0, batasToleransiKeluarTab - nextViolations),
-          terkunci: shouldLock,
+          modeFokusWajib,
+          terkunci: modeFokusWajib,
           status: nextStatus,
         };
       });
@@ -323,6 +314,7 @@ export function examRoutes(getSession: (req: Request) => Promise<Session | null>
         tabViolations: result.tabViolations,
         batasToleransiKeluarTab: result.batasToleransiKeluarTab,
         sisaToleransi: result.sisaToleransi,
+        modeFokusWajib: result.modeFokusWajib,
         terkunci: result.terkunci,
         status: result.status,
       });

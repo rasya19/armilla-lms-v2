@@ -158,42 +158,51 @@ test("CBT anti-cheat enforces CbtPengaturan batasToleransiKeluarTab, locks after
     const startRes = await call("/api/lms/ujian/ujian-ac/mulai", "POST", "SISWA", {});
     assert.equal(startRes.status, 200);
     const startBody = (await startRes.json()) as {
-      antiCheat: { batasToleransiKeluarTab: number; tabViolations: number; sisaToleransi: number; terkunci: boolean };
+      antiCheat: { batasToleransiKeluarTab: number; tabViolations: number; sisaToleransi: number; modeFokusWajib: boolean; terkunci: boolean; status: string };
     };
     assert.deepEqual(startBody.antiCheat, {
       batasToleransiKeluarTab: 3,
       tabViolations: 0,
       sisaToleransi: 3,
+      modeFokusWajib: false,
       terkunci: false,
       status: "SEDANG_MENGERJAKAN",
     });
 
-    // 2. Tab switches 1, 2, 3 -> warning only, still unlocked
+    // 2. Tab switches 1, 2, 3 -> warning only, focus lock not yet forced
     for (let i = 1; i <= 3; i++) {
       const vRes = await call("/api/lms/ujian/ujian-ac/pelanggaran", "POST", "SISWA", { alasan: "PINDAH_TAB" });
       assert.equal(vRes.status, 200);
-      const vBody = (await vRes.json()) as { tabViolations: number; sisaToleransi: number; terkunci: boolean };
+      const vBody = (await vRes.json()) as { tabViolations: number; sisaToleransi: number; modeFokusWajib: boolean };
       assert.equal(vBody.tabViolations, i);
       assert.equal(vBody.sisaToleransi, 3 - i);
-      assert.equal(vBody.terkunci, false);
+      assert.equal(vBody.modeFokusWajib, false);
     }
 
-    // 3. 4th tab switch (> 3) -> immediately LOCKS session
+    // 3. 4th tab switch (> 3) -> engages mandatory MODE_FOKUS (forces fullscreen completion)
     const lockRes = await call("/api/lms/ujian/ujian-ac/pelanggaran", "POST", "SISWA", { alasan: "PINDAH_TAB" });
     assert.equal(lockRes.status, 200);
-    const lockBody = (await lockRes.json()) as { tabViolations: number; terkunci: boolean; status: string };
+    const lockBody = (await lockRes.json()) as { tabViolations: number; modeFokusWajib: boolean; status: string };
     assert.equal(lockBody.tabViolations, 4);
-    assert.equal(lockBody.terkunci, true);
-    assert.equal(lockBody.status, "TERKUNCI");
+    assert.equal(lockBody.modeFokusWajib, true);
+    assert.equal(lockBody.status, "MODE_FOKUS");
 
-    // 4. Refresh / re-enter /mulai cannot bypass lock
+    // 3b. Repeated violation while in MODE_FOKUS continues counting (5x) so proctor sees all attempts
+    const fifthRes = await call("/api/lms/ujian/ujian-ac/pelanggaran", "POST", "SISWA", { alasan: "KELUAR_LAYAR_PENUH" });
+    assert.equal(fifthRes.status, 200);
+    const fifthBody = (await fifthRes.json()) as { tabViolations: number; modeFokusWajib: boolean; status: string };
+    assert.equal(fifthBody.tabViolations, 5);
+    assert.equal(fifthBody.modeFokusWajib, true);
+    assert.equal(fifthBody.status, "MODE_FOKUS");
+
+    // 4. Refresh / re-enter /mulai keeps MODE_FOKUS active (cannot bypass)
     const resumeRes = await call("/api/lms/ujian/ujian-ac/mulai", "POST", "SISWA", {});
     assert.equal(resumeRes.status, 200);
-    const resumeBody = (await resumeRes.json()) as { antiCheat: { terkunci: boolean; tabViolations: number } };
-    assert.equal(resumeBody.antiCheat.terkunci, true);
-    assert.equal(resumeBody.antiCheat.tabViolations, 4);
+    const resumeBody = (await resumeRes.json()) as { antiCheat: { modeFokusWajib: boolean; tabViolations: number } };
+    assert.equal(resumeBody.antiCheat.modeFokusWajib, true);
+    assert.equal(resumeBody.antiCheat.tabViolations, 5);
 
-    // 5. Unauthorized teacher cannot unlock; Admin unlocks flexibly without wiping attempt
+    // 5. Unauthorized teacher cannot reset violation; Admin resets flexibly without wiping attempt
     const forbiddenUnlock = await call("/api/sekolah/cbt/ujian/ujian-ac/buka-kunci-peserta", "POST", "GURU_OTHER", { siswaId: "siswa-1" });
     assert.equal(forbiddenUnlock.status, 403);
 
@@ -202,21 +211,21 @@ test("CBT anti-cheat enforces CbtPengaturan batasToleransiKeluarTab, locks after
 
     const statusRes = await call("/api/lms/ujian/ujian-ac/status-sesi", "GET", "SISWA");
     assert.equal(statusRes.status, 200);
-    const statusBody = (await statusRes.json()) as { terkunci: boolean; tabViolations: number; status: string };
-    assert.equal(statusBody.terkunci, false);
+    const statusBody = (await statusRes.json()) as { modeFokusWajib: boolean; tabViolations: number; status: string };
+    assert.equal(statusBody.modeFokusWajib, false);
     assert.equal(statusBody.tabViolations, 0);
     assert.equal(statusBody.status, "SEDANG_MENGERJAKAN");
 
-    // 6. Strict setting (batasToleransiKeluarTab = 0): locks on 1st tab switch
+    // 6. Strict setting (batasToleransiKeluarTab = 0): engages MODE_FOKUS immediately on /mulai (0 tolerance)
     configuredTolerance = 0;
-    const strictLock = await call("/api/lms/ujian/ujian-ac/pelanggaran", "POST", "SISWA", { alasan: "PINDAH_TAB" });
-    assert.equal(strictLock.status, 200);
-    const strictBody = (await strictLock.json()) as { tabViolations: number; batasToleransiKeluarTab: number; terkunci: boolean };
-    assert.equal(strictBody.batasToleransiKeluarTab, 0);
-    assert.equal(strictBody.tabViolations, 1);
-    assert.equal(strictBody.terkunci, true);
+    const strictStart = await call("/api/lms/ujian/ujian-ac/mulai", "POST", "SISWA", {});
+    assert.equal(strictStart.status, 200);
+    const strictStartBody = (await strictStart.json()) as { antiCheat: { batasToleransiKeluarTab: number; modeFokusWajib: boolean; status: string } };
+    assert.equal(strictStartBody.antiCheat.batasToleransiKeluarTab, 0);
+    assert.equal(strictStartBody.antiCheat.modeFokusWajib, true);
+    assert.equal(strictStartBody.antiCheat.status, "MODE_FOKUS");
 
-    // 7. Student can still finalize & submit saved draft from lock screen
+    // 7. Student finishes and submits normally in MODE_FOKUS
     const submitRes = await call("/api/lms/ujian/ujian-ac/kumpulkan", "POST", "SISWA", { jawaban: { q1: "A" } });
     assert.equal(submitRes.status, 200);
     const submitBody = (await submitRes.json()) as { success: boolean; nilai: number };

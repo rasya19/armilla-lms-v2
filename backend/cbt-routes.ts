@@ -1935,8 +1935,8 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
         const status = attempt
           ? attempt.dikumpulkanPada
             ? "SELESAI"
-            : attempt.status === "TERKUNCI" || tabViolations > batasToleransiKeluarTab
-              ? "TERKUNCI"
+            : attempt.status === "MODE_FOKUS" || attempt.status === "TERKUNCI" || tabViolations > batasToleransiKeluarTab || batasToleransiKeluarTab === 0
+              ? "MODE_FOKUS"
               : attempt.status || "SEDANG_MENGERJAKAN"
           : "BELUM_MULAI";
         return {
@@ -1973,7 +1973,7 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
       const ujian = await prisma.ujian.findFirst({ where: { id: req.params.id, sekolahId }, select: { id: true, guruId: true, kelasId: true, mapelId: true } });
       if (!ujian) return res.status(404).json({ error: "Paket ujian tidak ditemukan." });
       if (!await canTeacherAccessExam(auth.session, ujian)) {
-        return res.status(403).json({ error: "Anda tidak memiliki akses untuk membuka kunci peserta pada ujian ini." });
+        return res.status(403).json({ error: "Anda tidak memiliki akses untuk mereset pelanggaran peserta pada ujian ini." });
       }
 
       const attempt = await prisma.percobaanUjian.findUnique({
@@ -1989,7 +1989,7 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
         where: { id: attempt.id },
         data: { status: "SEDANG_MENGERJAKAN", tabViolations: 0 },
       });
-      return res.json({ message: "Kunci sesi peserta berhasil dibuka. Peserta dapat melanjutkan ujian tanpa kehilangan draf jawaban." });
+      return res.json({ message: "Catatan pindah tab peserta direset ke 0; peserta dapat melanjutkan ujian dengan normal." });
     } catch (error) {
       console.error("Gagal membuka kunci sesi peserta CBT:", error);
       return res.status(503).json({ error: "Kunci sesi peserta belum dapat dibuka." });

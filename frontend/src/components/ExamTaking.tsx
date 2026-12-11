@@ -6,8 +6,9 @@ import { useGlassConfirm } from "./GlassConfirm";
 import { useTenantTheme } from "./TenantThemeProvider";
 import {
   ExamAntiCheatBar,
-  ExamAntiCheatLockScreen,
+  ExamAntiCheatFocusGate,
   ExamAntiCheatWarningModal,
+  releaseExamFullscreen,
   useExamAntiCheat,
   type ExamAntiCheatState,
 } from "./useExamAntiCheat";
@@ -56,8 +57,8 @@ export function ExamTaking({ exam, base, onExit, onSubmitted }: { exam: StartedE
   });
 
   useEffect(() => {
-    if (antiCheat.locked) setDrawer(false);
-  }, [antiCheat.locked]);
+    if (antiCheat.needsFocusGate) setDrawer(false);
+  }, [antiCheat.needsFocusGate]);
 
   const submitNow = useCallback(async (isAutoSubmit: boolean) => {
     setBusy(true); setError("");
@@ -74,6 +75,7 @@ export function ExamTaking({ exam, base, onExit, onSubmitted }: { exam: StartedE
       const value: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(typeof value === "object" && value !== null && "error" in value && typeof value.error === "string" ? value.error : "Ujian belum dapat dikumpulkan.");
       try { localStorage.removeItem(key); } catch { /* ignore storage cleanup error */ }
+      await releaseExamFullscreen();
       onSubmitted();
     } catch (failure) {
       console.error("Gagal mengumpulkan ujian:", failure);
@@ -122,30 +124,33 @@ export function ExamTaking({ exam, base, onExit, onSubmitted }: { exam: StartedE
   const seconds = Math.ceil(remaining / 1000);
   return createPortal(<div data-tenant-theme={theme} className="fixed inset-0 z-[60]"><div className="dashboard-canvas glass-area min-h-full text-slate-800"><div className="exam-focus fixed inset-0 overflow-y-auto"><div className="mx-auto max-w-3xl space-y-4 p-4 pb-8 sm:p-6">
     <div className="flex items-center justify-between gap-2">
-      <button type="button" disabled={busy} onClick={onExit} className="font-bold text-indigo-700 underline">Keluar dari ujian</button>
+      {antiCheat.focusLockActive ? (
+        <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-extrabold text-rose-700">Mode Kunci Fokus · Selesaikan ujian hingga kumpulkan</span>
+      ) : (
+        <button type="button" disabled={busy} onClick={onExit} className="font-bold text-indigo-700 underline">Keluar dari ujian</button>
+      )}
       <span className="rounded-full bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-800 tabular-nums" role="timer">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
     </div>
     <ExamAntiCheatBar
       violations={antiCheat.violations}
       maxTolerance={antiCheat.maxTolerance}
-      locked={antiCheat.locked}
+      focusLockActive={antiCheat.focusLockActive}
       canFullscreen={antiCheat.canFullscreen}
       isFullscreen={antiCheat.isFullscreen}
       onToggleFullscreen={antiCheat.toggleFullscreen}
       copyNotice={antiCheat.copyNotice}
     />
-    {antiCheat.locked ? (
-      <ExamAntiCheatLockScreen
+    {antiCheat.needsFocusGate ? (
+      <ExamAntiCheatFocusGate
         examTitle={exam.judul}
         violations={antiCheat.violations}
         maxTolerance={antiCheat.maxTolerance}
         answeredCount={answeredCount}
         totalQuestions={exam.soal.length}
-        busy={busy}
-        checkingUnlock={antiCheat.checkingUnlock}
-        unlockNotice={antiCheat.unlockNotice}
-        onCheckUnlock={antiCheat.checkUnlockStatus}
-        onSubmitNow={() => void submit()}
+        canFullscreen={antiCheat.canFullscreen}
+        fullscreenError={antiCheat.fullscreenError}
+        resumeCooldownSec={antiCheat.resumeCooldownSec}
+        onEnterFocus={antiCheat.enterFocusAndResume}
       />
     ) : (
       <div className="dashboard-glass select-none rounded-3xl p-6 backdrop-blur-2xl sm:p-8">
@@ -160,8 +165,8 @@ export function ExamTaking({ exam, base, onExit, onSubmitted }: { exam: StartedE
     {storageError && <p role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">{storageError}</p>}
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     {!remaining && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">Waktu habis. Draf tetap ada di perangkat; hubungi guru untuk bantuan.</p>}
-    {!antiCheat.locked && <div className="sticky bottom-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/60 bg-white/90 p-3 shadow-xl backdrop-blur-xl"><button type="button" disabled={index === 0 || busy} onClick={() => setIndex((n) => n - 1)} className="rounded-xl px-3 py-2 text-sm font-bold text-indigo-800 disabled:opacity-40">← Sebelumnya</button><button type="button" onClick={() => setDrawer(true)} className="rounded-xl bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800">Daftar Soal ({answeredCount}/{exam.soal.length})</button>{index === exam.soal.length - 1 ? <button type="button" disabled={busy || !remaining} onClick={() => void submit()} className="master-primary disabled:opacity-50">Selesai &amp; Kumpulkan</button> : <button type="button" onClick={() => setIndex((n) => n + 1)} className="master-primary">Selanjutnya →</button>}</div>}
+    {!antiCheat.needsFocusGate && <div className="sticky bottom-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/60 bg-white/90 p-3 shadow-xl backdrop-blur-xl"><button type="button" disabled={index === 0 || busy} onClick={() => setIndex((n) => n - 1)} className="rounded-xl px-3 py-2 text-sm font-bold text-indigo-800 disabled:opacity-40">← Sebelumnya</button><button type="button" onClick={() => setDrawer(true)} className="rounded-xl bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800">Daftar Soal ({answeredCount}/{exam.soal.length})</button>{index === exam.soal.length - 1 ? <button type="button" disabled={busy || !remaining} onClick={() => void submit()} className="master-primary disabled:opacity-50">Selesai &amp; Kumpulkan</button> : <button type="button" onClick={() => setIndex((n) => n + 1)} className="master-primary">Selanjutnya →</button>}</div>}
     <ExamAntiCheatWarningModal warning={antiCheat.warningModal} onDismiss={antiCheat.dismissWarning} />
-    {drawer && !antiCheat.locked && <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60"><div role="dialog" aria-modal="true" aria-label="Daftar soal" onKeyDown={(event) => { if (event.key === "Escape") setDrawer(false); }} className="animate-page-enter w-full max-w-2xl rounded-t-3xl bg-white p-6 text-slate-900 shadow-2xl"><div className="flex justify-between"><h2 className="font-bold">Daftar Soal</h2><button type="button" autoFocus onClick={() => setDrawer(false)} className="font-bold text-indigo-700">Tutup</button></div><div className="mt-4 grid max-h-64 grid-cols-5 gap-2 overflow-y-auto sm:grid-cols-8">{exam.soal.map((item, i) => <button key={item.id} type="button" aria-label={`Soal ${i + 1}, ${answers[item.id]?.trim() ? "terjawab" : "belum dijawab"}`} onClick={() => { setIndex(i); setDrawer(false); }} className={`rounded-xl p-3 font-bold ${answers[item.id]?.trim() ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{i + 1}</button>)}</div></div></div>}
+    {drawer && !antiCheat.needsFocusGate && <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60"><div role="dialog" aria-modal="true" aria-label="Daftar soal" onKeyDown={(event) => { if (event.key === "Escape") setDrawer(false); }} className="animate-page-enter w-full max-w-2xl rounded-t-3xl bg-white p-6 text-slate-900 shadow-2xl"><div className="flex justify-between"><h2 className="font-bold">Daftar Soal</h2><button type="button" autoFocus onClick={() => setDrawer(false)} className="font-bold text-indigo-700">Tutup</button></div><div className="mt-4 grid max-h-64 grid-cols-5 gap-2 overflow-y-auto sm:grid-cols-8">{exam.soal.map((item, i) => <button key={item.id} type="button" aria-label={`Soal ${i + 1}, ${answers[item.id]?.trim() ? "terjawab" : "belum dijawab"}`} onClick={() => { setIndex(i); setDrawer(false); }} className={`rounded-xl p-3 font-bold ${answers[item.id]?.trim() ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{i + 1}</button>)}</div></div></div>}
   </div></div></div></div>, document.body);
 }

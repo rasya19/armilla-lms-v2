@@ -44,8 +44,9 @@ import { useTenantTheme } from "./TenantThemeProvider";
 import { describeFetchError, fetchWithTimeout, isCallerAborted, readApiErrorMessage } from "./fetchWithTimeout";
 import {
   ExamAntiCheatBar,
-  ExamAntiCheatLockScreen,
+  ExamAntiCheatFocusGate,
   ExamAntiCheatWarningModal,
+  releaseExamFullscreen,
   useExamAntiCheat,
   type ExamAntiCheatState,
 } from "./useExamAntiCheat";
@@ -1948,7 +1949,7 @@ function StudentCbtSection({
             const isFinished = Boolean(attempt?.dikumpulkanPada);
             const isOngoing = !Number.isNaN(startMs) && !Number.isNaN(endMs) && now >= startMs && now <= endMs;
             const isUpcoming = !Number.isNaN(startMs) && now < startMs;
-            const isLocked = Boolean(attempt && !attempt.dikumpulkanPada && attempt.status === "TERKUNCI");
+            const isFocusLocked = Boolean(attempt && !attempt.dikumpulkanPada && (attempt.status === "MODE_FOKUS" || attempt.status === "TERKUNCI"));
             const isInProgress = Boolean(attempt && !attempt.dikumpulkanPada);
             const finalScore = attempt ? (attempt.nilaiOverride ?? attempt.nilai) : null;
 
@@ -1968,8 +1969,8 @@ function StudentCbtSection({
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
                         isFinished
                           ? "bg-emerald-100 text-emerald-800"
-                          : isLocked
-                            ? "bg-rose-100 text-rose-800"
+                          : isFocusLocked
+                            ? "bg-amber-100 text-amber-900"
                             : isOngoing
                               ? "bg-indigo-100 text-indigo-800"
                               : isUpcoming
@@ -1977,7 +1978,7 @@ function StudentCbtSection({
                                 : "bg-slate-200 text-slate-600"
                       }`}
                     >
-                      {isFinished ? "Selesai" : isLocked ? "Terkunci (Anti-Contek)" : isInProgress ? "Sedang Berjalan" : isOngoing ? "Tersedia Sekarang" : isUpcoming ? "Akan Datang" : "Berakhir"}
+                      {isFinished ? "Selesai" : isFocusLocked ? "Mode Kunci Fokus" : isInProgress ? "Sedang Berjalan" : isOngoing ? "Tersedia Sekarang" : isUpcoming ? "Akan Datang" : "Berakhir"}
                     </span>
                   </div>
 
@@ -2034,8 +2035,8 @@ function StudentCbtSection({
                           ? "Memuat Soal CBT..."
                           : exam.jumlahSoal === 0
                             ? "Soal Belum Tersedia"
-                            : isLocked
-                              ? "Buka Status Kunci / Kumpulkan"
+                            : isFocusLocked
+                              ? "Lanjutkan (Mode Layar Penuh)"
                               : isInProgress
                                 ? "Lanjutkan Mengerjakan Ujian"
                                 : "Mulai Kerjakan Ujian"}
@@ -2202,8 +2203,8 @@ function StudentCbtRunner({
   });
 
   useEffect(() => {
-    if (antiCheat.locked) setDrawerOpen(false);
-  }, [antiCheat.locked]);
+    if (antiCheat.needsFocusGate) setDrawerOpen(false);
+  }, [antiCheat.needsFocusGate]);
 
   const submitExamPayload = useCallback(async (isAutoSubmit: boolean) => {
     setBusy(true);
@@ -2228,6 +2229,7 @@ function StudentCbtRunner({
       } catch {
         // Ignore
       }
+      await releaseExamFullscreen();
       onSubmitted(typeof body?.nilai === "number" ? body.nilai : null);
     } catch (failure: unknown) {
       setError(describeFetchError(failure, "Pengumpulan ujian gagal. Draf Anda tetap tersimpan di perangkat."));
@@ -2312,9 +2314,16 @@ function StudentCbtRunner({
         <div className="exam-focus fixed inset-0 overflow-y-auto">
           <div className="mx-auto max-w-3xl space-y-4 p-4 pb-10 sm:p-6">
             <div className="flex items-center justify-between gap-2">
-              <button type="button" disabled={busy} onClick={onExit} className="text-sm font-bold text-indigo-700 underline">
-                ← Kembali ke Daftar Ujian
-              </button>
+              {antiCheat.focusLockActive ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-xs font-extrabold text-rose-700">
+                  <Lock size={13} aria-hidden="true" />
+                  Mode Kunci Fokus · Selesaikan ujian hingga kumpulkan
+                </span>
+              ) : (
+                <button type="button" disabled={busy} onClick={onExit} className="text-sm font-bold text-indigo-700 underline">
+                  ← Kembali ke Daftar Ujian
+                </button>
+              )}
               <span
                 role="timer"
                 className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono text-sm font-extrabold tabular-nums ${
@@ -2329,25 +2338,24 @@ function StudentCbtRunner({
             <ExamAntiCheatBar
               violations={antiCheat.violations}
               maxTolerance={antiCheat.maxTolerance}
-              locked={antiCheat.locked}
+              focusLockActive={antiCheat.focusLockActive}
               canFullscreen={antiCheat.canFullscreen}
               isFullscreen={antiCheat.isFullscreen}
               onToggleFullscreen={antiCheat.toggleFullscreen}
               copyNotice={antiCheat.copyNotice}
             />
 
-            {antiCheat.locked ? (
-              <ExamAntiCheatLockScreen
+            {antiCheat.needsFocusGate ? (
+              <ExamAntiCheatFocusGate
                 examTitle={exam.judul}
                 violations={antiCheat.violations}
                 maxTolerance={antiCheat.maxTolerance}
                 answeredCount={answeredCount}
                 totalQuestions={exam.soal.length}
-                busy={busy}
-                checkingUnlock={antiCheat.checkingUnlock}
-                unlockNotice={antiCheat.unlockNotice}
-                onCheckUnlock={antiCheat.checkUnlockStatus}
-                onSubmitNow={() => void handleSubmit()}
+                canFullscreen={antiCheat.canFullscreen}
+                fullscreenError={antiCheat.fullscreenError}
+                resumeCooldownSec={antiCheat.resumeCooldownSec}
+                onEnterFocus={antiCheat.enterFocusAndResume}
               />
             ) : (
             <div className="dashboard-glass select-none rounded-3xl p-5 sm:p-7">
@@ -2453,7 +2461,7 @@ function StudentCbtRunner({
               </p>
             )}
 
-            {!antiCheat.locked && (
+            {!antiCheat.needsFocusGate && (
             <div className="sticky bottom-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/70 bg-white/95 p-3 shadow-xl backdrop-blur-xl">
               <button
                 type="button"
@@ -2493,7 +2501,7 @@ function StudentCbtRunner({
 
             <ExamAntiCheatWarningModal warning={antiCheat.warningModal} onDismiss={antiCheat.dismissWarning} />
 
-            {drawerOpen && !antiCheat.locked && (
+            {drawerOpen && !antiCheat.needsFocusGate && (
               <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
                 <div role="dialog" aria-modal="true" aria-label="Navigasi nomor soal" className="w-full max-w-xl rounded-t-3xl bg-white p-5 text-slate-900 shadow-2xl sm:rounded-3xl">
                   <div className="flex items-center justify-between">

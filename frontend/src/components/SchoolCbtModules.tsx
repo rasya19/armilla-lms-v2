@@ -190,7 +190,7 @@ type PesertaMonitoring = {
   siswaId: string;
   nama: string;
   nisn: string;
-  status: "BELUM_MULAI" | "SEDANG_MENGERJAKAN" | "TERKUNCI" | "SELESAI";
+  status: "BELUM_MULAI" | "SEDANG_MENGERJAKAN" | "MODE_FOKUS" | "TERKUNCI" | "SELESAI";
   dimulaiPada: string | null;
   dikumpulkanPada: string | null;
   terjawab: number;
@@ -2310,7 +2310,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
 
   const belumMulai = peserta.filter((p) => p.status === "BELUM_MULAI").length;
   const mengerjakan = peserta.filter((p) => p.status === "SEDANG_MENGERJAKAN").length;
-  const terkunci = peserta.filter((p) => p.status === "TERKUNCI").length;
+  const modeFokus = peserta.filter((p) => p.status === "MODE_FOKUS" || p.status === "TERKUNCI").length;
   const selesai = peserta.filter((p) => p.status === "SELESAI").length;
 
   return (
@@ -2318,7 +2318,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
       <DashboardHero
         eyebrow="Pengawas CBT · Paket Reguler+"
         title="Monitoring Ujian Live"
-        description="Pantau status peserta secara langsung per sesi ujian (Belum Mulai, Sedang Mengerjakan, Terkunci Anti-Contek, Selesai), buka kunci peserta yang terkendala, atau reset sesi bila perlu."
+        description="Pantau status peserta secara langsung per sesi ujian (Belum Mulai, Sedang Mengerjakan, Mode Fokus Anti-Contek, Selesai), reset catatan pindah tab, atau reset sesi bila perlu."
         action={
           <button type="button" onClick={() => selectedId && void loadMonitoring(selectedId)} className="dashboard-hero-action">
             <RefreshCw size={15} />
@@ -2340,7 +2340,7 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
         <div className="flex flex-wrap gap-2 text-xs font-bold">
           <span className="rounded-xl bg-slate-200 px-3 py-2 text-slate-800">Belum Mulai: {belumMulai}</span>
           <span className="rounded-xl bg-amber-100 px-3 py-2 text-amber-900">Mengerjakan: {mengerjakan}</span>
-          {terkunci > 0 && <span className="rounded-xl bg-rose-100 px-3 py-2 text-rose-900">Terkunci: {terkunci}</span>}
+          {modeFokus > 0 && <span className="rounded-xl bg-rose-100 px-3 py-2 text-rose-900">Mode Fokus: {modeFokus}</span>}
           <span className="rounded-xl bg-emerald-100 px-3 py-2 text-emerald-900">Selesai: {selesai}</span>
         </div>
       </div>
@@ -2373,13 +2373,13 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
                     <span className={`inline-flex rounded-md px-2.5 py-1 text-[11px] font-extrabold ${
                       p.status === "SELESAI"
                         ? "bg-emerald-100 text-emerald-900"
-                        : p.status === "TERKUNCI"
+                        : p.status === "MODE_FOKUS" || p.status === "TERKUNCI"
                           ? "bg-rose-100 text-rose-900"
                           : p.status === "SEDANG_MENGERJAKAN"
                             ? "bg-amber-100 text-amber-900"
                             : "bg-slate-200 text-slate-700"
                     }`}>
-                      {p.status === "TERKUNCI" ? "TERKUNCI (ANTI-CONTEK)" : p.status.replace(/_/g, " ")}
+                      {p.status === "MODE_FOKUS" || p.status === "TERKUNCI" ? "MODE FOKUS (KUNCI TAB)" : p.status.replace(/_/g, " ")}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-center tabular-nums font-semibold">{p.terjawab} / {p.totalSoal}</td>
@@ -2395,14 +2395,14 @@ export function CbtMonitoringView({ sandboxRole }: { sandboxRole?: "GURU" | "SIS
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex flex-wrap justify-end gap-1.5">
-                      {p.status === "TERKUNCI" && (
+                      {(p.status === "MODE_FOKUS" || p.status === "TERKUNCI") && (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void unlockPeserta(p.siswaId)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                         >
-                          <Unlock size={12} aria-hidden="true" /> Buka Kunci
+                          <Unlock size={12} aria-hidden="true" /> Reset Pelanggaran
                         </button>
                       )}
                       {p.status !== "BELUM_MULAI" && (
@@ -2543,7 +2543,7 @@ export function CbtPengaturanView() {
                 className={fieldCls(isDark)}
               />
               <span className={`mt-1 block text-[11px] font-normal ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                Peserta mendapat peringatan hingga batas ini. Pelanggaran berikutnya otomatis mengunci layar soal hingga dibuka pengawas di Monitoring Live (atau siswa mengumpulkan jawaban). Isi 0 untuk langsung mengunci pada pindah tab pertama.
+                Peserta mendapat peringatan hingga batas ini, lalu layar dikunci ke Mode Layar Penuh Wajib agar menyelesaikan soal tanpa berpindah tab. Isi 0 untuk langsung mengunci Mode Layar Penuh sejak awal ujian.
               </span>
             </label>
             <label className="block text-xs font-bold">

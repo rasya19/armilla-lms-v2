@@ -3,8 +3,12 @@ import { test } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import {
   clearSchoolAdminResetCode,
+  doesSchoolAdminPhoneMatch,
+  generateTemporarySchoolPassword,
   getSchoolRecoveryCapabilities,
+  getWhatsAppGatewayConfig,
   issueSchoolAdminResetCode,
+  parseSchoolRecoveryIdentifier,
   resetSchoolAdminPasswordScoped,
   verifyAndConsumeSchoolAdminResetCode,
 } from "./school-password-recovery.js";
@@ -269,6 +273,60 @@ test("getSchoolRecoveryCapabilities reflects SMTP and WhatsApp gateway env vars"
     process.env.WA_GATEWAY_URL = "https://wa.example.invalid/send";
     process.env.WA_GATEWAY_TOKEN = "token-123";
     assert.deepEqual(getSchoolRecoveryCapabilities(), { emailEnabled: true, whatsappEnabled: true });
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("doesSchoolAdminPhoneMatch normalizes Indonesian WhatsApp formats and rejects mismatches", () => {
+  assert.equal(doesSchoolAdminPhoneMatch("0812-3456-7890", "+62 812 3456 7890"), true);
+  assert.equal(doesSchoolAdminPhoneMatch("6281234567890", "081234567890"), true);
+  assert.equal(doesSchoolAdminPhoneMatch("081234567890", ""), true);
+  assert.equal(doesSchoolAdminPhoneMatch("081234567890", "081299998888"), false);
+  assert.equal(doesSchoolAdminPhoneMatch(null, "081234567890"), false);
+  assert.equal(doesSchoolAdminPhoneMatch("081234567890", "123"), false);
+});
+
+test("parseSchoolRecoveryIdentifier detects email, Indonesian WhatsApp number, and invalid inputs", () => {
+  assert.deepEqual(parseSchoolRecoveryIdentifier("  PKBM@Example.ID "), {
+    kind: "email",
+    value: "pkbm@example.id",
+  });
+  assert.deepEqual(parseSchoolRecoveryIdentifier("0812-3456-7890"), {
+    kind: "phone",
+    value: "6281234567890",
+  });
+  assert.deepEqual(parseSchoolRecoveryIdentifier("+62 812 3456 7890"), {
+    kind: "phone",
+    value: "6281234567890",
+  });
+  assert.deepEqual(parseSchoolRecoveryIdentifier("not-an-email"), { kind: "invalid" });
+  assert.deepEqual(parseSchoolRecoveryIdentifier("12345"), { kind: "invalid" });
+});
+
+test("generateTemporarySchoolPassword produces strong 10-char mixed password and FONNTE_TOKEN defaults to Fonnte endpoint", () => {
+  const pw = generateTemporarySchoolPassword();
+  assert.equal(pw.length, 10);
+  assert.match(pw, /[A-Z]/);
+  assert.match(pw, /[a-z]/);
+  assert.match(pw, /[0-9]/);
+
+  const prev = {
+    WA_GATEWAY_URL: process.env.WA_GATEWAY_URL,
+    WA_GATEWAY_TOKEN: process.env.WA_GATEWAY_TOKEN,
+    FONNTE_TOKEN: process.env.FONNTE_TOKEN,
+  };
+  try {
+    delete process.env.WA_GATEWAY_URL;
+    delete process.env.WA_GATEWAY_TOKEN;
+    process.env.FONNTE_TOKEN = "fonnte-test-token";
+    assert.deepEqual(getWhatsAppGatewayConfig(), {
+      url: "https://api.fonnte.com/send",
+      token: "fonnte-test-token",
+    });
   } finally {
     for (const [k, v] of Object.entries(prev)) {
       if (v === undefined) delete process.env[k];

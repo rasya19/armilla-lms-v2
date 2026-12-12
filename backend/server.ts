@@ -89,16 +89,16 @@ import {
   verifyMasterRecoveryKey,
 } from "./reset-master-password.js";
 import {
-  clearSchoolAdminResetCode,
+  doesSchoolAdminPhoneMatch,
+  generateTemporarySchoolPassword,
   getSchoolRecoveryCapabilities,
-  issueSchoolAdminResetCode,
   isValidSchoolAdminEmail,
   normalizeSchoolAdminEmail,
+  parseSchoolRecoveryIdentifier,
   resetSchoolAdminPasswordScoped,
-  sendSchoolAdminResetEmail,
-  sendSchoolAdminResetWhatsApp,
+  sendSchoolAdminTemporaryPasswordEmail,
+  sendSchoolAdminTemporaryPasswordWhatsApp,
   verifyAndConsumeSchoolAdminResetCode,
-  type SchoolRecoveryChannel,
 } from "./school-password-recovery.js";
 
 const app = express();
@@ -1351,115 +1351,190 @@ app.get("/api/auth/sekolah/recovery-methods", (_req, res) => {
 
 app.post("/api/auth/sekolah/forgot-password", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const { email, channel } = req.body || {};
-  if (typeof email !== "string" || !isValidSchoolAdminEmail(email)) {
-    return res.status(400).json({ error: "Masukkan alamat email Admin Sekolah yang valid." });
+  const { identifier, email, phone } = req.body || {};
+  const rawInput =
+    typeof identifier === "string" && identifier.trim()
+      ? identifier.trim()
+      : typeof email === "string" && email.trim()
+        ? email.trim()
+        : typeof phone === "string" && phone.trim()
+          ? phone.trim()
+          : "";
+  const parsed = parseSchoolRecoveryIdentifier(rawInput);
+  if (parsed.kind === "invalid") {
+    return res.status(400).json({ error: "Masukkan alamat Email atau Nomor WhatsApp terdaftar yang valid." });
   }
-  const normalizedEmail = normalizeSchoolAdminEmail(email);
+
   const tenantScopeId = req.tenant?.kind === "school" ? req.tenant.id : null;
   const tenantSubject = req.tenant?.kind === "school" ? req.tenant.slug : "single";
   const clientIp = extractRequestIp(req);
 
-  const [ipLimit, emailLimit] = await Promise.all([
+  const [ipLimit, idLimit] = await Promise.all([
     checkActionLimit({ namespace: "school-forgot-ip", subject: `${tenantSubject}:${clientIp}`, maxRequests: 5, windowSeconds: 900 }),
-    checkActionLimit({ namespace: "school-forgot-email", subject: `${tenantSubject}:${normalizedEmail}`, maxRequests: 3, windowSeconds: 900 }),
+    checkActionLimit({ namespace: "school-forgot-id", subject: `${tenantSubject}:${parsed.kind}:${parsed.value}`, maxRequests: 3, windowSeconds: 900 }),
   ]);
-  if (!ipLimit.allowed || !emailLimit.allowed) {
+  if (!ipLimit.allowed || !idLimit.allowed) {
     const retryAfter = Math.max(
       "retryAfter" in ipLimit ? ipLimit.retryAfter : 0,
-      "retryAfter" in emailLimit ? emailLimit.retryAfter : 0,
+      "retryAfter" in idLimit ? idLimit.retryAfter : 0,
     );
     res.setHeader("Retry-After", String(Math.max(1, retryAfter)));
-    return res.status(429).json({ error: "Terlalu banyak permintaan pemulihan. Coba lagi beberapa menit lagi." });
+    return res.status(429).json({ error: "Terlalu banyak permintaan reset password. Coba lagi beberapa menit lagi." });
   }
 
   const capabilities = getSchoolRecoveryCapabilities();
-  const requestedChannel: SchoolRecoveryChannel | null =
-    channel === "whatsapp"
-      ? "whatsapp"
-      : channel === "email"
-        ? "email"
-        : capabilities.emailEnabled
-          ? "email"
-          : capabilities.whatsappEnabled
-            ? "whatsapp"
-            : null;
-
-  if (!requestedChannel || (requestedChannel === "email" && !capabilities.emailEnabled) || (requestedChannel === "whatsapp" && !capabilities.whatsappEnabled)) {
+  if (!capabilities.emailEnabled && !capabilities.whatsappEnabled) {
     return res.status(503).json({
-      error: "Layanan pengiriman kode pemulihan (Email SMTP / WhatsApp Gateway) belum aktif di server. Hubungi pengelola Rasyatech Admin untuk bantuan reset akun.",
+      error: "Layanan pengiriman Email (SMTP) maupun WhatsApp Gateway (Fonnte) belum aktif di server. Hubungi pengelola untuk aktivasi atau bantuan reset akun.",
+      code: "RECOVERY_CHANNEL_NOT_CONFIGURED",
+    });
+  }
+
+  if (parsed.kind === "phone" && !capabilities.whatsappEnabled && !capabilities.emailEnabled) {
+    return res.status(503).json({
+      error: "WhatsApp Gateway (Fonnte) belum dikonfigurasi pada server ini.",
       code: "RECOVERY_CHANNEL_NOT_CONFIGURED",
     });
   }
 
   try {
-    const account = await prisma.akun.findUnique({
-      where: { email: normalizedEmail },
-      select: {
-        id: true,
-        nama: true,
-        email: true,
-        peran: true,
-        aktif: true,
-        sekolahId: true,
-        sekolah: { select: { nama: true, adminPhone: true } },
-      },
-    });
-    const matchesTenant = !tenantScopeId || (account?.sekolahId && account.sekolahId === tenantScopeId);
-    if (account && account.peran === "ADMIN" && account.aktif && account.sekolahId && account.email && matchesTenant) {
-      const schoolName = account.sekolah?.nama || "Lembaga SIPUT PKBM";
-      if (requestedChannel === "email") {
-        const { code, expiresAt } = await issueSchoolAdminResetCode(prisma, {
-          email: normalizedEmail,
-          akunId: account.id,
-          sekolahId: account.sekolahId,
-          tenantScopeId,
-        });
-        try {
-          await sendSchoolAdminResetEmail({
-            to: account.email,
-            nama: account.nama,
-            schoolName,
-            code,
-            expiresAt,
-          });
-        } catch (deliveryError) {
-          await clearSchoolAdminResetCode(prisma, normalizedEmail, tenantScopeId);
-          throw deliveryError;
-        }
-      } else if (requestedChannel === "whatsapp" && account.sekolah?.adminPhone) {
-        const { code, expiresAt } = await issueSchoolAdminResetCode(prisma, {
-          email: normalizedEmail,
-          akunId: account.id,
-          sekolahId: account.sekolahId,
-          tenantScopeId,
-        });
-        const waResult = await sendSchoolAdminResetWhatsApp({
-          phone: account.sekolah.adminPhone,
-          nama: account.nama,
-          schoolName,
-          code,
-          expiresAt,
-        });
-        if (!waResult.sent) {
-          await clearSchoolAdminResetCode(prisma, normalizedEmail, tenantScopeId);
-        }
+    type CandidateAccount = {
+      id: string;
+      nama: string;
+      email: string | null;
+      peran: string;
+      aktif: boolean;
+      sekolahId: string | null;
+      sekolah: { nama: string; adminPhone: string | null } | null;
+    };
+
+    let account: CandidateAccount | null = null;
+    if (parsed.kind === "email") {
+      const found = await prisma.akun.findUnique({
+        where: { email: parsed.value },
+        select: {
+          id: true,
+          nama: true,
+          email: true,
+          peran: true,
+          aktif: true,
+          sekolahId: true,
+          sekolah: { select: { nama: true, adminPhone: true } },
+        },
+      });
+      const matchesTenant = !tenantScopeId || (found?.sekolahId && found.sekolahId === tenantScopeId);
+      if (found && found.peran === "ADMIN" && found.aktif && found.sekolahId && found.email && matchesTenant) {
+        account = found;
+      }
+    } else {
+      const candidates = await prisma.akun.findMany({
+        where: {
+          peran: "ADMIN",
+          aktif: true,
+          sekolahId: tenantScopeId ?? { not: null },
+        },
+        select: {
+          id: true,
+          nama: true,
+          email: true,
+          peran: true,
+          aktif: true,
+          sekolahId: true,
+          sekolah: { select: { nama: true, adminPhone: true } },
+        },
+      });
+      const matched = candidates.filter(
+        (candidate) =>
+          Boolean(candidate.sekolahId && candidate.email) &&
+          doesSchoolAdminPhoneMatch(candidate.sekolah?.adminPhone, parsed.value),
+      );
+      if (matched.length === 1) {
+        account = matched[0];
       }
     }
 
-    const message =
-      requestedChannel === "whatsapp"
-        ? "Jika email terdaftar sebagai Admin Sekolah aktif dan nomor WhatsApp lembaga tersedia, kode pemulihan 8 karakter telah dikirim ke WhatsApp Admin (berlaku 15 menit)."
-        : "Jika email terdaftar sebagai Admin Sekolah aktif pada instansi ini, kode pemulihan 8 karakter telah dikirim ke email Anda (berlaku 15 menit).";
+    if (account && account.email && account.sekolahId) {
+      const schoolName = account.sekolah?.nama || "Lembaga SIPUT PKBM";
+      const temporaryPassword = generateTemporarySchoolPassword();
+      const passwordHash = await hashPassword(temporaryPassword);
 
-    return res.json({ channel: requestedChannel, message });
+      const shouldTryEmail = capabilities.emailEnabled && Boolean(account.email);
+      const shouldTryWhatsapp =
+        capabilities.whatsappEnabled &&
+        Boolean(account.sekolah?.adminPhone) &&
+        (parsed.kind === "phone" || Boolean(account.sekolah?.adminPhone));
+
+      let emailSent = false;
+      let whatsappSent = false;
+
+      const deliveryTasks: Promise<void>[] = [];
+      if (shouldTryEmail) {
+        deliveryTasks.push(
+          sendSchoolAdminTemporaryPasswordEmail({
+            to: account.email,
+            nama: account.nama,
+            schoolName,
+            temporaryPassword,
+          })
+            .then((result) => {
+              emailSent = result.sent;
+            })
+            .catch((err) => {
+              console.error("Gagal mengirim email reset password Admin Sekolah:", err instanceof Error ? err.message : "UnknownError");
+            }),
+        );
+      }
+      if (shouldTryWhatsapp) {
+        deliveryTasks.push(
+          sendSchoolAdminTemporaryPasswordWhatsApp({
+            phone: account.sekolah?.adminPhone,
+            email: account.email,
+            nama: account.nama,
+            schoolName,
+            temporaryPassword,
+          })
+            .then((result) => {
+              whatsappSent = result.sent;
+            })
+            .catch((err) => {
+              console.error("Gagal mengirim WhatsApp reset password Admin Sekolah:", err instanceof Error ? err.message : "UnknownError");
+            }),
+        );
+      }
+
+      if (deliveryTasks.length > 0) {
+        await Promise.all(deliveryTasks);
+      }
+
+      if (!emailSent && !whatsappSent) {
+        if (deliveryTasks.length > 0) {
+          return res.status(503).json({
+            error: "Gagal mengirim password baru melalui Email maupun WhatsApp (Fonnte). Periksa konfigurasi SMTP/Fonnte server atau hubungi pengelola.",
+          });
+        }
+      } else {
+        const updated = await resetSchoolAdminPasswordScoped(prisma, {
+          email: account.email,
+          akunId: account.id,
+          sekolahId: account.sekolahId,
+          passwordHash,
+          tenantScopeId,
+        });
+        if (!updated) {
+          return res.status(503).json({ error: "Reset kata sandi belum dapat diproses saat ini." });
+        }
+        loginFailureLimiter.recordSuccess(loginIp(req), account.email);
+      }
+    }
+
+    return res.json({
+      message:
+        "Jika Email atau Nomor WhatsApp terdaftar sebagai Admin Sekolah aktif pada instansi ini, password baru sementara telah dikirimkan melalui Email dan/atau WhatsApp (Fonnte). Silakan masuk dengan password baru tersebut.",
+    });
   } catch (error) {
-    console.error("Gagal mengirim kode pemulihan Admin Sekolah:", error instanceof Error ? error.message : "UnknownError");
+    console.error("Gagal memproses reset password Admin Sekolah:", error instanceof Error ? error.message : "UnknownError");
     return res.status(503).json({
-      error:
-        requestedChannel === "whatsapp"
-          ? "Gagal mengirim kode pemulihan ke WhatsApp. Coba gunakan metode email atau hubungi pengelola."
-          : "Gagal mengirim email pemulihan. Periksa konfigurasi SMTP server atau hubungi pengelola.",
+      error: "Reset password belum dapat diproses saat ini. Periksa konfigurasi Email (SMTP) atau WhatsApp (Fonnte) server.",
     });
   }
 });

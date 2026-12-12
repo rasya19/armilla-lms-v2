@@ -1,15 +1,28 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import nodemailer from "nodemailer";
 import type { PrismaClient } from "@prisma/client";
-import { isSmtpConfigured, isValidEmailFormat, normalizeMasterEmail } from "./reset-master-password.js";
-import { normalizeIndonesianPhone, sendWhatsAppNotification } from "./notification-payment.js";
+import { isValidEmailFormat, normalizeMasterEmail } from "./reset-master-password.js";
+import { normalizeIndonesianPhone } from "./notification-payment.js";
 
 const RESET_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const RESET_CODE_LENGTH = 8;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_RESET_CODE_ATTEMPTS = 5;
 
+const TEMP_PW_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const TEMP_PW_LOWER = "abcdefghjkmnpqrstuvwxyz";
+const TEMP_PW_DIGITS = "23456789";
+const TEMP_PW_ALL = `${TEMP_PW_UPPER}${TEMP_PW_LOWER}${TEMP_PW_DIGITS}`;
+const TEMP_PW_LENGTH = 10;
+
+const DEFAULT_FONNTE_URL = "https://api.fonnte.com/send";
+
 export type SchoolRecoveryChannel = "email" | "whatsapp";
+
+export type ParsedSchoolRecoveryIdentifier =
+  | { kind: "email"; value: string }
+  | { kind: "phone"; value: string }
+  | { kind: "invalid" };
 
 interface StoredSchoolResetRecord {
   akunId: string;
@@ -29,8 +42,64 @@ export function isValidSchoolAdminEmail(email: string): boolean {
   return isValidEmailFormat(email);
 }
 
+export function parseSchoolRecoveryIdentifier(raw: string): ParsedSchoolRecoveryIdentifier {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 254) return { kind: "invalid" };
+  if (trimmed.includes("@")) {
+    return isValidSchoolAdminEmail(trimmed)
+      ? { kind: "email", value: normalizeSchoolAdminEmail(trimmed) }
+      : { kind: "invalid" };
+  }
+  const normalizedPhone = normalizeIndonesianPhone(trimmed);
+  if (normalizedPhone) {
+    return { kind: "phone", value: normalizedPhone };
+  }
+  return { kind: "invalid" };
+}
+
+export function getSmtpConfig(): {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+} | null {
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASSWORD?.trim() || process.env.SMTP_PASS?.trim();
+  if (!host || !user || !pass) return null;
+
+  const parsedPort = Number.parseInt(process.env.SMTP_PORT?.trim() || "587", 10);
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587;
+  const secure = process.env.SMTP_SECURE === "true" || port === 465;
+  const from = process.env.SMTP_FROM?.trim() || user;
+  return { host, port, secure, user, pass, from };
+}
+
+export function isSchoolSmtpConfigured(): boolean {
+  return getSmtpConfig() !== null;
+}
+
+export function getWhatsAppGatewayConfig(): { url: string; token: string } | null {
+  const customUrl = process.env.WA_GATEWAY_URL?.trim();
+  const customToken = process.env.WA_GATEWAY_TOKEN?.trim();
+  const fonnteToken = process.env.FONNTE_TOKEN?.trim();
+
+  if (customUrl && customToken) {
+    return { url: customUrl, token: customToken };
+  }
+  if (fonnteToken) {
+    return { url: customUrl || DEFAULT_FONNTE_URL, token: fonnteToken };
+  }
+  if (customToken) {
+    return { url: DEFAULT_FONNTE_URL, token: customToken };
+  }
+  return null;
+}
+
 export function isWhatsAppRecoveryConfigured(): boolean {
-  return Boolean(process.env.WA_GATEWAY_URL?.trim() && process.env.WA_GATEWAY_TOKEN?.trim());
+  return getWhatsAppGatewayConfig() !== null;
 }
 
 export function getSchoolRecoveryCapabilities(): {
@@ -38,7 +107,7 @@ export function getSchoolRecoveryCapabilities(): {
   whatsappEnabled: boolean;
 } {
   return {
-    emailEnabled: isSmtpConfigured(),
+    emailEnabled: isSchoolSmtpConfigured(),
     whatsappEnabled: isWhatsAppRecoveryConfigured(),
   };
 }
@@ -69,10 +138,43 @@ export function generateSchoolResetCode(): string {
   return code;
 }
 
+export function generateTemporarySchoolPassword(): string {
+  const bytes = randomBytes(TEMP_PW_LENGTH + 8);
+  const chars: string[] = [
+    TEMP_PW_UPPER[bytes[0] % TEMP_PW_UPPER.length],
+    TEMP_PW_LOWER[bytes[1] % TEMP_PW_LOWER.length],
+    TEMP_PW_DIGITS[bytes[2] % TEMP_PW_DIGITS.length],
+    TEMP_PW_UPPER[bytes[3] % TEMP_PW_UPPER.length],
+  ];
+  for (let i = chars.length; i < TEMP_PW_LENGTH; i++) {
+    chars.push(TEMP_PW_ALL[bytes[i] % TEMP_PW_ALL.length]);
+  }
+  // Fisher-Yates shuffle using remaining random bytes
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = bytes[TEMP_PW_LENGTH + (i % 8)] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join("");
+}
+
 function timingSafeHexEquals(a: string, b: string): boolean {
   const bufA = createHash("sha256").update(a, "utf8").digest();
   const bufB = createHash("sha256").update(b, "utf8").digest();
   return timingSafeEqual(bufA, bufB);
+}
+
+export function doesSchoolAdminPhoneMatch(
+  registeredPhone: string | null | undefined,
+  submittedPhone: string | null | undefined,
+): boolean {
+  const normalizedRegistered = normalizeIndonesianPhone(registeredPhone);
+  if (!normalizedRegistered) return false;
+  if (typeof submittedPhone !== "string" || !submittedPhone.trim()) return true;
+  const normalizedSubmitted = normalizeIndonesianPhone(submittedPhone);
+  if (!normalizedSubmitted) return false;
+  return timingSafeHexEquals(normalizedRegistered, normalizedSubmitted);
 }
 
 export async function issueSchoolAdminResetCode(
@@ -244,77 +346,96 @@ function escapeHtmlText(value: string): string {
   return value.replace(/[<>&"']/g, "");
 }
 
-function formatExpiryWib(expiresAt: Date): string {
-  return expiresAt.toLocaleString("id-ID", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Jakarta",
-  });
+async function sendFonnteOrGatewayMessage(phone: string | null | undefined, message: string): Promise<{ configured: boolean; sent: boolean }> {
+  const config = getWhatsAppGatewayConfig();
+  if (!config) {
+    return { configured: false, sent: false };
+  }
+  const target = normalizeIndonesianPhone(phone);
+  if (!target || !message.trim()) {
+    return { configured: true, sent: false };
+  }
+  try {
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: config.token,
+      },
+      body: JSON.stringify({
+        target,
+        phone: target,
+        message: message.trim(),
+        countryCode: "62",
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      return { configured: true, sent: false };
+    }
+    const payload = (await response.json().catch(() => null)) as { status?: unknown } | null;
+    if (payload && payload.status === false) {
+      return { configured: true, sent: false };
+    }
+    return { configured: true, sent: true };
+  } catch (error) {
+    console.warn("Pengiriman WhatsApp Fonnte gagal:", error instanceof Error ? error.message : "UnknownError");
+    return { configured: true, sent: false };
+  }
 }
 
-export async function sendSchoolAdminResetEmail(params: {
+export async function sendSchoolAdminTemporaryPasswordEmail(params: {
   to: string;
   nama: string;
   schoolName: string;
-  code: string;
-  expiresAt: Date;
+  temporaryPassword: string;
 }): Promise<{ configured: boolean; sent: boolean }> {
-  const host = process.env.SMTP_HOST?.trim();
-  const user = process.env.SMTP_USER?.trim();
-  const pass = process.env.SMTP_PASSWORD?.trim();
-  if (!host || !user || !pass) {
+  const smtp = getSmtpConfig();
+  if (!smtp) {
     return { configured: false, sent: false };
   }
 
-  const parsedPort = Number.parseInt(process.env.SMTP_PORT?.trim() || "587", 10);
-  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587;
-  const secure = process.env.SMTP_SECURE === "true" || port === 465;
-  const from = process.env.SMTP_FROM?.trim() || user;
-
-  const formattedCode = `${params.code.slice(0, 4)}-${params.code.slice(4)}`;
-  const expiryLabel = formatExpiryWib(params.expiresAt);
   const safeName = escapeHtmlText(params.nama);
   const safeSchool = escapeHtmlText(params.schoolName);
+  const safeEmail = escapeHtmlText(params.to);
+  const safeTempPw = escapeHtmlText(params.temporaryPassword);
 
   const transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure,
-    auth: { user, pass },
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.secure,
+    auth: { user: smtp.user, pass: smtp.pass },
     connectionTimeout: 8_000,
     greetingTimeout: 8_000,
     socketTimeout: 10_000,
   });
 
   await transporter.sendMail({
-    from,
+    from: smtp.from,
     to: params.to,
-    subject: `Kode Pemulihan Kata Sandi Admin Sekolah (${params.schoolName}) - SIPUT PKBM`,
+    subject: `Password Baru Sementara Admin Sekolah (${params.schoolName}) - SIPUT PKBM`,
     text: [
       `Halo ${params.nama},`,
       "",
-      `Kami menerima permintaan pemulihan kata sandi untuk akun Admin Sekolah ${params.schoolName} di SIPUT PKBM.`,
+      `Permintaan reset password akun Admin Sekolah ${params.schoolName} di SIPUT PKBM telah diproses.`,
       "",
-      `Kode Pemulihan: ${formattedCode}`,
-      `Berlaku hingga: ${expiryLabel} WIB (15 menit)`,
+      `Email Login: ${params.to}`,
+      `Password Baru Sementara: ${params.temporaryPassword}`,
       "",
-      "Masukkan kode tersebut pada halaman Login Admin Sekolah -> Lupa password untuk membuat kata sandi baru.",
-      "Jika Anda tidak merasa meminta pemulihan ini, abaikan email ini. Kata sandi Anda tidak akan berubah.",
+      "Gunakan password baru sementara tersebut untuk masuk ke portal Admin Sekolah, lalu segera ubah kata sandi Anda melalui menu Profil / Ganti Password.",
+      "Semua sesi login sebelumnya telah dicabut otomatis demi keamanan akun Anda.",
     ].join("\n"),
     html: `
       <div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#f8fafc;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;">
         <p style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#4f46e5;font-weight:700;margin:0;">SIPUT PKBM / ADMIN SEKOLAH</p>
-        <h2 style="margin:8px 0 4px;color:#0f172a;font-size:20px;">Pemulihan Kata Sandi Admin</h2>
+        <h2 style="margin:8px 0 4px;color:#0f172a;font-size:20px;">Password Baru Sementara</h2>
         <p style="margin:0 0 14px;font-size:13px;font-weight:600;color:#475569;">${safeSchool}</p>
-        <p style="font-size:14px;line-height:1.6;color:#334155;">Halo <strong>${safeName}</strong>, gunakan kode pemulihan satu kali di bawah ini untuk mengatur ulang kata sandi Admin Sekolah Anda:</p>
+        <p style="font-size:14px;line-height:1.6;color:#334155;">Halo <strong>${safeName}</strong>, berikut adalah password baru sementara untuk akun Admin Sekolah (<strong>${safeEmail}</strong>):</p>
         <div style="margin:20px 0;padding:16px;text-align:center;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;">
-          <span style="font-family:monospace;font-size:28px;font-weight:800;letter-spacing:0.18em;color:#0f172a;">${formattedCode}</span>
+          <span style="font-family:monospace;font-size:26px;font-weight:800;letter-spacing:0.14em;color:#0f172a;">${safeTempPw}</span>
         </div>
-        <p style="font-size:13px;color:#475569;margin:0 0 10px;">Berlaku hingga <strong>${expiryLabel} WIB</strong> (15 menit) dan hanya dapat digunakan satu kali.</p>
-        <p style="font-size:12px;color:#64748b;margin:0;">Jika Anda tidak meminta pemulihan ini, abaikan email ini. Akun dan kata sandi Anda tetap aman.</p>
+        <p style="font-size:13px;color:#475569;margin:0 0 10px;">Silakan masuk menggunakan password di atas dan segera ubah kata sandi Anda melalui menu <strong>Ganti Password</strong>.</p>
+        <p style="font-size:12px;color:#64748b;margin:0;">Demi keamanan, seluruh sesi login sebelumnya telah dicabut otomatis.</p>
       </div>
     `,
   });
@@ -322,33 +443,25 @@ export async function sendSchoolAdminResetEmail(params: {
   return { configured: true, sent: true };
 }
 
-export async function sendSchoolAdminResetWhatsApp(params: {
+export async function sendSchoolAdminTemporaryPasswordWhatsApp(params: {
   phone: string | null | undefined;
+  email: string;
   nama: string;
   schoolName: string;
-  code: string;
-  expiresAt: Date;
+  temporaryPassword: string;
 }): Promise<{ configured: boolean; sent: boolean }> {
-  if (!isWhatsAppRecoveryConfigured()) {
-    return { configured: false, sent: false };
-  }
-  const normalizedPhone = normalizeIndonesianPhone(params.phone);
-  if (!normalizedPhone) {
-    return { configured: true, sent: false };
-  }
-  const formattedCode = `${params.code.slice(0, 4)}-${params.code.slice(4)}`;
-  const expiryLabel = formatExpiryWib(params.expiresAt);
   const message = [
-    `*SIPUT PKBM - Pemulihan Akun Admin Sekolah*`,
+    `*SIPUT PKBM - Reset Password Akun Admin*`,
     `Lembaga: ${params.schoolName}`,
     "",
-    `Halo ${params.nama}, kode pemulihan kata sandi satu kali Anda adalah:`,
-    `*${formattedCode}*`,
+    `Halo ${params.nama}, permintaan reset password Anda telah diproses.`,
     "",
-    `Berlaku hingga ${expiryLabel} WIB (15 menit).`,
-    "Jangan bagikan kode ini kepada siapa pun. Abaikan pesan ini jika Anda tidak merasa meminta reset kata sandi.",
+    `Email Login: ${params.email}`,
+    `Password Baru Sementara: *${params.temporaryPassword}*`,
+    "",
+    "Silakan masuk menggunakan password sementara di atas, lalu segera ganti kata sandi Anda di menu Ganti Password.",
+    "Demi keamanan, seluruh sesi login sebelumnya telah dicabut otomatis.",
   ].join("\n");
 
-  const sent = await sendWhatsAppNotification(normalizedPhone, message);
-  return { configured: true, sent };
+  return sendFonnteOrGatewayMessage(params.phone, message);
 }

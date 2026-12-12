@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
+  ArrowLeft,
   Award,
   BarChart3,
   BookOpen,
@@ -26,6 +27,7 @@ import {
   Library,
   Lock,
   LogOut,
+  Mail,
   Menu,
   MessageSquare,
   MonitorCheck,
@@ -535,14 +537,51 @@ export function SchoolLogin() {
   const [schoolName, setSchoolName] = useState<string>(() => initialProfile?.nama ?? formatSlugDisplayName(hostSlug));
   const [logoUrl, setLogoUrl] = useState<string | null>(() => initialProfile?.logoUrl ?? null);
   const [theme, setTheme] = useState<ThemeKey>(() => normalizeThemeKey(initialProfile?.themeKey, "ocean"));
+  const [mode, setMode] = useState<"login" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [showPasswordHelp, setShowPasswordHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [recoveryChannel, setRecoveryChannel] = useState<"email" | "whatsapp">("email");
+  const [recoveryCaps, setRecoveryCaps] = useState<{ emailEnabled: boolean; whatsappEnabled: boolean } | null>(null);
+  const [codeSent, setCodeSent] = useState(false);
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+
+  useEffect(() => {
+    if (mode !== "forgot") return;
+    const controller = new AbortController();
+    fetchWithTimeout("/api/auth/sekolah/recovery-methods", { signal: controller.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json().catch(() => null)) as {
+          emailEnabled?: boolean;
+          whatsappEnabled?: boolean;
+        } | null;
+        if (!data) return;
+        const caps = {
+          emailEnabled: data.emailEnabled === true,
+          whatsappEnabled: data.whatsappEnabled === true,
+        };
+        setRecoveryCaps(caps);
+        if (!caps.emailEnabled && caps.whatsappEnabled) {
+          setRecoveryChannel("whatsapp");
+        } else if (caps.emailEnabled) {
+          setRecoveryChannel("email");
+        }
+      })
+      .catch(() => {
+        // Keep default channel silently if capability check fails
+      });
+    return () => controller.abort();
+  }, [mode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -598,6 +637,7 @@ export function SchoolLogin() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const response = await fetchWithTimeout("/api/auth/sekolah/login", {
         method: "POST",
@@ -675,6 +715,100 @@ export function SchoolLogin() {
     }
   }
 
+  async function requestRecoveryCode(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetchWithTimeout(
+        "/api/auth/sekolah/forgot-password",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, channel: recoveryChannel }),
+        },
+        LOGIN_FETCH_TIMEOUT_MS,
+      );
+      const data = (await response.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (!response.ok) {
+        throw new Error(data?.error || "Gagal mengirim kode pemulihan akun.");
+      }
+      setCodeSent(true);
+      setNotice(
+        data?.message ||
+          "Jika email terdaftar sebagai Admin Sekolah aktif, kode pemulihan 8 karakter telah dikirim.",
+      );
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal mengirim kode pemulihan akun."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitSchoolPasswordReset(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    if (newPassword.length < 6) {
+      setError("Kata sandi baru minimal 6 karakter.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("Konfirmasi kata sandi baru tidak cocok.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetchWithTimeout(
+        "/api/auth/sekolah/reset-password",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, code: resetCode, newPassword }),
+        },
+        LOGIN_FETCH_TIMEOUT_MS,
+      );
+      const data = (await response.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (!response.ok) {
+        throw new Error(data?.error || "Gagal memperbarui kata sandi Admin Sekolah.");
+      }
+      setPassword("");
+      setResetCode("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setCodeSent(false);
+      setMode("login");
+      setNotice(
+        data?.message ||
+          "Kata sandi Admin Sekolah berhasil diperbarui. Silakan masuk dengan kata sandi baru Anda.",
+      );
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal memperbarui kata sandi Admin Sekolah."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openForgotMode() {
+    setError("");
+    setNotice("");
+    setMode("forgot");
+  }
+
+  function backToLogin() {
+    setError("");
+    setNotice("");
+    setCodeSent(false);
+    setResetCode("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setMode("login");
+  }
+
+  const noChannelConfigured =
+    recoveryCaps !== null && !recoveryCaps.emailEnabled && !recoveryCaps.whatsappEnabled;
+
   return <main data-tenant-theme={theme} className="glass-shell glass-login-shell flex min-h-screen items-center justify-center px-5 py-5"><div className="glass-panel glass-login w-full max-w-md rounded-3xl p-6">
     <div className="flex items-center gap-3">
       <BrandLogo src={logoUrl} alt={`Logo ${schoolName}`} className="h-11 w-11 rounded-xl border border-white/20" />
@@ -683,24 +817,260 @@ export function SchoolLogin() {
         <p className="truncate text-xs font-bold text-slate-600">{schoolName}</p>
       </div>
     </div>
-    <h1 className="mt-3 text-2xl font-bold">Login Admin Sekolah</h1>
-    <p className="mt-2 text-sm text-slate-700">Masuk menggunakan akun admin sekolah Anda.</p>
-    {location.state?.passwordChanged === true && <p role="status" className="mt-4 text-sm text-green-700">Password berhasil diganti. Silakan masuk kembali.</p>}
-    <LoginNavigation
-      value="ADMIN"
-      disabled={busy}
-      onChange={(role: LoginRole) => {
-        if (role !== "ADMIN") {
-          navigate("/lms/login", { state: { role } });
-        }
-      }}
-    />
-    <form onSubmit={submit} className="mt-4 space-y-4">
-      <label className="block text-sm font-semibold">Email<input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="glass-input mt-2 w-full rounded-xl px-4 py-3" /></label>
-      <div><div className="flex items-center justify-between gap-2"><label htmlFor="school-login-password" className="text-sm font-semibold">Kata sandi</label><button type="button" aria-expanded={showPasswordHelp} aria-controls="school-password-help" onClick={() => setShowPasswordHelp((visible) => !visible)} className="text-sm font-semibold text-indigo-800 underline">Lupa password</button></div><div className="relative mt-2"><input id="school-login-password" type={showPassword ? "text" : "password"} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="glass-input w-full rounded-xl py-3 pl-4 pr-12" /><button type="button" aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)} className="absolute inset-y-0 right-0 flex items-center px-4 text-slate-600"><span aria-hidden="true">{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</span></button></div><p id="school-password-help" hidden={!showPasswordHelp} className="mt-2 text-sm text-slate-700">Pemulihan melalui email belum tersedia. Hubungi pengelola Rasyatech Admin untuk bantuan akses akun.</p></div>
-      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}<button disabled={busy} className="master-primary w-full py-3 disabled:opacity-50">{busy ? "Memeriksa..." : "Masuk"}</button>
-    </form>
-    <Link to="/" className="mt-4 inline-block text-sm font-semibold text-indigo-800 underline">Kembali ke beranda</Link>
+
+    {mode === "login" ? (
+      <>
+        <h1 className="mt-3 text-2xl font-bold">Login Admin Sekolah</h1>
+        <p className="mt-2 text-sm text-slate-700">Masuk menggunakan akun admin sekolah Anda.</p>
+        {(location.state?.passwordChanged === true || notice) && (
+          <p
+            role="status"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-300/70 bg-emerald-50/90 px-3.5 py-2.5 text-sm text-emerald-800"
+          >
+            <ShieldCheck size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{notice || "Password berhasil diganti. Silakan masuk kembali."}</span>
+          </p>
+        )}
+        <LoginNavigation
+          value="ADMIN"
+          disabled={busy}
+          onChange={(role: LoginRole) => {
+            if (role !== "ADMIN") {
+              navigate("/lms/login", { state: { role } });
+            }
+          }}
+        />
+        <form onSubmit={submit} className="mt-4 space-y-4">
+          <label className="block text-sm font-semibold">Email<input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="glass-input mt-2 w-full rounded-xl px-4 py-3" /></label>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="school-login-password" className="text-sm font-semibold">Kata sandi</label>
+              <button type="button" onClick={openForgotMode} className="text-sm font-semibold text-indigo-800 underline hover:text-indigo-950">Lupa password</button>
+            </div>
+            <div className="relative mt-2">
+              <input id="school-login-password" type={showPassword ? "text" : "password"} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="glass-input w-full rounded-xl py-3 pl-4 pr-12" />
+              <button type="button" aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)} className="absolute inset-y-0 right-0 flex items-center px-4 text-slate-600">
+                <span aria-hidden="true">{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</span>
+              </button>
+            </div>
+          </div>
+          {error && <p role="alert" className="rounded-xl border border-rose-300/70 bg-rose-50/90 px-3.5 py-2.5 text-sm text-rose-700">{error}</p>}
+          <button disabled={busy} className="master-primary w-full py-3 disabled:opacity-50">{busy ? "Memeriksa..." : "Masuk"}</button>
+        </form>
+        <Link to="/" className="mt-4 inline-block text-sm font-semibold text-indigo-800 underline">Kembali ke beranda</Link>
+      </>
+    ) : (
+      <>
+        <h1 className="mt-3 text-2xl font-bold">Pemulihan Akun Admin</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-700">
+          Masukkan email Admin Sekolah yang terdaftar untuk menerima kode pemulihan 8 karakter dan membuat kata sandi baru. Semua sesi login lama akan dicabut otomatis.
+        </p>
+
+        {recoveryCaps && recoveryCaps.emailEnabled && recoveryCaps.whatsappEnabled && !codeSent && (
+          <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200/80 bg-white/60 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setRecoveryChannel("email");
+                setError("");
+              }}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold transition ${
+                recoveryChannel === "email"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-700 hover:bg-white/80"
+              }`}
+            >
+              <Mail size={14} aria-hidden="true" />
+              <span>Kirim via Email</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRecoveryChannel("whatsapp");
+                setError("");
+              }}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold transition ${
+                recoveryChannel === "whatsapp"
+                  ? "bg-emerald-600 text-white shadow-sm"
+                  : "text-slate-700 hover:bg-white/80"
+              }`}
+            >
+              <MessageSquare size={14} aria-hidden="true" />
+              <span>WhatsApp Admin</span>
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <p
+            role="status"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-300/70 bg-emerald-50/90 px-3.5 py-2.5 text-sm text-emerald-800"
+          >
+            <ShieldCheck size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{notice}</span>
+          </p>
+        )}
+
+        {!codeSent ? (
+          <form onSubmit={requestRecoveryCode} className="mt-4 space-y-4">
+            <label className="block text-sm font-semibold">
+              Email Admin Sekolah
+              <input
+                type="email"
+                required
+                autoComplete="username"
+                placeholder="admin@sekolah.sch.id"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="glass-input mt-2 w-full rounded-xl px-4 py-3"
+              />
+            </label>
+
+            {noChannelConfigured && (
+              <p className="rounded-xl border border-amber-300/80 bg-amber-50/90 px-3.5 py-2.5 text-xs leading-5 text-amber-900">
+                Pengiriman kode otomatis melalui Email SMTP maupun WhatsApp Gateway belum diaktifkan pada server ini. Hubungi pengelola Rasyatech / Master Admin agar layanan pengiriman diaktifkan atau untuk bantuan reset akun.
+              </p>
+            )}
+
+            {error && (
+              <p role="alert" className="rounded-xl border border-rose-300/70 bg-rose-50/90 px-3.5 py-2.5 text-sm text-rose-700">
+                {error}
+              </p>
+            )}
+
+            <button disabled={busy} className="master-primary w-full py-3 disabled:opacity-50">
+              {busy
+                ? "Mengirim kode..."
+                : recoveryChannel === "whatsapp"
+                  ? "Kirim Kode ke WhatsApp Admin"
+                  : "Kirim Kode Pemulihan"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCodeSent(true);
+                setError("");
+              }}
+              className="w-full text-center text-xs font-semibold text-indigo-800 underline hover:text-indigo-950"
+            >
+              Sudah menerima kode pemulihan? Masukkan kode sekarang
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={submitSchoolPasswordReset} className="mt-4 space-y-3.5">
+            <label className="block text-sm font-semibold">
+              Email Admin Sekolah
+              <input
+                type="email"
+                required
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="glass-input mt-1.5 w-full rounded-xl px-4 py-2.5"
+              />
+            </label>
+            <label className="block text-sm font-semibold">
+              Kode Pemulihan (8 karakter)
+              <input
+                type="text"
+                required
+                maxLength={32}
+                placeholder="XXXX-XXXX"
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)}
+                className="glass-input mt-1.5 w-full rounded-xl px-4 py-2.5 font-mono uppercase tracking-widest"
+              />
+            </label>
+            <div>
+              <label htmlFor="school-reset-new-pw" className="block text-sm font-semibold">
+                Kata sandi baru
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id="school-reset-new-pw"
+                  type={showNewPassword ? "text" : "password"}
+                  required
+                  minLength={6}
+                  maxLength={1024}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="glass-input w-full rounded-xl py-2.5 pl-4 pr-12"
+                />
+                <button
+                  type="button"
+                  aria-label={showNewPassword ? "Sembunyikan kata sandi baru" : "Tampilkan kata sandi baru"}
+                  aria-pressed={showNewPassword}
+                  onClick={() => setShowNewPassword((visible) => !visible)}
+                  className="absolute inset-y-0 right-0 flex items-center px-4 text-slate-600"
+                >
+                  <span aria-hidden="true">{showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}</span>
+                </button>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="school-reset-confirm-pw" className="block text-sm font-semibold">
+                Konfirmasi kata sandi baru
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id="school-reset-confirm-pw"
+                  type={showConfirmPassword ? "text" : "password"}
+                  required
+                  minLength={6}
+                  maxLength={1024}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="glass-input w-full rounded-xl py-2.5 pl-4 pr-12"
+                />
+                <button
+                  type="button"
+                  aria-label={showConfirmPassword ? "Sembunyikan konfirmasi kata sandi" : "Tampilkan konfirmasi kata sandi"}
+                  aria-pressed={showConfirmPassword}
+                  onClick={() => setShowConfirmPassword((visible) => !visible)}
+                  className="absolute inset-y-0 right-0 flex items-center px-4 text-slate-600"
+                >
+                  <span aria-hidden="true">{showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}</span>
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <p role="alert" className="rounded-xl border border-rose-300/70 bg-rose-50/90 px-3.5 py-2.5 text-sm text-rose-700">
+                {error}
+              </p>
+            )}
+
+            <button disabled={busy} className="master-primary w-full py-3 disabled:opacity-50">
+              {busy ? "Menyimpan..." : "Simpan Kata Sandi Baru"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCodeSent(false);
+                setError("");
+                setNotice("");
+              }}
+              className="w-full text-center text-xs font-semibold text-indigo-800 underline hover:text-indigo-950"
+            >
+              Kirim ulang kode pemulihan
+            </button>
+          </form>
+        )}
+
+        <button
+          type="button"
+          onClick={backToLogin}
+          className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-800 underline hover:text-indigo-950"
+        >
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span>Kembali ke login Admin Sekolah</span>
+        </button>
+      </>
+    )}
   </div></main>;
 }
 

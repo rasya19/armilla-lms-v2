@@ -25,6 +25,7 @@
     "db:migrate:deploy": "npm run db:migrate:deploy -w @armilla/backend"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "concurrently": "^10.0.7"
   },
   "dependencies": {

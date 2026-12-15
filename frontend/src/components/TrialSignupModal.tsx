@@ -4,12 +4,15 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
   Loader2,
   Lock,
+  Mail,
+  MessageSquare,
   ShieldAlert,
   Sparkles,
   X,
@@ -24,6 +27,7 @@ import {
 } from "./RegionCascadeSelect";
 import { getPlanBySlug, type PlanSlug } from "./subscriptionPlans";
 import { formatEndDateId, previewTrialEndDate, TRIAL_DURATION_DAYS } from "./trialDates";
+import { saveLastTenantPortal } from "../utils/tenantSubdomain";
 
 const compactInputClass =
   "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#142137] placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-500/20";
@@ -35,8 +39,14 @@ type TrialActivationResult = {
   endDate: string;
   adminEmail: string;
   adminPassword: string;
+  adminPhone?: string;
   subdomain?: string;
   portalUrl: string;
+  loginUrl?: string;
+  notifications?: {
+    whatsappSent?: boolean;
+    emailSent?: boolean;
+  };
   sekolah: {
     id: string;
     nama: string;
@@ -77,6 +87,64 @@ function buildSafePortalUrl(slug: string): string {
   return clean ? `https://${clean}.pkbm.siput.id` : "https://pkbm.siput.id";
 }
 
+function normalizeWaPhoneForLink(raw: string | undefined): string {
+  if (!raw) return "";
+  const digits = raw.replace(/[^0-9]/g, "");
+  if (digits.length < 9 || digits.length > 16) return "";
+  if (digits.startsWith("0")) return `62${digits.slice(1)}`;
+  if (digits.startsWith("8")) return `62${digits}`;
+  return digits;
+}
+
+async function writeTextToClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    textarea.style.pointerEvents = "none";
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, value.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildCredentialsShareText(params: {
+  schoolName: string;
+  portalUrl: string;
+  loginUrl: string;
+  adminEmail: string;
+  adminPassword: string;
+  endDateLabel: string;
+  trialDays: number;
+}): string {
+  return [
+    `Selamat Datang di SIPUT PKBM!`,
+    `Uji Coba Gratis ${params.trialDays} Hari untuk ${params.schoolName} sudah aktif.`,
+    "",
+    `Portal: ${params.portalUrl}`,
+    `Login Admin: ${params.loginUrl}`,
+    `Username / Email: ${params.adminEmail}`,
+    `Password: ${params.adminPassword}`,
+    `Aktif s.d.: ${params.endDateLabel}`,
+  ].join("\n");
+}
+
 type TrialSignupModalProps = {
   open: boolean;
   onClose: () => void;
@@ -93,6 +161,7 @@ export function TrialSignupModal({
   const [showPassword, setShowPassword] = useState(false);
   const [showResultPassword, setShowResultPassword] = useState(true);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [clipboardToast, setClipboardToast] = useState<{ kind: "success" | "info"; text: string } | null>(null);
   const [form, setForm] = useState({
     namaSekolah: "",
     npsn: "",
@@ -132,16 +201,36 @@ export function TrialSignupModal({
     ? (trialResult.subdomain || `${trialResult.sekolah.slug}.pkbm.siput.id`)
     : "";
   const safePortalUrl = trialResult ? buildSafePortalUrl(trialResult.sekolah.slug) : "https://pkbm.siput.id";
+  const safeLoginUrl = `${safePortalUrl}/login`;
+  const credentialsShareText = trialResult
+    ? buildCredentialsShareText({
+        schoolName: trialResult.sekolah.nama,
+        portalUrl: safePortalUrl,
+        loginUrl: safeLoginUrl,
+        adminEmail: trialResult.adminEmail,
+        adminPassword: trialResult.adminPassword,
+        endDateLabel: formatEndDateId(trialResult.endDate, true),
+        trialDays: trialResult.trialDays,
+      })
+    : "";
+  const waTargetPhone = normalizeWaPhoneForLink(trialResult?.adminPhone);
+  const waSelfShareUrl = credentialsShareText
+    ? `https://wa.me/${waTargetPhone}?text=${encodeURIComponent(credentialsShareText)}`
+    : "";
 
-  async function copyText(key: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
+  async function copyText(key: string, value: string, label: string) {
+    const ok = await writeTextToClipboard(value);
+    if (ok) {
       setCopiedField(key);
+      setClipboardToast({ kind: "success", text: `${label} berhasil disalin ke clipboard.` });
       window.setTimeout(() => {
         setCopiedField((prev) => (prev === key ? null : prev));
-      }, 2000);
-    } catch {
-      // Ignore clipboard permission errors in restricted contexts
+      }, 2500);
+    } else {
+      setClipboardToast({
+        kind: "info",
+        text: "Browser membatasi salin otomatis. Silakan sorot lalu salin teks secara manual.",
+      });
     }
   }
 
@@ -155,14 +244,17 @@ export function TrialSignupModal({
     setTrialResult(null);
     setError("");
     setCopiedField(null);
+    setClipboardToast(null);
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError("");
+    setClipboardToast(null);
     try {
       const submittedPassword = form.password;
+      const submittedPhone = form.teleponKontak.trim();
       const response = await fetchWithTimeout("/api/pendaftaran-sekolah/coba-gratis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -178,22 +270,24 @@ export function TrialSignupModal({
           districtName: region.districtName || null,
           namaKontak: form.namaKontak,
           emailKontak: form.emailKontak,
-          teleponKontak: form.teleponKontak,
+          teleponKontak: submittedPhone,
           password: submittedPassword,
           paket: activePlan.planValue,
           plan: activePlan.slug,
         }),
       });
       const data = (await response.json().catch(() => null)) as
-        | (Omit<TrialActivationResult, "adminPassword"> & { error?: string })
+        | (Omit<TrialActivationResult, "adminPassword" | "adminPhone"> & { error?: string })
         | null;
       if (!response.ok || !data?.sekolah) {
         throw new Error(data?.error || `Aktivasi uji coba gratis ${TRIAL_DURATION_DAYS} hari belum dapat diproses.`);
       }
-      setTrialResult({
+      const nextResult: TrialActivationResult = {
         ...data,
         adminPassword: submittedPassword,
-      });
+        adminPhone: submittedPhone,
+      };
+      setTrialResult(nextResult);
       setShowResultPassword(true);
       setForm({
         namaSekolah: "",
@@ -204,6 +298,34 @@ export function TrialSignupModal({
         password: "",
       });
       setRegion(EMPTY_REGION_SELECTION);
+
+      const nextPortalUrl = buildSafePortalUrl(nextResult.sekolah.slug);
+      saveLastTenantPortal({
+        slug: nextResult.sekolah.slug,
+        nama: nextResult.sekolah.nama,
+      });
+      const autoCopyPayload = buildCredentialsShareText({
+        schoolName: nextResult.sekolah.nama,
+        portalUrl: nextPortalUrl,
+        loginUrl: `${nextPortalUrl}/login`,
+        adminEmail: nextResult.adminEmail,
+        adminPassword: submittedPassword,
+        endDateLabel: formatEndDateId(nextResult.endDate, true),
+        trialDays: nextResult.trialDays,
+      });
+      const autoCopied = await writeTextToClipboard(autoCopyPayload);
+      if (autoCopied) {
+        setCopiedField("all");
+        setClipboardToast({
+          kind: "success",
+          text: "Ucapan selamat & informasi akses (Subdomain, Link Login, Email, Password) otomatis tersalin ke clipboard!",
+        });
+      } else {
+        setClipboardToast({
+          kind: "info",
+          text: "Klik tombol Salin Semua di bawah untuk menyalin Subdomain, Email, dan Password ke clipboard.",
+        });
+      }
     } catch (failure) {
       setError(describeFetchError(failure, `Aktivasi uji coba gratis ${TRIAL_DURATION_DAYS} hari belum dapat diproses.`));
     } finally {
@@ -250,10 +372,56 @@ export function TrialSignupModal({
             </div>
 
             <p className="text-xs leading-5 text-slate-600">
-              Simpan akses portal <strong>{trialResult.sekolah.nama}</strong> (NPSN:{" "}
-              <span className="font-mono font-bold text-slate-800">{trialResult.sekolah.npsn ?? "—"}</span>) berikut
-              untuk masuk ke dashboard admin sekolah.
+              Selamat! Portal <strong>{trialResult.sekolah.nama}</strong> (NPSN:{" "}
+              <span className="font-mono font-bold text-slate-800">{trialResult.sekolah.npsn ?? "—"}</span>) sudah aktif.
+              Gunakan informasi akses di bawah ini untuk masuk ke dashboard admin lembaga Anda.
             </p>
+
+            {clipboardToast && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold ${
+                  clipboardToast.kind === "success"
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                    : "border-sky-200 bg-sky-50 text-sky-900"
+                }`}
+              >
+                <ClipboardCheck size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{clipboardToast.text}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+                  trialResult.notifications?.whatsappSent
+                    ? "border-emerald-200 bg-emerald-50/80 text-emerald-800"
+                    : "border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                <MessageSquare size={14} className="shrink-0" aria-hidden="true" />
+                <span>
+                  {trialResult.notifications?.whatsappSent
+                    ? "Info login terkirim via WhatsApp"
+                    : "Simpan / kirim manual via WhatsApp"}
+                </span>
+              </div>
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+                  trialResult.notifications?.emailSent
+                    ? "border-emerald-200 bg-emerald-50/80 text-emerald-800"
+                    : "border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                <Mail size={14} className="shrink-0" aria-hidden="true" />
+                <span>
+                  {trialResult.notifications?.emailSent
+                    ? "Info login terkirim ke Email"
+                    : "Info login tersedia di layar & clipboard"}
+                </span>
+              </div>
+            </div>
 
             <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs">
               <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-white px-3 py-2">
@@ -263,12 +431,34 @@ export function TrialSignupModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void copyText("subdomain", finalSubdomain)}
+                  onClick={() => void copyText("subdomain", safePortalUrl, "Subdomain portal")}
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
                 >
                   {copiedField === "subdomain" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
                   {copiedField === "subdomain" ? "Tersalin" : "Salin"}
                 </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-white px-3 py-2">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-500">Link Login Admin Sekolah</p>
+                  <p className="mt-0.5 truncate font-mono text-xs font-bold text-indigo-800">{safeLoginUrl}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyText("loginUrl", safeLoginUrl, "Link login admin")}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  {copiedField === "loginUrl" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                  {copiedField === "loginUrl" ? "Tersalin" : "Salin"}
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-sky-200/90 bg-sky-50/90 px-3 py-2 text-[11px] leading-4 text-sky-950">
+                <span className="font-bold">Penting:</span> Selalu login melalui link subdomain lembaga Anda di atas (
+                <span className="font-mono font-bold text-sky-900">{finalSubdomain}/login</span>),{" "}
+                <span className="font-semibold">bukan</span> di domain induk{" "}
+                <span className="font-mono font-semibold">pkbm.siput.id</span>.
               </div>
 
               <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
@@ -278,7 +468,7 @@ export function TrialSignupModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void copyText("email", trialResult.adminEmail)}
+                  onClick={() => void copyText("email", trialResult.adminEmail, "Username / Email admin")}
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
                 >
                   {copiedField === "email" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
@@ -304,7 +494,7 @@ export function TrialSignupModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void copyText("password", trialResult.adminPassword)}
+                    onClick={() => void copyText("password", trialResult.adminPassword, "Password admin")}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
                   >
                     {copiedField === "password" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
@@ -325,19 +515,27 @@ export function TrialSignupModal({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText(
-                    "all",
-                    `Subdomain: https://${finalSubdomain}\nUsername/Email: ${trialResult.adminEmail}\nPassword: ${trialResult.adminPassword}`,
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
-              >
-                {copiedField === "all" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                {copiedField === "all" ? "Kredensial Tersalin" : "Salin Semua"}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void copyText("all", credentialsShareText, "Semua informasi akses & login")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                >
+                  {copiedField === "all" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                  {copiedField === "all" ? "Tersalin ke Clipboard" : "Salin Semua"}
+                </button>
+                {waSelfShareUrl && (
+                  <a
+                    href={waSelfShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <MessageSquare size={14} aria-hidden="true" />
+                    Simpan ke WA
+                  </a>
+                )}
+              </div>
 
               <div className="flex flex-wrap gap-2">
                 <a
@@ -345,15 +543,14 @@ export function TrialSignupModal({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100"
                 >
                   <ExternalLink size={14} aria-hidden="true" />
-                  Buka Portal
+                  Buka Subdomain
                 </a>
-                <Link
-                  to="/login"
-                  onClick={handleClose}
+                <a
+                  href={safeLoginUrl}
                   className="master-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
                 >
-                  Masuk Login Admin
-                </Link>
+                  Masuk ke Subdomain Saya
+                </a>
               </div>
             </div>
 

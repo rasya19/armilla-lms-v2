@@ -131,32 +131,63 @@ export function normalizeIndonesianPhone(raw: string | null | undefined): string
   return digits;
 }
 
+const DEFAULT_FONNTE_API_URL = "https://api.fonnte.com/send";
+
+export function resolveWhatsAppGatewayConfig(): { url: string; token: string } | null {
+  const customUrl = process.env.WA_GATEWAY_URL?.trim();
+  const customToken = process.env.WA_GATEWAY_TOKEN?.trim();
+  const fonnteToken = process.env.FONNTE_TOKEN?.trim();
+
+  if (customUrl && customToken) {
+    return { url: customUrl, token: customToken };
+  }
+  if (fonnteToken) {
+    return { url: customUrl || DEFAULT_FONNTE_API_URL, token: fonnteToken };
+  }
+  if (customToken) {
+    return { url: DEFAULT_FONNTE_API_URL, token: customToken };
+  }
+  return null;
+}
+
 /**
- * Sends a WhatsApp notification via configured Indonesian WA Gateway (e.g. Fonnte / Wablas / generic webhook).
- * Non-blocking and fails gracefully if gateway is not configured.
+ * Sends a WhatsApp notification via configured Indonesian WA Gateway (Fonnte / Wablas / generic webhook).
+ * Supports WA_GATEWAY_URL + WA_GATEWAY_TOKEN as well as FONNTE_TOKEN (auto-defaulting to https://api.fonnte.com/send).
+ * Fails gracefully if gateway is not configured or rejects delivery.
  */
 export async function sendWhatsAppNotification(phone: string | null | undefined, message: string): Promise<boolean> {
-  const gatewayUrl = process.env.WA_GATEWAY_URL?.trim();
-  const gatewayToken = process.env.WA_GATEWAY_TOKEN?.trim();
+  const config = resolveWhatsAppGatewayConfig();
   const target = normalizeIndonesianPhone(phone);
-  if (!gatewayUrl || !gatewayToken || !target || !message.trim()) {
+  if (!config || !target || !message.trim()) {
     return false;
   }
   try {
-    const response = await fetch(gatewayUrl, {
+    const response = await fetch(config.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: gatewayToken,
+        Authorization: config.token,
       },
       body: JSON.stringify({
         target,
         phone: target,
         message: message.trim(),
+        countryCode: "62",
       }),
       signal: AbortSignal.timeout(8_000),
     });
-    return response.ok;
+    if (!response.ok) {
+      return false;
+    }
+    const payload = (await response.json().catch(() => null)) as { status?: unknown; reason?: unknown } | null;
+    if (payload && payload.status === false) {
+      console.warn(
+        "WhatsApp Gateway menolak pesan:",
+        typeof payload.reason === "string" ? payload.reason : "status=false",
+      );
+      return false;
+    }
+    return true;
   } catch (error) {
     console.warn("Notifikasi WhatsApp dilewati:", error instanceof Error ? error.message : "UnknownError");
     return false;
@@ -262,7 +293,7 @@ export function subscriptionBillingRoutes(
         paymentProvider,
         duitkuEnv: duitku.configured ? duitku.environment : null,
         duitkuMerchantCode: duitku.configured ? duitku.merchantCode : null,
-        whatsappReady: Boolean(process.env.WA_GATEWAY_URL?.trim() && process.env.WA_GATEWAY_TOKEN?.trim()),
+        whatsappReady: resolveWhatsAppGatewayConfig() !== null,
         plans: ANNUAL_PLAN_PRICES,
         bankAccounts,
         riwayatPembayaran: recentPayments.map((item) => ({

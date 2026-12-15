@@ -98,6 +98,7 @@ import {
   resetSchoolAdminPasswordScoped,
   sendSchoolAdminTemporaryPasswordEmail,
   sendSchoolAdminTemporaryPasswordWhatsApp,
+  sendTrialWelcomeEmail,
   verifyAndConsumeSchoolAdminResetCode,
 } from "./school-password-recovery.js";
 
@@ -653,6 +654,7 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
               regencyName,
               districtId,
               districtName,
+              adminPhone: teleponKontak || null,
               status: "ACTIVE",
               plan: planSlug,
               themeKey: globalTheme,
@@ -774,23 +776,86 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
       });
     }
 
+    const portalUrl = `https://${finalSubdomain}`;
+    const loginUrl = `${portalUrl}/login`;
+    const endDateLabel = formatIndonesianDateTime(endDateIso);
+
+    let whatsappSent = false;
+    let emailSent = false;
+
+    const welcomeTasks: Promise<void>[] = [];
     if (teleponKontak) {
-      void sendWhatsAppNotification(
-        teleponKontak,
-        `Selamat datang ${namaKontak}! Uji coba gratis ${TRIAL_DURATION_DAYS} hari (akses penuh semua fitur Paket Pro) untuk ${createdSchool.nama} sudah aktif.\n\nPortal: https://${finalSubdomain}\nEmail Admin: ${emailKontak}\nBerakhir: ${formatIndonesianDateTime(endDateIso)}`,
+      const waMessage = [
+        `*Selamat Datang di SIPUT PKBM!*`,
+        "",
+        `Halo ${namaKontak}, pendaftaran Uji Coba Gratis ${TRIAL_DURATION_DAYS} Hari (akses penuh semua fitur Paket Pro) untuk *${createdSchool.nama}* berhasil diaktifkan.`,
+        "",
+        "*Informasi Akses Portal Lembaga:*",
+        `Portal: ${portalUrl}`,
+        `Login Admin: ${loginUrl}`,
+        `Username / Email: ${emailKontak}`,
+        `Password: ${password}`,
+        `Aktif s.d.: ${endDateLabel}`,
+        "",
+        "Simpan pesan ini dengan aman agar mudah masuk ke dashboard admin lembaga Anda. Selamat mencoba SIPUT PKBM!",
+      ].join("\n");
+
+      welcomeTasks.push(
+        sendWhatsAppNotification(teleponKontak, waMessage)
+          .then((ok) => {
+            whatsappSent = ok;
+          })
+          .catch(() => {
+            whatsappSent = false;
+          }),
       );
     }
 
+    if (emailKontak) {
+      welcomeTasks.push(
+        sendTrialWelcomeEmail({
+          to: emailKontak,
+          nama: namaKontak,
+          schoolName: createdSchool.nama,
+          subdomain: finalSubdomain,
+          portalUrl,
+          loginUrl,
+          password,
+          trialDays: TRIAL_DURATION_DAYS,
+          endDateLabel,
+        })
+          .then((result) => {
+            emailSent = result.sent;
+          })
+          .catch((err) => {
+            console.warn(
+              "Email selamat datang trial dilewati:",
+              err instanceof Error ? err.message : "UnknownError",
+            );
+            emailSent = false;
+          }),
+      );
+    }
+
+    if (welcomeTasks.length > 0) {
+      await Promise.allSettled(welcomeTasks);
+    }
+
     return res.status(201).json({
-      message: `Uji coba gratis ${TRIAL_DURATION_DAYS} hari (akses penuh semua fitur Paket Pro) untuk ${createdSchool.nama} aktif hingga ${formatIndonesianDateTime(endDateIso)}.`,
+      message: `Uji coba gratis ${TRIAL_DURATION_DAYS} hari (akses penuh semua fitur Paket Pro) untuk ${createdSchool.nama} aktif hingga ${endDateLabel}.`,
       trialDays: TRIAL_DURATION_DAYS,
       startDate: startDate.toISOString(),
       endDate: endDateIso,
       expiresAt: endDateIso,
       adminEmail: emailKontak,
       loginPath: "/login",
+      loginUrl,
       subdomain: finalSubdomain,
-      portalUrl: `https://${finalSubdomain}`,
+      portalUrl,
+      notifications: {
+        whatsappSent,
+        emailSent,
+      },
       sekolah: {
         id: createdSchool.id,
         nama: createdSchool.nama,

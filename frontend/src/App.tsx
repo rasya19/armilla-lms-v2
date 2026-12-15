@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { ArrowLeft, Eye, EyeOff, KeyRound, Mail, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, ExternalLink, Eye, EyeOff, Globe, GraduationCap, KeyRound, LogIn, Mail, ShieldCheck } from "lucide-react";
 import { BrandLogo } from "./components/BrandLogo";
 import { PortalSpinner } from "./components/DashboardUI";
 import {
@@ -19,6 +19,12 @@ import {
   type TenantBlockedDetail,
 } from "./components/fetchWithTimeout";
 import { formatEndDateId } from "./components/trialDates";
+import {
+  buildTenantPortalUrl,
+  getLastTenantPortal,
+  sanitizeSubdomainSlug,
+  saveLastTenantPortal,
+} from "./utils/tenantSubdomain";
 
 const LandingPage = lazy(() => import("./components/LandingPage").then((m) => ({ default: m.LandingPage })));
 const PublicSchoolPortal = lazy(() => import("./components/PublicSchoolPortal").then((m) => ({ default: m.PublicSchoolPortal })));
@@ -33,8 +39,198 @@ const LmsLogin = lazy(() => import("./components/LmsAccess").then((m) => ({ defa
 const DinasHome = lazy(() => import("./components/DinasDashboard").then((m) => ({ default: m.DinasHome })));
 const DinasLogin = lazy(() => import("./components/DinasDashboard").then((m) => ({ default: m.DinasLogin })));
 
+function SchoolSubdomainRedirect({
+  baseDomain = "pkbm.siput.id",
+  defaultTarget = "admin",
+}: {
+  baseDomain?: string;
+  defaultTarget?: "admin" | "lms";
+}) {
+  const lastTenant = getLastTenantPortal();
+  const [slugInput, setSlugInput] = useState(lastTenant?.slug ?? "");
+  const [formError, setFormError] = useState("");
+  const cleanSlug = sanitizeSubdomainSlug(slugInput);
+  const targetPath = defaultTarget === "lms" ? "/lms/login" : "/login";
+  const previewAdminUrl = cleanSlug ? buildTenantPortalUrl(cleanSlug, "/login", baseDomain) : "";
+  const previewLmsUrl = cleanSlug ? buildTenantPortalUrl(cleanSlug, "/lms/login", baseDomain) : "";
+  const previewPortalUrl = cleanSlug ? buildTenantPortalUrl(cleanSlug, "", baseDomain) : "";
+
+  function goToTenant(path: string, slugOverride?: string) {
+    const resolvedSlug = sanitizeSubdomainSlug(slugOverride ?? slugInput);
+    if (!resolvedSlug) {
+      setFormError("Masukkan nama subdomain sekolah Anda terlebih dahulu (contoh: albarokah).");
+      return;
+    }
+    setFormError("");
+    saveLastTenantPortal({ slug: resolvedSlug });
+    window.location.assign(buildTenantPortalUrl(resolvedSlug, path, baseDomain));
+  }
+
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    goToTenant(targetPath);
+  }
+
+  return (
+    <main className="glass-shell flex min-h-screen items-center justify-center px-4 py-12 sm:px-6">
+      <div className="glass-panel w-full max-w-xl rounded-3xl p-6 shadow-xl sm:p-8">
+        <div className="flex items-center gap-3">
+          <BrandLogo alt="Logo SIPUT PKBM" className="h-11 w-11 shrink-0 rounded-2xl shadow-sm" />
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-700">
+              Akses Portal Lembaga (Tenant)
+            </p>
+            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+              Masuk Melalui Subdomain Sekolah
+            </h1>
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs leading-5 text-amber-950 sm:text-sm">
+          <p className="font-bold text-amber-900">
+            Login sekolah tidak dilakukan di domain induk ({baseDomain}).
+          </p>
+          <p className="mt-1">
+            Setiap PKBM/lembaga memiliki alamat portal sendiri di{" "}
+            <span className="font-mono font-bold text-slate-900">namapkbm.{baseDomain}</span>. Masukkan subdomain lembaga
+            Anda di bawah ini untuk langsung diarahkan ke halaman login resmi sekolah Anda.
+          </p>
+        </div>
+
+        {lastTenant && (
+          <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/85 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+              Subdomain Terakhir Digunakan / Didaftarkan
+            </p>
+            <p className="mt-1 text-sm font-extrabold text-slate-900">
+              {lastTenant.nama ? `${lastTenant.nama} · ` : ""}
+              <span className="font-mono text-emerald-800">
+                {lastTenant.slug}.{baseDomain}
+              </span>
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <a
+                href={buildTenantPortalUrl(lastTenant.slug, "/login", baseDomain)}
+                className="master-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
+              >
+                <LogIn size={14} aria-hidden="true" />
+                Login Admin Sekolah
+              </a>
+              <a
+                href={buildTenantPortalUrl(lastTenant.slug, "/lms/login", baseDomain)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-50"
+              >
+                <GraduationCap size={14} aria-hidden="true" />
+                Login Guru / Siswa
+              </a>
+              <a
+                href={buildTenantPortalUrl(lastTenant.slug, "", baseDomain)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ExternalLink size={13} aria-hidden="true" />
+                Beranda Portal
+              </a>
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+          <div>
+            <label htmlFor="tenant-subdomain-input" className="block text-xs font-bold text-slate-700">
+              Nama Subdomain Lembaga Anda
+            </label>
+            <div className="mt-1.5 flex items-stretch overflow-hidden rounded-xl border border-slate-300 bg-white focus-within:border-sky-600 focus-within:ring-2 focus-within:ring-sky-500/20">
+              <div className="flex items-center pl-3 text-slate-400">
+                <Globe size={16} aria-hidden="true" />
+              </div>
+              <input
+                id="tenant-subdomain-input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="contoh: albarokah"
+                value={slugInput}
+                onChange={(event) => {
+                  setSlugInput(event.target.value);
+                  if (formError) setFormError("");
+                }}
+                className="w-full min-w-0 border-0 bg-transparent px-2.5 py-2.5 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+              />
+              <span className="flex shrink-0 items-center border-l border-slate-200 bg-slate-50 px-3 font-mono text-xs font-bold text-slate-600">
+                .{baseDomain}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Cukup ketik nama subdomain (atau tempel link portal dari pesan WhatsApp/Email pendaftaran).
+            </p>
+          </div>
+
+          {cleanSlug && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
+              <span className="font-semibold text-sky-800">Alamat tujuan Anda: </span>
+              <span className="break-all font-mono font-bold text-sky-950">
+                {defaultTarget === "lms" ? previewLmsUrl : previewAdminUrl}
+              </span>
+            </div>
+          )}
+
+          {formError && (
+            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+              {formError}
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => goToTenant("/login")}
+              className="master-primary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold sm:text-sm"
+            >
+              <Building2 size={15} aria-hidden="true" />
+              Masuk Login Admin
+              <ArrowRight size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => goToTenant("/lms/login")}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-xs font-bold text-sky-900 transition hover:bg-sky-100 sm:text-sm"
+            >
+              <GraduationCap size={15} aria-hidden="true" />
+              Masuk Guru / Siswa (LMS)
+            </button>
+          </div>
+
+          {previewPortalUrl && (
+            <button
+              type="button"
+              onClick={() => goToTenant("")}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <ExternalLink size={14} aria-hidden="true" />
+              Buka Beranda Portal ({cleanSlug}.{baseDomain})
+            </button>
+          )}
+        </form>
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4 text-xs">
+          <Link className="inline-flex items-center gap-1.5 font-semibold text-slate-600 hover:text-slate-900" to="/">
+            <ArrowLeft size={14} aria-hidden="true" />
+            Kembali ke beranda {baseDomain}
+          </Link>
+          <Link className="font-bold text-sky-700 hover:text-sky-900 hover:underline" to="/daftar">
+            Belum punya subdomain? Daftar PKBM
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function Unavailable({ schoolLogin = false }: { schoolLogin?: boolean }) {
-  return <main className="min-h-screen bg-slate-950 px-6 py-24 text-white"><div className="mx-auto max-w-lg"><h1 className="text-3xl font-bold">{schoolLogin ? "Masuk melalui subdomain sekolah" : "Fitur belum tersedia"}</h1><p className="mt-4 leading-7 text-slate-300">{schoolLogin ? "Gunakan alamat login sekolah Anda. Hubungi admin sekolah jika belum mengetahui alamatnya." : "Layanan ini sedang disiapkan dan belum menerima data. Silakan kembali ke halaman utama."}</p><Link className="mt-8 inline-block text-amber-300 underline" to="/">Kembali ke beranda</Link></div></main>;
+  if (schoolLogin) {
+    return <SchoolSubdomainRedirect />;
+  }
+  return <main className="min-h-screen bg-slate-950 px-6 py-24 text-white"><div className="mx-auto max-w-lg"><h1 className="text-3xl font-bold">Fitur belum tersedia</h1><p className="mt-4 leading-7 text-slate-300">Layanan ini sedang disiapkan dan belum menerima data. Silakan kembali ke halaman utama.</p><Link className="mt-8 inline-block text-amber-300 underline" to="/">Kembali ke beranda</Link></div></main>;
 }
 
 function MasterLogin() {
@@ -793,9 +989,23 @@ export default function App() {
     );
   }
   if (mainDomain) {
+    const activeBase = matchedBase ?? "pkbm.siput.id";
     return (
       <Suspense fallback={<PortalSpinner label="Memuat halaman" />}>
-        <Routes><Route path="/" element={<LandingPage />} /><Route path="/daftar" element={<SchoolRegistration />} /><Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} /><Route path="/login" element={<Unavailable schoolLogin />} /><Route path="/lms/login" element={<Unavailable schoolLogin />} /><Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas" element={<DinasHome />} /><Route path="/dinas/berita-acara" element={<DinasHome />} /><Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/master/login" element={<MasterLogin />} /><Route path="/master" element={<MasterHome />} /><Route path="*" element={<Unavailable />} /></Routes>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/daftar" element={<SchoolRegistration />} />
+          <Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} />
+          <Route path="/login" element={<SchoolSubdomainRedirect baseDomain={activeBase} defaultTarget="admin" />} />
+          <Route path="/lms/login" element={<SchoolSubdomainRedirect baseDomain={activeBase} defaultTarget="lms" />} />
+          <Route path="/dinas/login" element={<DinasLogin />} />
+          <Route path="/dinas" element={<DinasHome />} />
+          <Route path="/dinas/berita-acara" element={<DinasHome />} />
+          <Route path="/dinas/arsip-berita-acara" element={<DinasHome />} />
+          <Route path="/master/login" element={<MasterLogin />} />
+          <Route path="/master" element={<MasterHome />} />
+          <Route path="*" element={<Unavailable />} />
+        </Routes>
       </Suspense>
     );
   }

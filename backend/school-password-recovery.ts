@@ -465,3 +465,83 @@ export async function sendSchoolAdminTemporaryPasswordWhatsApp(params: {
 
   return sendFonnteOrGatewayMessage(params.phone, message);
 }
+
+export async function sendTrialWelcomeEmail(params: {
+  to: string;
+  nama: string;
+  schoolName: string;
+  subdomain: string;
+  portalUrl: string;
+  loginUrl: string;
+  password: string;
+  trialDays: number;
+  endDateLabel: string;
+}): Promise<{ configured: boolean; sent: boolean }> {
+  const smtp = getSmtpConfig();
+  if (!smtp) {
+    return { configured: false, sent: false };
+  }
+
+  const safeName = escapeHtmlText(params.nama);
+  const safeSchool = escapeHtmlText(params.schoolName);
+  const safeSubdomain = escapeHtmlText(params.subdomain);
+  const safePortalUrl = escapeHtmlText(params.portalUrl);
+  const safeLoginUrl = escapeHtmlText(params.loginUrl);
+  const safeEmail = escapeHtmlText(params.to);
+  const safePassword = escapeHtmlText(params.password);
+  const safeEndDate = escapeHtmlText(params.endDateLabel);
+
+  const transporter = nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.secure,
+    auth: { user: smtp.user, pass: smtp.pass },
+    connectionTimeout: 7_000,
+    greetingTimeout: 7_000,
+    socketTimeout: 8_000,
+  });
+
+  await transporter.sendMail({
+    from: smtp.from,
+    to: params.to,
+    subject: `Selamat Datang di SIPUT PKBM! Akses Portal ${params.schoolName}`,
+    text: [
+      `Selamat datang ${params.nama}!`,
+      "",
+      `Pendaftaran Uji Coba Gratis ${params.trialDays} Hari (akses penuh fitur Paket Pro) untuk ${params.schoolName} di SIPUT PKBM telah berhasil diaktifkan.`,
+      "",
+      "Informasi Akses Portal Lembaga Anda:",
+      `- Subdomain Portal: ${params.portalUrl}`,
+      `- Halaman Login Admin: ${params.loginUrl}`,
+      `- Username / Email Admin: ${params.to}`,
+      `- Password Admin: ${params.password}`,
+      `- Masa Aktif Uji Coba: s.d. ${params.endDateLabel}`,
+      "",
+      "Simpan informasi akses ini dengan baik agar mudah masuk kapan saja. Demi keamanan, Anda juga dapat mengganti kata sandi secara berkala melalui menu Profil / Ganti Password.",
+      "",
+      "Salam hangat,",
+      "Tim SIPUT PKBM · Rasyatech Digital Zenith",
+    ].join("\n"),
+    html: `
+      <div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f8fafc;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;">
+        <p style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#0284c7;font-weight:700;margin:0;">SIPUT PKBM · UJI COBA GRATIS ${params.trialDays} HARI</p>
+        <h2 style="margin:8px 0 4px;color:#0f172a;font-size:21px;">Selamat Datang di SIPUT PKBM!</h2>
+        <p style="margin:0 0 14px;font-size:13px;font-weight:600;color:#475569;">${safeSchool}</p>
+        <p style="font-size:14px;line-height:1.6;color:#334155;">Halo <strong>${safeName}</strong>, selamat! Pendaftaran uji coba gratis ${params.trialDays} hari (akses penuh semua fitur Paket Pro) untuk lembaga Anda sudah aktif dan siap digunakan.</p>
+        <div style="margin:18px 0;padding:16px;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;font-size:13px;line-height:1.7;">
+          <p style="margin:0 0 6px;"><strong>Subdomain Portal:</strong> <a href="${safePortalUrl}" style="color:#0369a1;font-family:monospace;font-weight:700;">${safeSubdomain}</a></p>
+          <p style="margin:0 0 6px;"><strong>Link Login Admin:</strong> <a href="${safeLoginUrl}" style="color:#0369a1;font-family:monospace;font-weight:700;">${safeLoginUrl}</a></p>
+          <p style="margin:0 0 6px;"><strong>Username / Email:</strong> <span style="font-family:monospace;font-weight:700;">${safeEmail}</span></p>
+          <p style="margin:0 0 6px;"><strong>Password:</strong> <span style="font-family:monospace;font-weight:700;background:#f1f5f9;padding:2px 6px;border-radius:6px;">${safePassword}</span></p>
+          <p style="margin:0;"><strong>Aktif hingga:</strong> <span style="color:#b45309;font-weight:700;">${safeEndDate}</span></p>
+        </div>
+        <p style="margin:16px 0 12px;text-align:center;">
+          <a href="${safeLoginUrl}" style="display:inline-block;padding:11px 22px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:700;font-size:14px;">Buka Halaman Login Admin</a>
+        </p>
+        <p style="font-size:12px;color:#64748b;margin:0;">Simpan informasi akses ini dengan aman. Akses akan otomatis terkunci setelah ${params.trialDays} hari apabila belum diperpanjang ke paket langganan resmi.</p>
+      </div>
+    `,
+  });
+
+  return { configured: true, sent: true };
+}

@@ -521,7 +521,7 @@ export const LandingPage: React.FC = () => {
               Portal Dinas
             </Link>
             <Link to="/login" className="landing-secondary hidden items-center gap-2 whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-semibold transition sm:flex">
-              <LogIn size={15} /> Masuk LMS
+              <LogIn size={15} /> Masuk Subdomain
             </Link>
             <button
               type="button"
@@ -550,7 +550,7 @@ export const LandingPage: React.FC = () => {
               className="landing-secondary inline-flex w-fit items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition"
             />
             <Link to="/dinas" onClick={() => setMenuOpen(false)}>Portal Dinas</Link>
-            <Link to="/login" onClick={() => setMenuOpen(false)}>Masuk LMS</Link>
+            <Link to="/login" onClick={() => setMenuOpen(false)}>Masuk Subdomain</Link>
             <button
               type="button"
               onClick={() => openTrialModal('pro')}

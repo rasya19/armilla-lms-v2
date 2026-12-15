@@ -12,6 +12,7 @@ import {
   resetSchoolAdminPasswordScoped,
   verifyAndConsumeSchoolAdminResetCode,
 } from "./school-password-recovery.js";
+import { resolveWhatsAppGatewayConfig, sendWhatsAppNotification } from "./notification-payment.js";
 
 function createFakePlatformSettingStore() {
   const store = new Map<string, string>();
@@ -328,6 +329,53 @@ test("generateTemporarySchoolPassword produces strong 10-char mixed password and
       token: "fonnte-test-token",
     });
   } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("sendWhatsAppNotification uses FONNTE_TOKEN with Fonnte default endpoint and checks Fonnte status field", async () => {
+  const prev = {
+    WA_GATEWAY_URL: process.env.WA_GATEWAY_URL,
+    WA_GATEWAY_TOKEN: process.env.WA_GATEWAY_TOKEN,
+    FONNTE_TOKEN: process.env.FONNTE_TOKEN,
+  };
+  const originalFetch = globalThis.fetch;
+  let lastUrl = "";
+  let lastAuth = "";
+  let lastBody: Record<string, unknown> | null = null;
+  let mockPayload: Record<string, unknown> = { status: true };
+
+  try {
+    delete process.env.WA_GATEWAY_URL;
+    delete process.env.WA_GATEWAY_TOKEN;
+    process.env.FONNTE_TOKEN = "fonnte-live-token";
+
+    assert.deepEqual(resolveWhatsAppGatewayConfig(), {
+      url: "https://api.fonnte.com/send",
+      token: "fonnte-live-token",
+    });
+
+    globalThis.fetch = async (input, init) => {
+      lastUrl = String(input);
+      lastAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+      lastBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return new Response(JSON.stringify(mockPayload), { status: 200 });
+    };
+
+    const ok = await sendWhatsAppNotification("0812-3456-7890", "Selamat datang di SIPUT PKBM!");
+    assert.equal(ok, true);
+    assert.equal(lastUrl, "https://api.fonnte.com/send");
+    assert.equal(lastAuth, "fonnte-live-token");
+    assert.equal(lastBody?.target, "6281234567890");
+
+    mockPayload = { status: false, reason: "device disconnected" };
+    const rejected = await sendWhatsAppNotification("0812-3456-7890", "Selamat datang!");
+    assert.equal(rejected, false);
+  } finally {
+    globalThis.fetch = originalFetch;
     for (const [k, v] of Object.entries(prev)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;

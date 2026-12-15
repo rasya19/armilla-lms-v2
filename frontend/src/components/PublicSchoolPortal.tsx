@@ -933,6 +933,14 @@ function SchoolPortal({ slug }: { slug: string }) {
     fullAddress ||
     "Pusat Kegiatan Belajar Masyarakat penyelenggara pendidikan kesetaraan resmi Paket A, Paket B, dan Paket C.";
   const loginPath = `/login?sekolah=${encodeURIComponent(slug)}`;
+  const lmsLoginPath = "/lms/login";
+  const tenantHostDisplay = (() => {
+    const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+    if (host.endsWith(".pkbm.siput.id") || host.endsWith(".rsch.my.id")) {
+      return host;
+    }
+    return slug ? `${slug}.pkbm.siput.id` : "pkbm.siput.id";
+  })();
   const ppdbEnabled = canAccessFeature(school.planTier, "reguler");
   const contactUrl = whatsapp(
     school.teleponWa,
@@ -1400,6 +1408,50 @@ function SchoolPortal({ slug }: { slug: string }) {
                   <UserPlus size={17} aria-hidden="true" />
                   Daftar PPDB Online
                 </button>
+              </div>
+
+              {/* Direct Subdomain Tenant Access CTA Strip */}
+              <div className={`mt-5 rounded-2xl border p-4 shadow-sm ${palette.statCard}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Globe size={15} className="shrink-0" style={{ color: accent }} aria-hidden="true" />
+                    <span className={`text-[11px] font-bold uppercase tracking-[0.14em] ${palette.statLabel}`}>
+                      Portal Resmi Subdomain
+                    </span>
+                  </div>
+                  <span className={`truncate font-mono text-xs font-bold ${palette.heading}`}>
+                    {tenantHostDisplay}
+                  </span>
+                </div>
+                <p className={`mt-1.5 text-xs leading-5 ${palette.mutedText}`}>
+                  Pilih peran Anda untuk langsung masuk di subdomain resmi lembaga ini (bukan di domain induk):
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link
+                    to={loginPath}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition hover:brightness-110"
+                    style={accentButtonStyle}
+                  >
+                    <Building2 size={14} aria-hidden="true" />
+                    Login Admin Sekolah
+                  </Link>
+                  <Link
+                    to={lmsLoginPath}
+                    state={{ role: "guru" }}
+                    className="landing-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition"
+                  >
+                    <BookOpen size={14} aria-hidden="true" />
+                    Login Guru / Tutor
+                  </Link>
+                  <Link
+                    to={lmsLoginPath}
+                    state={{ role: "siswa" }}
+                    className="landing-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition"
+                  >
+                    <GraduationCap size={14} aria-hidden="true" />
+                    Login Siswa
+                  </Link>
+                </div>
               </div>
 
               {/* 2 Institutional Highlight Stat Tiles matching LandingPage.tsx */}

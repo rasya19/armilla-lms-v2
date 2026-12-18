@@ -5506,6 +5506,141 @@ app.patch("/api/sekolah/siswa/:id/kelas", async (req, res) => {
   }
 });
 
+app.get("/api/sekolah/siswa/export", async (req, res) => {
+  try {
+    const session = await getSession(req, "ADMIN");
+    const sekolahId = session?.akun.sekolahId;
+    if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
+
+    const filter = req.query.kelas;
+    const loginFilter = req.query.login;
+    const active = req.query.aktif;
+    const search = req.query.q;
+    if (filter !== undefined && filter !== "semua" && filter !== "belum" && filter !== "sudah") {
+      return res.status(400).json({ error: "Filter kelas tidak valid." });
+    }
+    if (loginFilter !== undefined && loginFilter !== "semua" && loginFilter !== "aktif" && loginFilter !== "pernah" && loginFilter !== "belum") {
+      return res.status(400).json({ error: "Filter status login tidak valid." });
+    }
+    if (active !== undefined && active !== "1") {
+      return res.status(400).json({ error: "Filter status tidak valid." });
+    }
+    if (search !== undefined && (typeof search !== "string" || search.trim().length > 100)) {
+      return res.status(400).json({ error: "Pencarian maksimal 100 karakter." });
+    }
+
+    const term = typeof search === "string" ? search.trim().replace(/[\\%_]/g, "\\$&") : "";
+    const now = new Date();
+    const ALUMNI_STATUSES = ["Alumni", "Lulus", "ALUMNI", "LULUS"];
+    const baseWhere: Prisma.SiswaWhereInput = {
+      sekolahId,
+      status: active === "1" ? "Aktif" : { notIn: ALUMNI_STATUSES },
+      ...(filter === "belum" ? { kelasId: null } : filter === "sudah" ? { kelasId: { not: null } } : {}),
+      ...(term ? { OR: [{ nama: { contains: term, mode: "insensitive" } }, { nisn: { contains: term, mode: "insensitive" } }] } : {}),
+    };
+    const activeSessionClause: Prisma.SiswaWhereInput = {
+      akun: { is: { sesi: { some: { revokedAt: null, expiresAt: { gt: now } } } } },
+    };
+    const pernahSessionClause: Prisma.SiswaWhereInput = {
+      akun: { is: { sesi: { some: {}, none: { revokedAt: null, expiresAt: { gt: now } } } } },
+    };
+    const belumSessionClause: Prisma.SiswaWhereInput = {
+      OR: [{ akun: { is: null } }, { akun: { is: { sesi: { none: {} } } } }],
+    };
+    const where: Prisma.SiswaWhereInput =
+      loginFilter === "aktif"
+        ? { AND: [baseWhere, activeSessionClause] }
+        : loginFilter === "pernah"
+          ? { AND: [baseWhere, pernahSessionClause] }
+          : loginFilter === "belum"
+            ? { AND: [baseWhere, belumSessionClause] }
+            : baseWhere;
+
+    const [school, kelasList, students] = await Promise.all([
+      prisma.sekolah.findUnique({ where: { id: sekolahId }, select: { nama: true } }),
+      prisma.kelas.findMany({ where: { sekolahId }, select: { id: true, nama: true } }),
+      prisma.siswa.findMany({
+        where,
+        select: {
+          id: true,
+          nama: true,
+          nisn: true,
+          nik: true,
+          noKk: true,
+          jenisKelamin: true,
+          tempatLahir: true,
+          tanggalLahir: true,
+          jenjang: true,
+          kelasId: true,
+          telepon: true,
+          email: true,
+          alamatLengkap: true,
+          desaKelurahan: true,
+          kecamatan: true,
+          namaAyah: true,
+          namaIbu: true,
+          namaIbuKandung: true,
+          sekolahAsal: true,
+          status: true,
+          akun: {
+            select: {
+              aktif: true,
+              email: true,
+              sesi: {
+                select: { createdAt: true, expiresAt: true, revokedAt: true },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+              },
+            },
+          },
+        },
+        orderBy: [{ nama: "asc" }],
+        take: 5000,
+      }),
+    ]);
+
+    const kelasNameById = new Map(kelasList.map((k) => [k.id, k.nama]));
+    const rows = students.map((item) => {
+      const loginInfo = summarizeAccountSessions(item.akun?.sesi, now);
+      const safeNisn = typeof item.nisn === "string" ? item.nisn.trim() : "";
+      return {
+        nama: item.nama ?? "",
+        nisn: safeNisn,
+        nik: item.nik ?? "",
+        noKk: item.noKk ?? "",
+        jenisKelamin: item.jenisKelamin ?? "",
+        tempatLahir: item.tempatLahir ?? "",
+        tanggalLahir: item.tanggalLahir ? item.tanggalLahir.toISOString().slice(0, 10) : "",
+        jenjang: item.jenjang ?? "",
+        kelas: item.kelasId ? (kelasNameById.get(item.kelasId) ?? "") : "",
+        telepon: item.telepon ?? "",
+        email: item.email ?? "",
+        alamatLengkap: item.alamatLengkap ?? "",
+        desaKelurahan: item.desaKelurahan ?? "",
+        kecamatan: item.kecamatan ?? "",
+        namaAyah: item.namaAyah ?? "",
+        namaIbu: item.namaIbuKandung || item.namaIbu || "",
+        sekolahAsal: item.sekolahAsal ?? "",
+        status: item.status ?? "Aktif",
+        punyaAkun: Boolean(item.akun?.aktif),
+        username: safeNisn || item.akun?.email || "",
+        statusLogin: loginInfo.statusLogin,
+        lastLoginAt: loginInfo.lastLoginAt ?? "",
+      };
+    });
+
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({
+      schoolName: school?.nama ?? "PKBM",
+      total: rows.length,
+      rows,
+    });
+  } catch (error) {
+    console.error("Gagal mengekspor data siswa:", error);
+    return res.status(503).json({ error: "Data siswa belum dapat diekspor ke Excel." });
+  }
+});
+
 app.get("/api/sekolah/:jenis", async (req, res) => {
   try {
     const session = await getSession(req, "ADMIN");

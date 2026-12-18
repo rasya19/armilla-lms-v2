@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Eye, EyeOff, FileSpreadsheet, IdCard, KeyRound, MessageCircle, Pencil, Plus, Search, Users } from "lucide-react";
+import { Check, Copy, Download, Eye, EyeOff, FileSpreadsheet, IdCard, KeyRound, MessageCircle, Pencil, Plus, Search, Users } from "lucide-react";
 import {
   buildStudentReminderMessage,
   buildStudentReminderWaUrl,
@@ -104,6 +104,7 @@ export function SchoolData({
   const [importOpen, setImportOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importResult, setImportResult] = useState<StudentImportResult | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
   const [toast, setToast] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchInput), 250);
@@ -253,8 +254,128 @@ export function SchoolData({
       setAccountError(describeFetchError(failure, "Status belum dapat diubah."));
     } finally { setAccountBusy(false); }
   }
+  async function handleExportStudentsExcel() {
+    if (exportBusy) return;
+    setExportBusy(true);
+    setAccountError("");
+    try {
+      const query = new URLSearchParams({ aktif: "1", kelas: classFilter });
+      if (term) query.set("q", term);
+      if (loginFilter !== "semua") query.set("login", loginFilter);
+      const response = await fetchWithTimeout(`/api/sekolah/siswa/export?${query}`);
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+        schoolName?: string;
+        rows?: Array<{
+          nama: string;
+          nisn: string;
+          nik: string;
+          noKk: string;
+          jenisKelamin: string;
+          tempatLahir: string;
+          tanggalLahir: string;
+          jenjang: string;
+          kelas: string;
+          telepon: string;
+          email: string;
+          alamatLengkap: string;
+          desaKelurahan: string;
+          kecamatan: string;
+          namaAyah: string;
+          namaIbu: string;
+          sekolahAsal: string;
+          status: string;
+          punyaAkun: boolean;
+          username: string;
+          statusLogin: string;
+          lastLoginAt: string;
+        }>;
+      } | null;
+      if (!response.ok || !payload || !Array.isArray(payload.rows)) {
+        throw new Error(payload?.error || "Data siswa belum dapat diekspor ke Excel.");
+      }
+      if (payload.rows.length === 0) {
+        setToast("Tidak ada data siswa yang cocok untuk diunduh.");
+        return;
+      }
+
+      const XLSX = await import("xlsx");
+      const sheetRows = payload.rows.map((row, idx) => ({
+        No: idx + 1,
+        "Nama Lengkap": row.nama,
+        NISN: row.nisn,
+        NIK: row.nik,
+        "No. KK": row.noKk,
+        "L/P": row.jenisKelamin,
+        "Tempat Lahir": row.tempatLahir,
+        "Tanggal Lahir": row.tanggalLahir,
+        Jenjang: row.jenjang,
+        "Kelas / Rombel": row.kelas || "Belum ditempatkan",
+        "No. HP / WhatsApp": row.telepon,
+        Email: row.email,
+        Alamat: row.alamatLengkap,
+        "Desa / Kelurahan": row.desaKelurahan,
+        Kecamatan: row.kecamatan,
+        "Nama Ayah": row.namaAyah,
+        "Nama Ibu": row.namaIbu,
+        "Sekolah Asal": row.sekolahAsal,
+        Status: row.status,
+        "Akun Portal": row.punyaAkun ? "Aktif" : "Belum dibuat",
+        "Username Portal": row.username,
+        "Status Login": row.statusLogin === "AKTIF" ? "Sedang Login" : row.statusLogin === "PERNAH" ? "Pernah Login" : "Belum Pernah Login",
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(sheetRows);
+      // Pastikan kolom angka panjang (NISN, NIK, No KK, No HP) tetap bertipe string agar nol di depan tidak hilang
+      const textCols = [2, 3, 4, 10, 20];
+      for (let r = 1; r <= sheetRows.length; r += 1) {
+        for (const c of textCols) {
+          const addr = XLSX.utils.encode_cell({ r, c });
+          const cell = ws[addr];
+          if (cell && cell.v !== undefined && cell.v !== null) {
+            cell.t = "s";
+            cell.v = String(cell.v);
+          }
+        }
+      }
+      ws["!cols"] = [
+        { wch: 5 },
+        { wch: 28 },
+        { wch: 15 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 8 },
+        { wch: 18 },
+        { wch: 14 },
+        { wch: 12 },
+        { wch: 20 },
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 32 },
+        { wch: 18 },
+        { wch: 18 },
+        { wch: 22 },
+        { wch: 22 },
+        { wch: 24 },
+        { wch: 10 },
+        { wch: 14 },
+        { wch: 18 },
+        { wch: 18 },
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Data Siswa");
+      const safeSlug = (slug || payload.schoolName || "sekolah").replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const today = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `Data_Siswa_${safeSlug}_${today}.xlsx`);
+      setToast(`Berhasil mengunduh Excel (${payload.rows.length} siswa).`);
+    } catch (failure) {
+      setAccountError(describeFetchError(failure, "Data siswa belum dapat diunduh ke Excel."));
+    } finally {
+      setExportBusy(false);
+    }
+  }
   return <section hidden={!visible} className="dashboard-glass space-y-6 rounded-2xl p-6">
-    <DashboardHero title={labels[kind]} description={kind === "siswa" ? "Kelola warga belajar aktif, penempatan rombel, dan akun login portal siswa." : "Kelola data dan kegiatan untuk sekolah Anda."} badge={kind === "guru" && data ? `${data.total} ${term ? "hasil pencarian" : "guru"}` : undefined} action={kind === "guru" ? <button type="button" onClick={() => setTeacherOpen(true)} className="dashboard-hero-action"><Plus size={18} />Tambah Guru</button> : kind === "siswa" ? <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setStudentOpen(true)} className="dashboard-hero-action"><Plus size={18} />Tambah Siswa</button><button type="button" onClick={() => { if (!canUseReguler) { onRequireUpgrade?.("Impor Massal Dapodik", "reguler"); return; } setImportOpen(true); }} className="dashboard-hero-action dashboard-hero-secondary">{!canUseReguler && <Lock size={14} aria-hidden="true" />}Impor Siswa{!canUseReguler && <span className="rounded bg-white/25 px-1.5 py-0.5 text-[10px] font-extrabold uppercase">Reguler</span>}</button></div> : undefined} />
+    <DashboardHero title={labels[kind]} description={kind === "siswa" ? "Kelola warga belajar aktif, penempatan rombel, dan akun login portal siswa." : "Kelola data dan kegiatan untuk sekolah Anda."} badge={kind === "guru" && data ? `${data.total} ${term ? "hasil pencarian" : "guru"}` : undefined} action={kind === "guru" ? <button type="button" onClick={() => setTeacherOpen(true)} className="dashboard-hero-action"><Plus size={18} />Tambah Guru</button> : kind === "siswa" ? <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setStudentOpen(true)} className="dashboard-hero-action"><Plus size={18} />Tambah Siswa</button><button type="button" onClick={() => { if (!canUseReguler) { onRequireUpgrade?.("Impor Massal Dapodik", "reguler"); return; } setImportOpen(true); }} className="dashboard-hero-action dashboard-hero-secondary">{!canUseReguler && <Lock size={14} aria-hidden="true" />}Impor Siswa{!canUseReguler && <span className="rounded bg-white/25 px-1.5 py-0.5 text-[10px] font-extrabold uppercase">Reguler</span>}</button><button type="button" disabled={exportBusy} onClick={() => void handleExportStudentsExcel()} className="dashboard-hero-action dashboard-hero-secondary disabled:opacity-60"><Download size={16} aria-hidden="true" />{exportBusy ? "Menyiapkan..." : "Download Excel"}</button></div> : undefined} />
     {kind === "guru" && <div className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
       <label className="relative block"><span className="sr-only">Cari nama, NUPTK, atau email guru</span><Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} maxLength={100} type="search" placeholder="Cari nama, NUPTK, atau email" className="glass-input w-full rounded-xl py-3 pl-10 pr-3 text-sm" /></label>
       <div className={`flex items-center gap-3 rounded-xl px-4 py-3 ${isDark ? "border border-amber-400/30 bg-amber-500/15 text-amber-200" : "bg-gradient-to-r from-blue-600 to-indigo-600 text-white"}`}><Users size={20} /><div><p className="text-xs font-semibold">{term ? "Hasil pencarian" : "Total guru"}</p><p className="text-lg font-bold tabular-nums">{data?.total ?? "—"}</p></div></div>

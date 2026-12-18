@@ -48,7 +48,8 @@ export function schoolManagementRoutes(schoolForRequest: (req: Request) => Promi
     }
   });
 
-  router.get("/:jenis(guru|siswa)/:id", requireSchoolSession, async (req, res) => {
+  router.get("/:jenis(guru|siswa)/:id", requireSchoolSession, async (req, res, next) => {
+    if (req.params.jenis === "siswa" && req.params.id === "export") return next();
     try {
       const where = { id: req.params.id, sekolahId: res.locals.sekolahId as string };
       const data = req.params.jenis === "guru"

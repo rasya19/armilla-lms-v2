@@ -259,48 +259,98 @@ export function SchoolData({
     setExportBusy(true);
     setAccountError("");
     try {
+      type ExportStudentRow = {
+        nama: string;
+        nisn: string;
+        nik: string;
+        noKk: string;
+        jenisKelamin: string;
+        tempatLahir: string;
+        tanggalLahir: string;
+        jenjang: string;
+        kelas: string;
+        telepon: string;
+        email: string;
+        alamatLengkap: string;
+        desaKelurahan: string;
+        kecamatan: string;
+        namaAyah: string;
+        namaIbu: string;
+        sekolahAsal: string;
+        status: string;
+        punyaAkun: boolean;
+        username: string;
+        statusLogin: string;
+        lastLoginAt: string;
+      };
+
       const query = new URLSearchParams({ aktif: "1", kelas: classFilter });
       if (term) query.set("q", term);
       if (loginFilter !== "semua") query.set("login", loginFilter);
+
+      let schoolName = slug || "sekolah";
+      let exportRows: ExportStudentRow[] = [];
       const response = await fetchWithTimeout(`/api/sekolah/siswa/export?${query}`);
-      const payload = (await response.json().catch(() => null)) as {
-        error?: string;
-        schoolName?: string;
-        rows?: Array<{
-          nama: string;
-          nisn: string;
-          nik: string;
-          noKk: string;
-          jenisKelamin: string;
-          tempatLahir: string;
-          tanggalLahir: string;
-          jenjang: string;
-          kelas: string;
-          telepon: string;
-          email: string;
-          alamatLengkap: string;
-          desaKelurahan: string;
-          kecamatan: string;
-          namaAyah: string;
-          namaIbu: string;
-          sekolahAsal: string;
-          status: string;
-          punyaAkun: boolean;
-          username: string;
-          statusLogin: string;
-          lastLoginAt: string;
-        }>;
-      } | null;
-      if (!response.ok || !payload || !Array.isArray(payload.rows)) {
-        throw new Error(payload?.error || "Data siswa belum dapat diekspor ke Excel.");
+      if (response.status === 404) {
+        // Fallback aman bila backend belum menyediakan /export: ambil semua halaman dari /api/sekolah/siswa
+        const classById = new Map(classes.map((c) => [c.id, c.nama]));
+        for (let p = 1; p <= 100; p += 1) {
+          const pageQuery = new URLSearchParams(query);
+          pageQuery.set("page", String(p));
+          pageQuery.set("limit", "50");
+          const pageRes = await fetchWithTimeout(`/api/sekolah/siswa?${pageQuery}`);
+          const pageBody = (await pageRes.json().catch(() => null)) as Result & { error?: string } | null;
+          if (!pageRes.ok || !pageBody || !Array.isArray(pageBody.rows)) {
+            throw new Error(pageBody?.error || "Data siswa belum dapat dimuat untuk ekspor.");
+          }
+          for (const row of pageBody.rows) {
+            exportRows.push({
+              nama: row.nama,
+              nisn: row.keterangan,
+              nik: "",
+              noKk: "",
+              jenisKelamin: "",
+              tempatLahir: "",
+              tanggalLahir: "",
+              jenjang: row.jenjang ?? "",
+              kelas: row.kelasId ? (classById.get(row.kelasId) ?? "") : "",
+              telepon: row.telepon ?? "",
+              email: row.email ?? "",
+              alamatLengkap: row.alamat ?? "",
+              desaKelurahan: "",
+              kecamatan: "",
+              namaAyah: "",
+              namaIbu: "",
+              sekolahAsal: "",
+              status: row.status,
+              punyaAkun: Boolean(row.punyaAkun),
+              username: row.username ?? row.keterangan,
+              statusLogin: row.statusLogin ?? "BELUM",
+              lastLoginAt: row.lastLoginAt ?? "",
+            });
+          }
+          if (!pageBody.hasNext) break;
+        }
+      } else {
+        const payload = (await response.json().catch(() => null)) as {
+          error?: string;
+          schoolName?: string;
+          rows?: ExportStudentRow[];
+        } | null;
+        if (!response.ok || !payload || !Array.isArray(payload.rows)) {
+          throw new Error(payload?.error || "Data siswa belum dapat diekspor ke Excel.");
+        }
+        schoolName = payload.schoolName || schoolName;
+        exportRows = payload.rows;
       }
-      if (payload.rows.length === 0) {
+
+      if (exportRows.length === 0) {
         setToast("Tidak ada data siswa yang cocok untuk diunduh.");
         return;
       }
 
       const XLSX = await import("xlsx");
-      const sheetRows = payload.rows.map((row, idx) => ({
+      const sheetRows = exportRows.map((row, idx) => ({
         No: idx + 1,
         "Nama Lengkap": row.nama,
         NISN: row.nisn,
@@ -364,10 +414,10 @@ export function SchoolData({
       ];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Data Siswa");
-      const safeSlug = (slug || payload.schoolName || "sekolah").replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const safeSlug = (slug || schoolName || "sekolah").replace(/[^a-zA-Z0-9_-]+/g, "_");
       const today = new Date().toISOString().slice(0, 10);
       XLSX.writeFile(wb, `Data_Siswa_${safeSlug}_${today}.xlsx`);
-      setToast(`Berhasil mengunduh Excel (${payload.rows.length} siswa).`);
+      setToast(`Berhasil mengunduh Excel (${exportRows.length} siswa).`);
     } catch (failure) {
       setAccountError(describeFetchError(failure, "Data siswa belum dapat diunduh ke Excel."));
     } finally {

@@ -4838,12 +4838,17 @@ app.post("/api/sekolah/siswa/import", async (req, res) => {
         const rowNameKey = normalizePersonName(row.nama ?? "");
         const rowDobKey = formatDobKey(row.tanggalLahir);
 
-        // Cocokkan siswa lama: NISN/NIPD -> NIK -> Nama+TglLahir -> Nama (khusus akun ID otomatis tanpa NISN)
+        const nikCandidate = rowNik ? ownByNik.get(rowNik) : undefined;
+        const canMatchByNik =
+          Boolean(nikCandidate) &&
+          (!row.nisn || !/^\d{8,12}$/.test(nikCandidate!.nisn.trim()));
+
+        // Cocokkan siswa lama: NISN/NIPD -> NIK (aman utk siswa tanpa NISN/auto-ID) -> Nama+TglLahir -> Nama (khusus ID otomatis)
         const matched =
           (row.nisn ? ownByKey.get(row.nisn) : undefined) ??
           (row.nipd ? ownByKey.get(row.nipd) : undefined) ??
           (scopedNipd ? ownByKey.get(scopedNipd) : undefined) ??
-          (rowNik ? ownByNik.get(rowNik) : undefined) ??
+          (canMatchByNik ? nikCandidate : undefined) ??
           (!row.nisn && rowNameKey && rowDobKey ? ownByNameDob.get(`${rowNameKey}::${rowDobKey}`) : undefined) ??
           (!row.nisn && rowNameKey ? ownAutoByName.get(rowNameKey) : undefined);
 

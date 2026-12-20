@@ -28,15 +28,22 @@ function phone(value: unknown): string | null {
   return result && /^[+0-9 ()-]+$/.test(result) ? result : null;
 }
 
+function optionalPhone(value: unknown): string | null {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") return null;
+  if (value.trim() === "") return "";
+  return phone(value);
+}
+
 export function parseTeacher(input: unknown) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
   const data = input as Record<string, unknown>;
   const nama = text(data.nama, 2, 200);
   const emailValue = email(data.email);
-  const telepon = phone(data.telepon);
+  const telepon = optionalPhone(data.telepon);
   const mapelUtama = text(data.mapelUtama, 2, 300);
   const nuptk = typeof data.nuptk === "string" ? data.nuptk.trim() : null;
-  if (!nama || !emailValue || !telepon || !mapelUtama || nuptk === null || (nuptk && !/^\d{16}$/.test(nuptk))) return null;
+  if (!nama || !emailValue || telepon === null || !mapelUtama || nuptk === null || (nuptk && !/^\d{16}$/.test(nuptk))) return null;
   return { nama, email: emailValue, telepon, mapelUtama, nuptk: nuptk || null };
 }
 

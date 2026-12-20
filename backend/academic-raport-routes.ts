@@ -932,6 +932,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         }
       }
 
+      res.setHeader("Cache-Control", "no-store");
       return res.json({
         sekolah: {
           nama: school?.nama ?? "PKBM",
@@ -1271,12 +1272,17 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         return res.status(400).json({ error: "Warga belajar wajib dipilih." });
       }
 
-      const [siswa, tahunAjaran, validMapels] = await Promise.all([
+      const [siswa, tahunAjaran, validMapels, existingRows] = await Promise.all([
         prisma.siswa.findFirst({ where: { id: siswaId, sekolahId }, select: { id: true, kelasId: true } }),
         tahunAjaranId
           ? prisma.tahunAjaran.findFirst({ where: { id: tahunAjaranId, sekolahId }, select: { id: true } })
           : Promise.resolve({ id: "" }),
         prisma.mapel.findMany({ where: { sekolahId }, select: { id: true } }),
+        prisma.nilai.findMany({
+          where: { sekolahId, siswaId, tahunAjaranId, AND: [NOT_UPK_MARKER_FILTER] },
+          select: { id: true, mapelId: true, catatanKompetensi: true, tanggalSimulasi: true },
+          orderBy: { tanggalSimulasi: "desc" },
+        }),
       ]);
       if (!siswa || (tahunAjaranId && !tahunAjaran)) {
         return res.status(404).json({ error: "Warga belajar atau tahun ajaran tidak ditemukan." });
@@ -1284,6 +1290,34 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
 
       const teacherScope = peran === "GURU" && guruId ? await resolveTeacherScope(sekolahId, guruId) : null;
       const validMapelIds = new Set(validMapels.map((m) => m.id));
+      const existingByMapel = new Map<string, Array<{ id: string; catatanKompetensi: string | null }>>();
+      for (const row of existingRows) {
+        const list = existingByMapel.get(row.mapelId);
+        if (list) list.push(row);
+        else existingByMapel.set(row.mapelId, [row]);
+      }
+
+      const batchSourceMode = cleanText(req.body?.sourceMode, 20).toLowerCase() === "pindahan" ? "pindahan" : "raport";
+      const now = new Date();
+      const idsToDelete: string[] = [];
+      const toCreate: Array<{
+        id: string;
+        sekolahId: string;
+        siswaId: string;
+        mapelId: string;
+        tahunAjaranId: string | null;
+        nilaiMandiri: number;
+        nilaiSimulasi: number;
+        nilaiAkhir: number;
+        catatanKompetensi: string | null;
+      }> = [];
+      const toUpdate: Array<{
+        id: string;
+        nilaiMandiri: number;
+        nilaiSimulasi: number;
+        nilaiAkhir: number;
+        catatanKompetensi: string | null;
+      }> = [];
       let savedCount = 0;
 
       for (const rawItem of rawEntries.slice(0, 100)) {
@@ -1302,12 +1336,13 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         const rawSimulasi = entry.nilaiSimulasi;
         const hasMandiri = rawMandiri !== null && rawMandiri !== undefined && String(rawMandiri).trim() !== "";
         const hasSimulasi = rawSimulasi !== null && rawSimulasi !== undefined && String(rawSimulasi).trim() !== "";
+        const existingList = existingByMapel.get(mapelId) ?? [];
+
         if (!hasMandiri && !hasSimulasi) {
-          // Jika kolom Mandiri & Simulasi dikosongkan, hapus nilai yang sebelumnya tersimpan pada mapel ini
-          const deleted = await prisma.nilai.deleteMany({
-            where: { sekolahId, siswaId, mapelId, tahunAjaranId, AND: [NOT_UPK_MARKER_FILTER] },
-          });
-          if (deleted.count > 0) savedCount += deleted.count;
+          for (const row of existingList) {
+            idsToDelete.push(row.id);
+            savedCount += 1;
+          }
           continue;
         }
 
@@ -1317,39 +1352,59 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
 
         const nilaiAkhir = Math.round(((mVal + sVal) / 2) * 10) / 10;
         const incomingNote = sanitizeCompetencyNote(cleanText(entry.catatanKompetensi, 500) || null).cleanNote;
-        const batchSourceMode = cleanText(req.body?.sourceMode, 20).toLowerCase() === "pindahan" ? "pindahan" : "raport";
-
-        const existing = await prisma.nilai.findFirst({
-          where: { sekolahId, siswaId, mapelId, tahunAjaranId, AND: [NOT_UPK_MARKER_FILTER] },
-          select: { id: true, catatanKompetensi: true },
-        });
         const catatanKompetensi = incomingNote
           ? incomingNote
           : batchSourceMode === "pindahan"
             ? TRANSFER_LEGER_MARKER
             : null;
-        if (existing) {
-          await prisma.nilai.update({
-            where: { id: existing.id },
-            data: { nilaiMandiri: mVal, nilaiSimulasi: sVal, nilaiAkhir, catatanKompetensi, tanggalSimulasi: new Date() },
+
+        if (existingList.length > 0) {
+          toUpdate.push({
+            id: existingList[0].id,
+            nilaiMandiri: mVal,
+            nilaiSimulasi: sVal,
+            nilaiAkhir,
+            catatanKompetensi,
           });
+          // Bersihkan duplikat lama bila ada lebih dari 1 baris pada (siswaId, mapelId, tahunAjaranId)
+          for (let i = 1; i < existingList.length; i += 1) {
+            idsToDelete.push(existingList[i].id);
+          }
         } else {
-          await prisma.nilai.create({
-            data: {
-              id: randomBytes(16).toString("hex"),
-              sekolahId,
-              siswaId,
-              mapelId,
-              tahunAjaranId,
-              nilaiMandiri: mVal,
-              nilaiSimulasi: sVal,
-              nilaiAkhir,
-              catatanKompetensi,
-            },
+          toCreate.push({
+            id: randomBytes(16).toString("hex"),
+            sekolahId,
+            siswaId,
+            mapelId,
+            tahunAjaranId,
+            nilaiMandiri: mVal,
+            nilaiSimulasi: sVal,
+            nilaiAkhir,
+            catatanKompetensi,
           });
         }
         savedCount += 1;
       }
+
+      // Eksekusi bulk dalam paralel agar hemat round-trip DB (tidak kena timeout 8 detik)
+      await Promise.all([
+        idsToDelete.length > 0
+          ? prisma.nilai.deleteMany({ where: { id: { in: idsToDelete }, sekolahId } })
+          : Promise.resolve(),
+        toCreate.length > 0 ? prisma.nilai.createMany({ data: toCreate }) : Promise.resolve(),
+        ...toUpdate.map((u) =>
+          prisma.nilai.update({
+            where: { id: u.id },
+            data: {
+              nilaiMandiri: u.nilaiMandiri,
+              nilaiSimulasi: u.nilaiSimulasi,
+              nilaiAkhir: u.nilaiAkhir,
+              catatanKompetensi: u.catatanKompetensi,
+              tanggalSimulasi: now,
+            },
+          }),
+        ),
+      ]);
 
       if (tahunAjaranId && kelasId && (req.body?.catatanWali !== undefined || req.body?.statusKenaikan !== undefined)) {
         const catatanWali = cleanText(req.body?.catatanWali, 1000) || null;
@@ -2147,6 +2202,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         };
       });
 
+      res.setHeader("Cache-Control", "no-store");
       return res.json({
         bobot: { raport: RAPORT_WEIGHT * 100, upk: UPK_WEIGHT * 100 },
         sekolah: {
@@ -2269,12 +2325,74 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         }
       }
 
-      const validMapels = await prisma.mapel.findMany({
-        where: { sekolahId },
-        select: { id: true },
-      });
+      const requestedSemIds = Array.isArray(req.body?.semesterIds)
+        ? req.body.semesterIds.filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 6)
+        : [];
+
+      const [validMapels, existingAllNilai, matchedSemRows] = await Promise.all([
+        prisma.mapel.findMany({ where: { sekolahId }, select: { id: true } }),
+        prisma.nilai.findMany({
+          where: { sekolahId, siswaId },
+          select: { id: true, mapelId: true, tahunAjaranId: true, catatanKompetensi: true, nilaiAkhir: true, tanggalSimulasi: true },
+          orderBy: { tanggalSimulasi: "desc" },
+        }),
+        requestedSemIds.length > 0
+          ? prisma.tahunAjaran.findMany({
+              where: { sekolahId, id: { in: requestedSemIds } },
+              select: { id: true, nama: true, semester: true },
+            })
+          : Promise.resolve([]),
+      ]);
       const validMapelIds = new Set(validMapels.map((m) => m.id));
-      const sixSemesters = await ensureSixSemesters(sekolahId, graduationYear);
+      const matchedSemById = new Map(matchedSemRows.map((s) => [s.id, s]));
+      const resolvedRequestedSemesters = requestedSemIds
+        .map((id: string, idx: number) => {
+          const found = matchedSemById.get(id);
+          return found ? { id: found.id, label: `Sem ${idx + 1}`, nama: `${found.nama} (${found.semester})` } : null;
+        })
+        .filter((s: { id: string; label: string; nama: string } | null): s is { id: string; label: string; nama: string } => s !== null);
+
+      // Pastikan ID semester saat simpan 100% cocok dengan yang ditampilkan di grid Leger 1-6
+      const sixSemesters =
+        resolvedRequestedSemesters.length === 6
+          ? resolvedRequestedSemesters
+          : await ensureSixSemesters(sekolahId, graduationYear);
+
+      const semRowsByKey = new Map<string, Array<{ id: string; catatanKompetensi: string | null; nilaiAkhir: number }>>();
+      const upkRowsByMapel = new Map<string, Array<{ id: string; nilaiAkhir: number }>>();
+      for (const row of existingAllNilai) {
+        if (row.catatanKompetensi === UPK_OVERRIDE_MARKER) {
+          const list = upkRowsByMapel.get(row.mapelId);
+          if (list) list.push({ id: row.id, nilaiAkhir: row.nilaiAkhir });
+          else upkRowsByMapel.set(row.mapelId, [{ id: row.id, nilaiAkhir: row.nilaiAkhir }]);
+        } else if (row.tahunAjaranId) {
+          const key = `${row.mapelId}::${row.tahunAjaranId}`;
+          const list = semRowsByKey.get(key);
+          if (list) list.push({ id: row.id, catatanKompetensi: row.catatanKompetensi, nilaiAkhir: row.nilaiAkhir });
+          else semRowsByKey.set(key, [{ id: row.id, catatanKompetensi: row.catatanKompetensi, nilaiAkhir: row.nilaiAkhir }]);
+        }
+      }
+
+      const now = new Date();
+      const idsToDelete: string[] = [];
+      const toCreate: Array<{
+        id: string;
+        sekolahId: string;
+        siswaId: string;
+        mapelId: string;
+        tahunAjaranId: string | null;
+        nilaiMandiri: number;
+        nilaiSimulasi: number;
+        nilaiAkhir: number;
+        catatanKompetensi: string | null;
+      }> = [];
+      const toUpdate: Array<{
+        id: string;
+        nilaiMandiri: number;
+        nilaiSimulasi: number;
+        nilaiAkhir: number;
+        catatanKompetensi?: string | null;
+      }> = [];
 
       let savedCells = 0;
       const semKeys = ["sem1", "sem2", "sem3", "sem4", "sem5", "sem6"] as const;
@@ -2288,24 +2406,15 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         for (let i = 0; i < Math.min(semKeys.length, sixSemesters.length); i++) {
           const valRaw = entry[semKeys[i]];
           const tahunAjaranId = sixSemesters[i].id;
+          const existingList = semRowsByKey.get(`${mapelId}::${tahunAjaranId}`) ?? [];
 
           // Jika sel dikosongkan (null / ""), hapus record nilai yang ada bila diizinkan
           if (valRaw === null || valRaw === undefined || valRaw === "") {
             if (valRaw === undefined) continue;
-            const existingToDelete = await prisma.nilai.findMany({
-              where: {
-                sekolahId,
-                siswaId,
-                mapelId,
-                tahunAjaranId,
-                AND: [NOT_UPK_MARKER_FILTER],
-              },
-              select: { id: true, catatanKompetensi: true },
-            });
-            for (const row of existingToDelete) {
+            for (const row of existingList) {
               const isRaportRecord = !sanitizeCompetencyNote(row.catatanKompetensi).isTransfer;
               if (isRaportRecord && !allowOverwriteRaport) continue;
-              await prisma.nilai.delete({ where: { id: row.id } });
+              idsToDelete.push(row.id);
               savedCells += 1;
             }
             continue;
@@ -2315,17 +2424,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           if (!Number.isFinite(num) || num < 0 || num > 100) continue;
           const rounded = round2(num);
 
-          const existing = await prisma.nilai.findFirst({
-            where: {
-              sekolahId,
-              siswaId,
-              mapelId,
-              tahunAjaranId,
-              AND: [NOT_UPK_MARKER_FILTER],
-            },
-            select: { id: true, catatanKompetensi: true, nilaiAkhir: true },
-          });
-
+          const existing = existingList[0];
           if (existing) {
             const parsedExisting = sanitizeCompetencyNote(existing.catatanKompetensi);
             const isRaportRecord = !parsedExisting.isTransfer;
@@ -2337,77 +2436,88 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
                 ? parsedExisting.cleanNote
                 : parsedExisting.cleanNote || TRANSFER_LEGER_MARKER;
             if (existing.nilaiAkhir === rounded && existing.catatanKompetensi === nextNote) continue;
-            await prisma.nilai.update({
-              where: { id: existing.id },
-              data: {
-                nilaiMandiri: rounded,
-                nilaiSimulasi: rounded,
-                nilaiAkhir: rounded,
-                catatanKompetensi: nextNote,
-                tanggalSimulasi: new Date(),
-              },
+            toUpdate.push({
+              id: existing.id,
+              nilaiMandiri: rounded,
+              nilaiSimulasi: rounded,
+              nilaiAkhir: rounded,
+              catatanKompetensi: nextNote,
             });
           } else {
-            await prisma.nilai.create({
-              data: {
-                id: randomBytes(16).toString("hex"),
-                sekolahId,
-                siswaId,
-                mapelId,
-                tahunAjaranId,
-                nilaiMandiri: rounded,
-                nilaiSimulasi: rounded,
-                nilaiAkhir: rounded,
-                catatanKompetensi: sourceMode === "pindahan" ? TRANSFER_LEGER_MARKER : null,
-              },
+            toCreate.push({
+              id: randomBytes(16).toString("hex"),
+              sekolahId,
+              siswaId,
+              mapelId,
+              tahunAjaranId,
+              nilaiMandiri: rounded,
+              nilaiSimulasi: rounded,
+              nilaiAkhir: rounded,
+              catatanKompetensi: sourceMode === "pindahan" ? TRANSFER_LEGER_MARKER : null,
             });
           }
           savedCells += 1;
         }
 
         const upkRaw = entry.nilaiUpk;
+        const existingUpkList = upkRowsByMapel.get(mapelId) ?? [];
         if (upkRaw === null || upkRaw === "") {
-          const deletedUpk = await prisma.nilai.deleteMany({
-            where: { sekolahId, siswaId, mapelId, catatanKompetensi: UPK_OVERRIDE_MARKER },
-          });
-          savedCells += deletedUpk.count;
+          for (const row of existingUpkList) {
+            idsToDelete.push(row.id);
+            savedCells += 1;
+          }
         } else if (upkRaw !== undefined) {
           const upkNum = Number(upkRaw);
           if (Number.isFinite(upkNum) && upkNum >= 0 && upkNum <= 100) {
             const roundedUpk = round2(upkNum);
-            const existingUpk = await prisma.nilai.findFirst({
-              where: { sekolahId, siswaId, mapelId, catatanKompetensi: UPK_OVERRIDE_MARKER },
-              select: { id: true },
-            });
+            const existingUpk = existingUpkList[0];
             if (existingUpk) {
-              await prisma.nilai.update({
-                where: { id: existingUpk.id },
-                data: {
+              if (existingUpk.nilaiAkhir !== roundedUpk) {
+                toUpdate.push({
+                  id: existingUpk.id,
                   nilaiMandiri: roundedUpk,
                   nilaiSimulasi: roundedUpk,
                   nilaiAkhir: roundedUpk,
-                  tanggalSimulasi: new Date(),
-                },
-              });
+                });
+                savedCells += 1;
+              }
             } else {
-              await prisma.nilai.create({
-                data: {
-                  id: randomBytes(16).toString("hex"),
-                  sekolahId,
-                  siswaId,
-                  mapelId,
-                  tahunAjaranId: null,
-                  nilaiMandiri: roundedUpk,
-                  nilaiSimulasi: roundedUpk,
-                  nilaiAkhir: roundedUpk,
-                  catatanKompetensi: UPK_OVERRIDE_MARKER,
-                },
+              toCreate.push({
+                id: randomBytes(16).toString("hex"),
+                sekolahId,
+                siswaId,
+                mapelId,
+                tahunAjaranId: null,
+                nilaiMandiri: roundedUpk,
+                nilaiSimulasi: roundedUpk,
+                nilaiAkhir: roundedUpk,
+                catatanKompetensi: UPK_OVERRIDE_MARKER,
               });
+              savedCells += 1;
             }
-            savedCells += 1;
           }
         }
       }
+
+      // Eksekusi bulk dalam paralel agar simpan Leger 1-6 (hingga 90+ sel) tuntas < 1 detik tanpa timeout
+      await Promise.all([
+        idsToDelete.length > 0
+          ? prisma.nilai.deleteMany({ where: { id: { in: idsToDelete }, sekolahId } })
+          : Promise.resolve(),
+        toCreate.length > 0 ? prisma.nilai.createMany({ data: toCreate }) : Promise.resolve(),
+        ...toUpdate.map((u) =>
+          prisma.nilai.update({
+            where: { id: u.id },
+            data: {
+              nilaiMandiri: u.nilaiMandiri,
+              nilaiSimulasi: u.nilaiSimulasi,
+              nilaiAkhir: u.nilaiAkhir,
+              ...(u.catatanKompetensi !== undefined ? { catatanKompetensi: u.catatanKompetensi } : {}),
+              tanggalSimulasi: now,
+            },
+          }),
+        ),
+      ]);
 
       return res.json({
         savedCells,

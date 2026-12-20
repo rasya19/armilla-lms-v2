@@ -46,7 +46,7 @@ export function TeacherForm({ onSaved, onBusyChange }: { onSaved: () => void; on
       selectClassName={fieldClass}
     />
     <label className="block text-sm font-semibold">Email<input className={fieldClass} type="email" required maxLength={254} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-    <label className="block text-sm font-semibold">Telepon<input className={fieldClass} type="tel" required minLength={6} maxLength={30} value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
+    <label className="block text-sm font-semibold">No. HP / Telepon (opsional)<input className={fieldClass} type="tel" maxLength={30} placeholder="Contoh: 081234567890" value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     <button disabled={busy} className="master-primary w-full disabled:opacity-50">{busy ? "Menyimpan..." : "Simpan guru"}</button>
   </form>;
@@ -96,7 +96,7 @@ export function SchoolPersonEditor({ id, onSaved, onBusyChange }: { id: string; 
         selectClassName={fieldClass}
       />
       <label className="block text-sm font-semibold">Email<input type="email" required maxLength={254} className={fieldClass} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-      <label className="block text-sm font-semibold">Telepon<input type="tel" required maxLength={30} className={fieldClass} value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
+      <label className="block text-sm font-semibold">No. HP / Telepon (opsional)<input type="tel" maxLength={30} placeholder="Contoh: 081234567890" className={fieldClass} value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
       <button disabled={busy} className="master-primary w-full disabled:opacity-50">{busy ? "Menyimpan..." : "Simpan perubahan"}</button>
     </> : !error && <TableSkeleton rows={4} columns={2} />}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}

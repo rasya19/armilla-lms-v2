@@ -12,6 +12,11 @@ test("validates teacher with optional NUPTK", () => {
     { nama: "Guru Uji", nuptk: null, mapelUtama: "Matematika; Fisika; Kimia", email: "test@example.invalid", telepon: "08123456789" },
   );
   assert.equal(parseTeacher({ ...teacher, email: "salah" }), null);
+  assert.deepEqual(
+    parseTeacher({ ...teacher, telepon: "" }),
+    { nama: "Guru Uji", nuptk: null, mapelUtama: "Matematika", email: "test@example.invalid", telepon: "" },
+  );
+  assert.equal(parseTeacher({ ...teacher, telepon: "abc" }), null);
 });
 
 test("validates PPDB applicant fields", () => {

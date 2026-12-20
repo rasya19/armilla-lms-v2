@@ -26,7 +26,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
-    "concurrently": "^10.0.7"
+    "concurrently": "^10.0.7",
+    "pptxgenjs": "^4.0.1"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

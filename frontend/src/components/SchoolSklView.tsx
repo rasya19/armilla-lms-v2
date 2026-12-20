@@ -334,6 +334,7 @@ function SklCertificatePanel({
         const res = await fetchWithTimeout(
           `/api/sekolah/raport/transkrip${qs}`,
           {
+            cache: "no-store",
             signal: controller.signal,
             ...(headers ? { headers } : {}),
           },

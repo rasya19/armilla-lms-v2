@@ -1,0 +1,92 @@
+[
+  {
+    "filename": "01-login-portal.png",
+    "title": "Halaman Login Portal Sekolah",
+    "subtitle": "Akses masuk terpadu Admin Sekolah, Guru/Tutor, dan Warga Belajar."
+  },
+  {
+    "filename": "02-dashboard-admin.png",
+    "title": "Dashboard Utama Admin PKBM",
+    "subtitle": "Ringkasan siswa aktif, tutor, rombel, PPDB, dan rekap akademik real-time."
+  },
+  {
+    "filename": "03-data-siswa.png",
+    "title": "Manajemen Data Siswa",
+    "subtitle": "Tambah siswa, Impor Excel Dapodik, Download Excel, penempatan rombel, dan akun login portal."
+  },
+  {
+    "filename": "04-data-tutor.png",
+    "title": "Data Tutor & Pengampu Mapel",
+    "subtitle": "Kelola data tutor, multi-mapel yang diampu, serta akun login guru."
+  },
+  {
+    "filename": "05-rombel-kelas.png",
+    "title": "Manajemen Rombel & Kelas",
+    "subtitle": "Pengelolaan kelas Paket A, B, C, wali kelas, dan daftar anggota rombel."
+  },
+  {
+    "filename": "06-mapel-skk.png",
+    "title": "Mata Pelajaran & Bobot SKK",
+    "subtitle": "Preset mapel standar Paket A, B, C IPA/IPS, KKM, dan deduplikasi mapel ganda."
+  },
+  {
+    "filename": "07-presensi-siswa.png",
+    "title": "Presensi Siswa Grid Bulanan",
+    "subtitle": "Rekap kehadiran H/S/I/A cepat per bulan (tanggal 1–31) untuk warga belajar."
+  },
+  {
+    "filename": "08-absensi-tutor.png",
+    "title": "Absensi Tutor & Estimasi Honor",
+    "subtitle": "Grid kehadiran bulanan tutor terhubung langsung ke rekap estimasi honor per pertemuan."
+  },
+  {
+    "filename": "09-bank-modul.png",
+    "title": "Bank Modul & Bahan Ajar",
+    "subtitle": "Katalog e-modul kesetaraan yang dapat dibaca langsung oleh warga belajar di portal."
+  },
+  {
+    "filename": "10-cbt-bank-soal.png",
+    "title": "Ujian CBT & Bank Soal",
+    "subtitle": "Kelola bank soal pilihan ganda & esai, impor soal, jadwal token, serta monitoring ujian."
+  },
+  {
+    "filename": "11-eraport-input.png",
+    "title": "E-Raport Otomatis — Input Nilai",
+    "subtitle": "Input nilai Mandiri & Simulasi/CBT; Nilai Akhir, SKK Permen 12/2024, dan narasi KKTP otomatis."
+  },
+  {
+    "filename": "12-eraport-pratinjau.png",
+    "title": "Pratinjau & Cetak E-Raport Resmi",
+    "subtitle": "Dokumen rapor resmi lengkap dengan Kop Lembaga, SKK, Nilai Akhir, dan narasi otomatis."
+  },
+  {
+    "filename": "13-leger-raport.png",
+    "title": "Leger Nilai Semester Otomatis",
+    "subtitle": "Rekap nilai seluruh mapel per kelas lengkap dengan Jumlah, Rata-rata, Peringkat, & Export Excel."
+  },
+  {
+    "filename": "14-leger-1-6-upk.png",
+    "title": "Leger Semester 1–6 & Nilai UPK",
+    "subtitle": "Rekap nilai 6 semester + Nilai UPK otomatis menghitung bobot 60% Raport + 40% UPK."
+  },
+  {
+    "filename": "15-skl-otomatis.png",
+    "title": "Surat Keterangan Kelulusan (SKL)",
+    "subtitle": "Cetak SKL resmi bertanda LULUS lengkap dengan rekap nilai akhir & penomoran surat otomatis."
+  },
+  {
+    "filename": "16-transkrip-nilai.png",
+    "title": "Transkrip Nilai Ijazah Otomatis",
+    "subtitle": "Leger kelulusan kelas & dokumen Transkrip Nilai Ijazah resmi siap cetak dan terbit ke portal siswa."
+  },
+  {
+    "filename": "17-keuangan-spp.png",
+    "title": "Keuangan & Administrasi SPP",
+    "subtitle": "Pencatatan tagihan SPP warga belajar, pembayaran, serta rekap kas lembaga."
+  },
+  {
+    "filename": "18-akreditasi-snp.png",
+    "title": "Pemberkasan Akreditasi 8 SNP",
+    "subtitle": "Pengelolaan dokumen bukti fisik 8 Standar Nasional Pendidikan secara terstruktur."
+  }
+]

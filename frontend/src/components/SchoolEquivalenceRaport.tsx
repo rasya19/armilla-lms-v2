@@ -28,7 +28,7 @@ import {
   type RaportPreviewMapelRow,
   type RaportWorkflowStatus,
 } from "./RaportPreviewSheet";
-import { RaportLegerPanel } from "./RaportLegerTranscript";
+import { invalidateTranscriptCache, RaportLegerPanel } from "./RaportLegerTranscript";
 import { SchoolModal } from "./SchoolModal";
 import type { SchoolProfile } from "./schoolProfile";
 import { useTenantTheme } from "./TenantThemeProvider";
@@ -1236,10 +1236,15 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         if (kId) params.set("kelasId", kId);
         if (tId) params.set("tahunAjaranId", tId);
         const query = params.toString();
-        const res = await fetchWithTimeout(`/api/sekolah/raport${query ? `?${query}` : ""}`, {
-          signal: controller.signal,
-          ...(sandboxRole ? { headers: { "X-Dev-Sandbox-Role": sandboxRole } } : {}),
-        });
+        const res = await fetchWithTimeout(
+          `/api/sekolah/raport${query ? `?${query}` : ""}`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+            ...(sandboxRole ? { headers: { "X-Dev-Sandbox-Role": sandboxRole } } : {}),
+          },
+          20_000,
+        );
         const body = (await res.json()) as RaportPayload & { error?: string };
         if (!res.ok) throw new Error(body.error || "Gagal memuat data E-Raport.");
         if (seq !== requestSeqRef.current || controller.signal.aborted) return;
@@ -1679,33 +1684,38 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           catatanKompetensi: row.catatan.trim() || null,
         };
       });
-      const res = await fetchWithTimeout("/api/sekolah/raport/nilai-batch", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
-        },
-        body: JSON.stringify({
-          siswaId: siswa.id,
-          kelasId: effectiveKelasId,
-          tahunAjaranId: effectiveTahunId || undefined,
-          entries,
-          catatanWali: draft.catatanWali,
-          statusKenaikan: draft.statusKenaikan,
-          workflowStatus: targetStatus,
-          raportExtra: {
-            p5: draft.raportExtra.p5,
-            ekstrakurikuler: draft.raportExtra.ekstrakurikuler,
-            prestasi: draft.raportExtra.prestasi,
-            workflowStatus: targetStatus,
-            ketidakhadiran: draft.raportExtra.ketidakhadiran ?? { sakit: null, izin: null, alpa: null },
+      const res = await fetchWithTimeout(
+        "/api/sekolah/raport/nilai-batch",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sandboxRole ? { "X-Dev-Sandbox-Role": sandboxRole } : {}),
           },
-        }),
-      });
+          body: JSON.stringify({
+            siswaId: siswa.id,
+            kelasId: effectiveKelasId,
+            tahunAjaranId: effectiveTahunId || undefined,
+            entries,
+            catatanWali: draft.catatanWali,
+            statusKenaikan: draft.statusKenaikan,
+            workflowStatus: targetStatus,
+            raportExtra: {
+              p5: draft.raportExtra.p5,
+              ekstrakurikuler: draft.raportExtra.ekstrakurikuler,
+              prestasi: draft.raportExtra.prestasi,
+              workflowStatus: targetStatus,
+              ketidakhadiran: draft.raportExtra.ketidakhadiran ?? { sakit: null, izin: null, alpa: null },
+            },
+          }),
+        },
+        30_000,
+      );
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyimpan data rapor.");
 
       clearStudentLocalDraft(siswa.id);
+      invalidateTranscriptCache();
       setSelectedSiswaId(siswa.id);
       setNotice(
         body?.message ||
@@ -1713,7 +1723,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             ? `Rapor ${siswa.nama} berhasil disimpan dan ditandai Siap Cetak.`
             : `Draf rapor ${siswa.nama} berhasil disimpan.`),
       );
-      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
+      await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true, clearAllCache: true });
       setExpandedInputSiswaId((prev) => (prev === siswa.id ? null : prev));
     } catch (failure) {
       setError(describeFetchError(failure, "Data rapor belum dapat disimpan."));

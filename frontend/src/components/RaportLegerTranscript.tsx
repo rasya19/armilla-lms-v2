@@ -437,7 +437,7 @@ export function writeTranscriptCache(keys: string[], payload: TranscriptPayload)
   }
 }
 
-function invalidateTranscriptCache() {
+export function invalidateTranscriptCache() {
   transcriptSessionCache.clear();
 }
 
@@ -524,6 +524,7 @@ export function RaportSixSemesterLegerPanel({
         const res = await fetchWithTimeout(
           `/api/sekolah/raport/transkrip${qs}`,
           {
+            cache: "no-store",
             signal: controller.signal,
             ...(headers ? { headers } : {}),
           },
@@ -652,19 +653,25 @@ export function RaportSixSemesterLegerPanel({
       const headers = buildSandboxHeaders(sandboxRole === "GURU" ? "GURU" : undefined, {
         "Content-Type": "application/json",
       });
-      const res = await fetchWithTimeout("/api/sekolah/raport/leger-semester", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          siswaId: activeRow.siswa.id,
-          allowOverwriteRaport: !lockRaportCells,
-          sourceMode,
-          graduationYear: graduationYear || undefined,
-          entries,
-        }),
-      });
+      const res = await fetchWithTimeout(
+        "/api/sekolah/raport/leger-semester",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            siswaId: activeRow.siswa.id,
+            allowOverwriteRaport: !lockRaportCells,
+            sourceMode,
+            graduationYear: graduationYear || undefined,
+            semesterIds: (data?.semesters ?? []).map((s) => s.id),
+            entries,
+          }),
+        },
+        30_000,
+      );
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyimpan leger raport semester 1–6.");
+      invalidateTranscriptCache();
       setNotice(body?.message || "Leger raport semester 1–6 berhasil disimpan.");
       await loadData(kelasId, { force: true, silent: true });
       onSaved?.();
@@ -1296,6 +1303,7 @@ export function RaportTranscriptPanel({
       const res = await fetchWithTimeout(
         `/api/sekolah/raport/transkrip${qs}`,
         {
+          cache: "no-store",
           signal: controller.signal,
           ...(headers ? { headers } : {}),
         },

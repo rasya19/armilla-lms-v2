@@ -587,18 +587,31 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
         };
       });
 
-      const seenWilayahKeys = new Set<string>();
-      const availableWilayah: string[] = [];
+      const wilayahBuckets = new Map<string, { kind: "kab" | "kota" | "any"; label: string }>();
       for (const item of allEligibleSchools) {
         const label = (item.regencyName || item.kabupatenKota || "").trim();
         if (!label) continue;
         const info = normalizeKabupatenInfo(label);
-        const dedupeKey = info ? `${info.kind}:${info.core}` : label.toLowerCase();
-        if (seenWilayahKeys.has(dedupeKey)) continue;
-        seenWilayahKeys.add(dedupeKey);
-        availableWilayah.push(label);
+        if (!info) continue;
+        // Merge "any" (e.g. "KUNINGAN") into an existing "kab" (e.g. "Kabupaten Kuningan") for the same core,
+        // while keeping explicit "kota" vs "kab" separate (e.g. "Kota Bandung" vs "Kabupaten Bandung").
+        const exactKey = `${info.kind}:${info.core}`;
+        const kabKey = `kab:${info.core}`;
+        const anyKey = `any:${info.core}`;
+        if (info.kind === "any" && wilayahBuckets.has(kabKey)) {
+          continue;
+        }
+        if (info.kind === "kab" && wilayahBuckets.has(anyKey)) {
+          wilayahBuckets.delete(anyKey);
+        }
+        const existing = wilayahBuckets.get(exactKey);
+        if (!existing || (label.length > existing.label.length && /[a-z]/.test(label))) {
+          wilayahBuckets.set(exactKey, { kind: info.kind, label });
+        }
       }
-      availableWilayah.sort((a, b) => a.localeCompare(b, "id"));
+      const availableWilayah = [...wilayahBuckets.values()]
+        .map((v) => v.label)
+        .sort((a, b) => a.localeCompare(b, "id"));
 
       return res.json({
         wilayah: effectiveWilayah ?? "Semua Wilayah",

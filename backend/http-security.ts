@@ -39,7 +39,13 @@ export function httpSecurity(options: { production: boolean; origin?: string }):
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    const requestPath = (req.originalUrl || req.url || "").split("?")[0];
+    const isInternalRoute =
+      requestPath === "/api/internal" ||
+      requestPath.startsWith("/api/internal/") ||
+      req.path === "/internal" ||
+      req.path.startsWith("/internal/");
+    if (!isInternalRoute && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
       const origin = req.get("origin");
       if (options.production && !origin) return res.status(403).json({ error: "Permintaan ditolak." });
       if (origin) {

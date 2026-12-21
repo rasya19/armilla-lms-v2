@@ -99,3 +99,41 @@ test("development accepts same-host or missing origin but rejects cross-site mut
     await once(server, "close");
   }
 });
+
+test("production API exempts /api/internal/* from CSRF/same-origin guard for server-to-server calls", async () => {
+  const app = express();
+  app.use((req, _res, next) => { if (req.get("x-test-host")) req.headers.host = req.get("x-test-host"); next(); });
+  app.use("/api", httpSecurity({ production: true, origin: productionOrigin("https://lms.example.com") }));
+  app.patch("/api/internal/tenants", (_req, res) => res.json({ success: true }));
+  app.delete("/api/internal/tenants", (_req, res) => res.json({ success: true }));
+  app.post("/api/public-change", (_req, res) => res.json({ ok: true }));
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = `http://127.0.0.1:${address.port}`;
+  try {
+    const patchInternal = await fetch(`${url}/api/internal/tenants`, {
+      method: "PATCH",
+      headers: { "x-test-host": "lms.example.com" },
+    });
+    assert.equal(patchInternal.status, 200);
+    assert.deepEqual(await patchInternal.json(), { success: true });
+
+    const deleteInternal = await fetch(`${url}/api/internal/tenants`, {
+      method: "DELETE",
+      headers: { "x-test-host": "lms.example.com" },
+    });
+    assert.equal(deleteInternal.status, 200);
+    assert.deepEqual(await deleteInternal.json(), { success: true });
+
+    const nonInternal = await fetch(`${url}/api/public-change`, {
+      method: "POST",
+      headers: { "x-test-host": "lms.example.com" },
+    });
+    assert.equal(nonInternal.status, 403);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});

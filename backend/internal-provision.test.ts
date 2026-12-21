@@ -486,6 +486,113 @@ test("status webhook supports TRIAL, slug targets, and combined plan + status up
   }
 });
 
+test("PATCH and DELETE /api/internal/tenants accept all 3 secret headers and delete by npsn, subdomain, or email", async () => {
+  const deletedPayloads: Array<{ sekolahId?: string | null; npsn?: string | null; slug?: string | null; email?: string | null }> = [];
+  const planUpdates: Array<{ npsn: string | null; slug: string | null; plan: string }> = [];
+
+  const app = express();
+  app.use(
+    "/api/internal",
+    internalProvisionRouter(
+      {
+        provision: async () => "unused",
+        updateStatus: async () => true,
+        getTheme: async () => null,
+        updateTheme: async () => 0,
+        updatePlan: async (data) => {
+          planUpdates.push({ npsn: data.npsn, slug: data.slug, plan: data.plan });
+          return {
+            id: "school-test-1",
+            nama: "PKBM Uji",
+            slug: data.slug ?? "pkbmuji",
+            npsn: data.npsn ?? "P1234567",
+            plan: data.plan,
+          };
+        },
+        deleteTenant: async (identifier) => {
+          deletedPayloads.push(identifier);
+          return {
+            deleted: true,
+            alreadyDeleted: false,
+            sekolahId: "school-test-1",
+            nama: "PKBM Uji",
+            npsn: identifier.npsn ?? "P1234567",
+            slug: identifier.slug ?? "pkbmuji",
+          };
+        },
+      },
+      { secret: () => "master-provision-secret-2026" },
+    ),
+  );
+
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/api/internal/tenants`;
+
+    // Unauthorized without header or with wrong token
+    assert.equal((await fetch(url, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ npsn: "P1234567" }) })).status, 401);
+    assert.equal((await fetch(url, { method: "DELETE", headers: { "X-Master-Provision-Secret": "wrong", "content-type": "application/json" }, body: JSON.stringify({ npsn: "P1234567" }) })).status, 401);
+
+    // 1) PATCH with X-Master-Provision-Secret
+    const patchRes = await fetch(url, {
+      method: "PATCH",
+      headers: { "X-Master-Provision-Secret": "master-provision-secret-2026", "content-type": "application/json" },
+      body: JSON.stringify({ npsn: "P1234567", plan: "pro" }),
+    });
+    assert.equal(patchRes.status, 200);
+    assert.equal((await patchRes.json()).success, true);
+
+    // 2) DELETE by npsn via Authorization: Bearer
+    const delByNpsn = await fetch(url, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer master-provision-secret-2026", "content-type": "application/json" },
+      body: JSON.stringify({ npsn: "P1234567" }),
+    });
+    assert.equal(delByNpsn.status, 200);
+    assert.equal((await delByNpsn.json()).success, true);
+
+    // 3) DELETE by subdomain via X-Rasyatech-Master-Key
+    const delBySubdomain = await fetch(url, {
+      method: "DELETE",
+      headers: { "X-Rasyatech-Master-Key": "master-provision-secret-2026", "content-type": "application/json" },
+      body: JSON.stringify({ subdomain: "pkbmuji" }),
+    });
+    assert.equal(delBySubdomain.status, 200);
+    assert.equal((await delBySubdomain.json()).success, true);
+
+    // 4) DELETE by email via X-Master-Provision-Secret (JSON body)
+    const delByEmail = await fetch(url, {
+      method: "DELETE",
+      headers: { "X-Master-Provision-Secret": "master-provision-secret-2026", "content-type": "application/json" },
+      body: JSON.stringify({ email: "Uji@Example.Invalid" }),
+    });
+    assert.equal(delByEmail.status, 200);
+    assert.equal((await delByEmail.json()).success, true);
+
+    // 5) DELETE by query string (?email=...)
+    const delByQuery = await fetch(`${url}?email=${encodeURIComponent("query@example.invalid")}`, {
+      method: "DELETE",
+      headers: { "X-Master-Provision-Secret": "master-provision-secret-2026" },
+    });
+    assert.equal(delByQuery.status, 200);
+    assert.equal((await delByQuery.json()).success, true);
+
+    assert.equal(planUpdates.length, 1);
+    assert.deepEqual(deletedPayloads, [
+      { sekolahId: null, npsn: "P1234567", slug: null, email: null },
+      { sekolahId: null, npsn: null, slug: "pkbmuji", email: null },
+      { sekolahId: null, npsn: null, slug: null, email: "uji@example.invalid" },
+      { sekolahId: null, npsn: null, slug: null, email: "query@example.invalid" },
+    ]);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
+
 test("provisioning is atomic and database constraints reject duplicates", { skip: process.env.RUN_PROVISION_INTEGRATION !== "1", timeout: 60000 }, async () => {
   const { prisma, pool, loginPool } = await import("./db.js");
   const { randomUUID } = await import("node:crypto");

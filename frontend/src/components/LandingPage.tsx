@@ -549,7 +549,8 @@ export const LandingPage: React.FC = () => {
               compact
               className="landing-secondary inline-flex w-fit items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition"
             />
-            <Link to="/dinas" onClick={() => setMenuOpen(false)}>Portal Dinas</Link>
+            <Link to="/dinas/registrasi" onClick={() => setMenuOpen(false)}>Daftar Akun Dinas</Link>
+            <Link to="/dinas/login" onClick={() => setMenuOpen(false)}>Portal Dinas</Link>
             <Link to="/login" onClick={() => setMenuOpen(false)}>Masuk Subdomain</Link>
             <button
               type="button"
@@ -867,6 +868,9 @@ export const LandingPage: React.FC = () => {
               <Link to="/daftar" className="landing-secondary inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-semibold transition">
                 Daftar lembaga
               </Link>
+              <Link to="/dinas/registrasi" className="landing-secondary inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full px-6 py-4 text-sm font-semibold transition">
+                Daftar Akun Dinas
+              </Link>
             </div>
           </div>
         </section>
@@ -884,7 +888,10 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <Link to="/dinas" className="landing-secondary rounded-full px-4 py-2 font-semibold transition">
+            <Link to="/dinas/registrasi" className="landing-secondary rounded-full px-4 py-2 font-semibold transition">
+              Daftar Akun Dinas
+            </Link>
+            <Link to="/dinas/login" className="landing-secondary rounded-full px-4 py-2 font-semibold transition">
               Portal Dinas
             </Link>
             <button

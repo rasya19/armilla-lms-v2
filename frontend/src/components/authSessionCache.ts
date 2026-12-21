@@ -17,6 +17,9 @@ export type DinasAuthCache = {
   peran?: string;
   wilayahKabupaten: string | null;
   isSuperAdmin?: boolean;
+  level?: "KABID" | "PIC_DAPIL";
+  dapilNama?: string | null;
+  kecamatanList?: string[];
   updatedAt: number;
 };
 

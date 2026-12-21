@@ -41,6 +41,7 @@ import {
   type DinasAuthCache,
 } from "./authSessionCache";
 import { DocumentPreviewFrame } from "./DocumentPreviewFrame";
+import { DinasPicDapilPanel } from "./DinasPicDapilPanel";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import type { VervalDinasStatus, VervalStatus } from "./StudentVervalForm";
 
@@ -134,7 +135,14 @@ type DinasSummaryResponse = {
   wilayah: string;
   availableWilayah: string[];
   cutoffDate: string;
-  petugas: { nama: string; peran: string; isSuperAdmin: boolean };
+  petugas: {
+    nama: string;
+    peran: string;
+    isSuperAdmin: boolean;
+    level?: "KABID" | "PIC_DAPIL";
+    dapilNama?: string | null;
+    kecamatanList?: string[];
+  };
   kpi: {
     totalPkbm: number;
     totalWargaBelajar: number;
@@ -830,6 +838,9 @@ export function DinasLogin({ onAuthenticated }: { onAuthenticated?: (nama: strin
         peran?: string;
         wilayahKabupaten?: string | null;
         isSuperAdmin?: boolean;
+        level?: "KABID" | "PIC_DAPIL";
+        dapilNama?: string | null;
+        kecamatanList?: string[];
       } | null;
       if (!response.ok) {
         throw new Error(body?.error || "Login Portal Dinas Pendidikan gagal.");
@@ -842,6 +853,9 @@ export function DinasLogin({ onAuthenticated }: { onAuthenticated?: (nama: strin
           peran: body.peran ?? "DINAS",
           wilayahKabupaten: body.wilayahKabupaten ?? null,
           isSuperAdmin: body.isSuperAdmin === true,
+          level: body.level ?? "KABID",
+          dapilNama: body.dapilNama ?? null,
+          kecamatanList: Array.isArray(body.kecamatanList) ? body.kecamatanList : [],
           updatedAt: Date.now(),
         });
       }
@@ -926,9 +940,14 @@ export function DinasLogin({ onAuthenticated }: { onAuthenticated?: (nama: strin
             {busy ? "Memeriksa..." : "Masuk Portal Dinas"}
           </button>
         </form>
-        <Link to="/" className="mt-5 inline-block text-sm font-bold text-blue-700 underline hover:text-blue-900">
-          Kembali ke beranda
-        </Link>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-sm font-bold">
+          <Link to="/dinas/registrasi" className="text-blue-700 underline hover:text-blue-900">
+            Daftar Akun Dinas
+          </Link>
+          <Link to="/" className="text-slate-600 underline hover:text-slate-900">
+            Kembali ke beranda
+          </Link>
+        </div>
       </div>
     </main>
   );
@@ -939,11 +958,13 @@ export function DinasHome() {
   const location = useLocation();
   const navigate = useNavigate();
   const normalizedPath = location.pathname.replace(/\/+$/, "");
-  const activeMenu: "verifikasi" | "buat-ba" | "arsip-ba" = normalizedPath.endsWith("/arsip-berita-acara")
-    ? "arsip-ba"
-    : normalizedPath.endsWith("/berita-acara")
-      ? "buat-ba"
-      : "verifikasi";
+  const activeMenu: "verifikasi" | "buat-ba" | "arsip-ba" | "pic-dapil" = normalizedPath.endsWith("/pic-dapil")
+    ? "pic-dapil"
+    : normalizedPath.endsWith("/arsip-berita-acara")
+      ? "arsip-ba"
+      : normalizedPath.endsWith("/berita-acara")
+        ? "buat-ba"
+        : "verifikasi";
   const [menuOpen, setMenuOpen] = useState(false);
   const initialAuth = getAuthCache<DinasAuthCache>("dinas");
   const [status, setStatus] = useState<"loading" | "ready" | "unauthorized" | "error">(() =>
@@ -1852,10 +1873,11 @@ export function DinasHome() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function selectDinasMenu(target: "verifikasi" | "buat-ba" | "arsip-ba") {
+  function selectDinasMenu(target: "verifikasi" | "buat-ba" | "arsip-ba" | "pic-dapil") {
     setMenuOpen(false);
     if (target === "verifikasi") navigate("/dinas");
     else if (target === "buat-ba") navigate("/dinas/berita-acara");
+    else if (target === "pic-dapil") navigate("/dinas/pic-dapil");
     else navigate("/dinas/arsip-berita-acara");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1897,12 +1919,17 @@ export function DinasHome() {
     );
   }
 
+  const isPicDapil = !summary?.petugas.isSuperAdmin && summary?.petugas.level === "PIC_DAPIL";
+  const canManagePicDapil = !isPicDapil;
+
   const activeMenuTitle =
     activeMenu === "verifikasi"
       ? "Verifikasi & Monitoring PKBM"
       : activeMenu === "buat-ba"
         ? "Buat Berita Acara Verval"
-        : "Arsip & Monitoring Berita Acara";
+        : activeMenu === "pic-dapil"
+          ? "Manajemen PIC Dapil & Wilayah"
+          : "Arsip & Monitoring Berita Acara";
 
   return (
     <main
@@ -2060,12 +2087,54 @@ export function DinasHome() {
                 {baArchive.length}/{baArchive.length + unsavedBaTargets.length}
               </span>
             </button>
+
+            {canManagePicDapil && (
+              <button
+                type="button"
+                aria-current={activeMenu === "pic-dapil" ? "page" : undefined}
+                onClick={() => selectDinasMenu("pic-dapil")}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3.5 py-3 text-left text-xs font-extrabold transition ${
+                  activeMenu === "pic-dapil"
+                    ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25"
+                    : "border border-transparent text-slate-800 hover:border-blue-200 hover:bg-blue-50/80"
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                      activeMenu === "pic-dapil"
+                        ? "bg-white/20 text-white"
+                        : "bg-indigo-100/90 text-indigo-700"
+                    }`}
+                  >
+                    <Users size={16} />
+                  </span>
+                  <span className="truncate">PIC Dapil &amp; Wilayah</span>
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                    activeMenu === "pic-dapil"
+                      ? "bg-amber-400 text-slate-950"
+                      : "border border-indigo-200 bg-indigo-50 text-indigo-700"
+                  }`}
+                >
+                  Kabid
+                </span>
+              </button>
+            )}
           </nav>
 
           <div className="mt-4 space-y-2.5 border-t border-slate-200/80 pt-3.5">
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2.5 text-xs">
-              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Petugas Login</p>
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                {isPicDapil ? `PIC ${summary?.petugas.dapilNama || "Dapil"}` : "Kabid / Petugas Dinas"}
+              </p>
               <p className="mt-0.5 truncate font-extrabold text-slate-900">{petugasNama}</p>
+              {isPicDapil && (summary?.petugas.kecamatanList?.length ?? 0) > 0 && (
+                <p className="mt-1 text-[11px] font-semibold text-indigo-700">
+                  Tugas: {summary?.petugas.kecamatanList?.join(", ")}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -2255,6 +2324,26 @@ export function DinasHome() {
                   Cetak / Simpan PDF Berita Acara
                 </button>
               </div>
+            </div>
+          </section>
+        ) : activeMenu === "pic-dapil" ? (
+          <section
+            className="relative overflow-hidden rounded-2xl p-6 text-white shadow-[0_18px_40px_rgba(37,99,235,0.26)] sm:p-7"
+            style={{ background: "linear-gradient(115deg, #1d4ed8 0%, #2563eb 52%, #4338ca 100%)" }}
+          >
+            <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border-[36px] border-white/10" />
+            <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 right-24 h-56 w-56 rounded-full bg-amber-300/15 blur-3xl" />
+            <div className="relative z-10 max-w-2xl">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-[11px] font-bold tracking-wide text-white backdrop-blur-md">
+                <Users size={13} />
+                Pembagian Tugas Verval · {activeWilayahLabel}
+              </span>
+              <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                Manajemen PIC Dapil &amp; Wilayah Kecamatan
+              </h2>
+              <p className="mt-1.5 text-sm font-medium leading-6 text-blue-50">
+                Kabid Dinas memantau seluruh PKBM di kabupaten dan membagi wilayah kecamatan per PIC Dapil secara terisolasi untuk verval.
+              </p>
             </div>
           </section>
         ) : (
@@ -3181,6 +3270,14 @@ export function DinasHome() {
             </div>
           </form>
         </section>
+        )}
+
+        {activeMenu === "pic-dapil" && canManagePicDapil && (
+          <DinasPicDapilPanel
+            wilayahFilter={wilayahFilter}
+            isSuperAdmin={Boolean(summary?.petugas.isSuperAdmin)}
+            onChanged={() => setReloadTick((v) => v + 1)}
+          />
         )}
 
         {/* Halaman 3: Daftar Berita Acara Tersimpan & Target Belum Dibuat */}

@@ -19,6 +19,7 @@
     "lint": "npm run lint -w @armilla/frontend && npm run lint -w @armilla/backend",
     "db:generate": "npm run db:generate -w @armilla/backend",
     "create:master": "npm run create:master -w @armilla/backend",
+    "create:dinas-kabid": "npm run create:dinas-kabid -w @armilla/backend",
     "reset:master": "npm run reset:master -w @armilla/backend",
     "create:school-admin": "npm run create:school-admin -w @armilla/backend",
     "reset:school-admin": "npm run reset:school-admin -w @armilla/backend",

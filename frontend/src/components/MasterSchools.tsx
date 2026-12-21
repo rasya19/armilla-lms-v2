@@ -1307,8 +1307,25 @@ type DinasAccountRow = {
   createdAt: string;
 };
 
+type DinasRegistrationRow = {
+  id: string;
+  namaDinas: string;
+  wilayahKabupaten: string;
+  namaPejabat: string;
+  jabatan: string;
+  email: string;
+  telepon: string;
+  nomorSuratTugas: string | null;
+  catatan: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  createdAt: string;
+};
+
 export function MasterDinasPanel() {
   const [accounts, setAccounts] = useState<DinasAccountRow[] | null>(null);
+  const [registrations, setRegistrations] = useState<DinasRegistrationRow[]>([]);
+  const [approvedCreds, setApprovedCreds] = useState<{ email: string; password: string; wilayah: string } | null>(null);
+  const [actionId, setActionId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1320,13 +1337,24 @@ export function MasterDinasPanel() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchWithTimeout("/api/master/dinas-akun", { signal: controller.signal })
-      .then(async (res) => {
+    Promise.all([
+      fetchWithTimeout("/api/master/dinas-akun", { signal: controller.signal }).then(async (res) => {
         const body = (await res.json().catch(() => null)) as { error?: string; akun?: DinasAccountRow[] } | null;
         if (!res.ok || !body?.akun) {
           throw new Error(body?.error || "Daftar akun Dinas Pendidikan belum tersedia.");
         }
-        setAccounts(body.akun);
+        return body.akun;
+      }),
+      fetchWithTimeout("/api/master/dinas-registrations", { signal: controller.signal })
+        .then(async (res) => {
+          const body = (await res.json().catch(() => null)) as { registrations?: DinasRegistrationRow[] } | null;
+          return res.ok && Array.isArray(body?.registrations) ? body.registrations : [];
+        })
+        .catch(() => []),
+    ])
+      .then(([akunList, regList]) => {
+        setAccounts(akunList);
+        setRegistrations(regList);
       })
       .catch((failure: unknown) => {
         if (!isCallerAborted(failure, controller.signal)) {
@@ -1335,6 +1363,53 @@ export function MasterDinasPanel() {
       });
     return () => controller.abort();
   }, [reloadTick]);
+
+  async function handleApproveRegistration(reg: DinasRegistrationRow) {
+    setActionId(reg.id);
+    setError("");
+    setNotice("");
+    setApprovedCreds(null);
+    try {
+      const res = await fetchWithTimeout(`/api/master/dinas-registrations/${encodeURIComponent(reg.id)}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: string; message?: string; temporaryPassword?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menyetujui pengajuan Dinas.");
+      setNotice(body?.message || "Pengajuan akun Dinas disetujui.");
+      if (body?.temporaryPassword) {
+        setApprovedCreds({ email: reg.email, password: body.temporaryPassword, wilayah: reg.wilayahKabupaten });
+      }
+      setReloadTick((v) => v + 1);
+    } catch (failure: unknown) {
+      setError(describeFetchError(failure, "Gagal menyetujui pengajuan Dinas."));
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleRejectRegistration(reg: DinasRegistrationRow) {
+    if (!window.confirm(`Tolak pengajuan akun Dinas dari ${reg.namaDinas} (${reg.email})?`)) return;
+    setActionId(reg.id);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetchWithTimeout(`/api/master/dinas-registrations/${encodeURIComponent(reg.id)}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menolak pengajuan Dinas.");
+      setNotice(body?.message || "Pengajuan akun Dinas ditolak.");
+      setReloadTick((v) => v + 1);
+    } catch (failure: unknown) {
+      setError(describeFetchError(failure, "Gagal menolak pengajuan Dinas."));
+    } finally {
+      setActionId(null);
+    }
+  }
 
   async function createDinasAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1439,6 +1514,84 @@ export function MasterDinasPanel() {
           </div>
         </form>
       </section>
+
+      {registrations.length > 0 && (
+        <section className="master-section p-6 text-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="master-eyebrow">ANTREAN PENDAFTARAN PUBLIK (/dinas/registrasi)</p>
+              <h3 className="mt-1 text-base font-bold">
+                Pengajuan Akun Kabid Dinas ({registrations.filter((r) => r.status === "PENDING").length} Menunggu)
+              </h3>
+            </div>
+          </div>
+
+          {approvedCreds && (
+            <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-xs text-emerald-950">
+              <p className="font-extrabold">Akun Kabid {approvedCreds.wilayah} Berhasil Dibuat — Simpan &amp; Kirim Kredensial:</p>
+              <p className="mt-1 font-mono">
+                Email: <strong>{approvedCreds.email}</strong> · Password Sementara: <strong>{approvedCreds.password}</strong> · Login: <strong>/dinas/login</strong>
+              </p>
+            </div>
+          )}
+
+          <div className="mt-4 space-y-3">
+            {registrations.map((reg) => (
+              <div key={reg.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[#e6dfd0] bg-[#fcfaf5] p-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-950">{reg.namaDinas}</span>
+                    <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-extrabold text-indigo-800">
+                      {reg.wilayahKabupaten}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        reg.status === "PENDING"
+                          ? "bg-amber-100 text-amber-900"
+                          : reg.status === "APPROVED"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800"
+                      }`}
+                    >
+                      {reg.status}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    Pejabat: <strong>{reg.namaPejabat}</strong> ({reg.jabatan}) · Email: <span className="font-mono">{reg.email}</span> · WA: {reg.telepon}
+                  </p>
+                  {(reg.nomorSuratTugas || reg.catatan) && (
+                    <p className="text-xs text-slate-600">
+                      {reg.nomorSuratTugas ? `No. Surat Tugas: ${reg.nomorSuratTugas}` : ""}
+                      {reg.nomorSuratTugas && reg.catatan ? " · " : ""}
+                      {reg.catatan ? `Catatan: ${reg.catatan}` : ""}
+                    </p>
+                  )}
+                </div>
+                {reg.status === "PENDING" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={actionId === reg.id}
+                      onClick={() => void handleApproveRegistration(reg)}
+                      className="master-primary px-3.5 py-2 text-xs disabled:opacity-50"
+                    >
+                      {actionId === reg.id ? "Memproses..." : "Setujui & Buat Akun Kabid"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionId === reg.id}
+                      onClick={() => void handleRejectRegistration(reg)}
+                      className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      Tolak
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="master-section p-6 text-slate-900">
         <h3 className="text-base font-bold">Daftar Akun Dinas Terdaftar</h3>

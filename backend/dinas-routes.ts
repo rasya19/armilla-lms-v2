@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import type { Request } from "express";
+import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
+import { hashPassword, isValidPasswordLength } from "./password.js";
 import { tenantAccessible } from "./tenant-access.js";
+import { fetchRegionsFromSiput } from "./wilayah-proxy.js";
 import {
   computeVervalCompleteness,
   detectPaketCategory,
@@ -41,6 +44,91 @@ export type ManualDinasStudentRecord = {
 };
 
 const MANUAL_VERVAL_KEY_PREFIX = "dinas_manual_verval:";
+const DINAS_SCOPE_KEY_PREFIX = "dinas_scope:";
+
+export type DinasScopeLevel = "KABID" | "PIC_DAPIL";
+
+export type DinasAccountScope = {
+  level: DinasScopeLevel;
+  dapilNama: string | null;
+  kecamatanList: string[];
+  createdByAkunId?: string | null;
+  updatedAt?: string;
+};
+
+export function dinasScopeSettingKey(akunId: string): string {
+  return `${DINAS_SCOPE_KEY_PREFIX}${akunId}`;
+}
+
+export function sanitizeKecamatanList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim().replace(/\s+/g, " ").slice(0, 120);
+    const norm = normalizeKecamatanName(trimmed);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    result.push(trimmed);
+    if (result.length >= 100) break;
+  }
+  return result;
+}
+
+export function normalizeDinasAccountScope(raw: unknown): DinasAccountScope {
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const level: DinasScopeLevel = obj.level === "PIC_DAPIL" ? "PIC_DAPIL" : "KABID";
+  const dapilNama =
+    typeof obj.dapilNama === "string" && obj.dapilNama.trim()
+      ? obj.dapilNama.trim().slice(0, 100)
+      : null;
+  const kecamatanList = sanitizeKecamatanList(obj.kecamatanList);
+  const createdByAkunId =
+    typeof obj.createdByAkunId === "string" && obj.createdByAkunId.trim()
+      ? obj.createdByAkunId.trim()
+      : null;
+  const updatedAt = typeof obj.updatedAt === "string" ? obj.updatedAt : undefined;
+  return { level, dapilNama, kecamatanList, createdByAkunId, updatedAt };
+}
+
+export async function readDinasAccountScope(akunId: string): Promise<DinasAccountScope> {
+  const row = await prisma.platformSetting
+    .findUnique({ where: { key: dinasScopeSettingKey(akunId) }, select: { value: true } })
+    .catch(() => null);
+  if (!row?.value) {
+    return { level: "KABID", dapilNama: null, kecamatanList: [] };
+  }
+  try {
+    return normalizeDinasAccountScope(JSON.parse(row.value));
+  } catch {
+    return { level: "KABID", dapilNama: null, kecamatanList: [] };
+  }
+}
+
+export async function writeDinasAccountScope(akunId: string, scope: DinasAccountScope): Promise<DinasAccountScope> {
+  const normalized: DinasAccountScope = {
+    level: scope.level === "PIC_DAPIL" ? "PIC_DAPIL" : "KABID",
+    dapilNama: scope.dapilNama?.trim() ? scope.dapilNama.trim().slice(0, 100) : null,
+    kecamatanList: sanitizeKecamatanList(scope.kecamatanList),
+    createdByAkunId: scope.createdByAkunId ?? null,
+    updatedAt: new Date().toISOString(),
+  };
+  const key = dinasScopeSettingKey(akunId);
+  const value = JSON.stringify(normalized);
+  await prisma.platformSetting.upsert({
+    where: { key },
+    create: { key, value },
+    update: { value },
+  });
+  return normalized;
+}
+
+export async function deleteDinasAccountScope(akunId: string): Promise<void> {
+  await prisma.platformSetting
+    .deleteMany({ where: { key: dinasScopeSettingKey(akunId) } })
+    .catch(() => undefined);
+}
 
 function manualVervalSettingKey(wilayah: string | null | undefined): string {
   const norm = (wilayah ?? "semua").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") || "semua";
@@ -104,6 +192,9 @@ export type DinasContext = {
   peran: "DINAS" | "MASTER_ADMIN";
   wilayahKabupaten: string | null;
   isSuperAdmin: boolean;
+  level?: DinasScopeLevel;
+  dapilNama?: string | null;
+  kecamatanList?: string[];
 };
 
 export function resolveActiveCutoffDate(now = new Date()): { cutoffDate: Date; cutoffLabel: string } {
@@ -116,9 +207,105 @@ export function resolveActiveCutoffDate(now = new Date()): { cutoffDate: Date; c
   };
 }
 
-function sameRegion(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return false;
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+export function normalizeKabupatenInfo(raw: string | null | undefined): {
+  kind: "kab" | "kota" | "any";
+  core: string;
+} | null {
+  if (!raw) return null;
+  let cleaned = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!cleaned) return null;
+  const parts = cleaned.split(",").map((p) => p.trim()).filter(Boolean);
+  const kabPart = parts.find((p) => /^(?:kabupaten|kab\.?|kota)\b/i.test(p));
+  if (kabPart) {
+    cleaned = kabPart;
+  } else if (parts.length > 1) {
+    const nonKec = parts.find((p) => !/^(?:kecamatan|kec\.?)\b/i.test(p));
+    if (nonKec) cleaned = nonKec;
+  }
+  let kind: "kab" | "kota" | "any" = "any";
+  if (/^(?:kabupaten|kab\.?)\s+/.test(cleaned)) {
+    kind = "kab";
+    cleaned = cleaned.replace(/^(?:kabupaten|kab\.?)\s+/, "");
+  } else if (/^kota\s+(?:adm\.?\s+|administrasi\s+)?/.test(cleaned)) {
+    kind = "kota";
+    cleaned = cleaned.replace(/^kota\s+(?:adm\.?\s+|administrasi\s+)?/, "");
+  }
+  cleaned = cleaned.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  return { kind, core: cleaned };
+}
+
+export function sameRegion(a: string | null | undefined, b: string | null | undefined): boolean {
+  const infoA = normalizeKabupatenInfo(a);
+  const infoB = normalizeKabupatenInfo(b);
+  if (!infoA || !infoB) return false;
+  if (infoA.core !== infoB.core) return false;
+  if (infoA.kind !== "any" && infoB.kind !== "any" && infoA.kind !== infoB.kind) return false;
+  return true;
+}
+
+export function normalizeKecamatanName(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:kecamatan|kec\.?)\s+/i, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function extractKecamatanFromText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const match = /\b(?:kecamatan|kec\.?)\s+([^,\n;]+)/i.exec(raw);
+  if (!match?.[1]) return null;
+  const extracted = match[1].trim().replace(/\s+/g, " ");
+  return extracted || null;
+}
+
+export function resolveSchoolDistrictName(school: {
+  districtName?: string | null;
+  kabupatenKota?: string | null;
+  alamatSekolah?: string | null;
+}): string | null {
+  if (school.districtName && school.districtName.trim()) {
+    return school.districtName.trim();
+  }
+  return extractKecamatanFromText(school.kabupatenKota) ?? extractKecamatanFromText(school.alamatSekolah);
+}
+
+export function schoolMatchesKabupaten(
+  school: { kabupatenKota?: string | null; regencyName?: string | null },
+  targetWilayah: string | null | undefined,
+): boolean {
+  if (!targetWilayah) return true;
+  return sameRegion(school.kabupatenKota, targetWilayah) || sameRegion(school.regencyName, targetWilayah);
+}
+
+export function isPicDapilContext(ctx: DinasContext): boolean {
+  return !ctx.isSuperAdmin && ctx.level === "PIC_DAPIL";
+}
+
+export function schoolMatchesDinasScope(
+  school: {
+    kabupatenKota?: string | null;
+    regencyName?: string | null;
+    districtName?: string | null;
+    alamatSekolah?: string | null;
+  },
+  ctx: DinasContext,
+  effectiveWilayah?: string | null,
+): boolean {
+  const targetKab = effectiveWilayah !== undefined ? effectiveWilayah : (ctx.isSuperAdmin ? null : ctx.wilayahKabupaten);
+  if (targetKab && !schoolMatchesKabupaten(school, targetKab)) {
+    return false;
+  }
+  if (!isPicDapilContext(ctx)) return true;
+  const allowedNorms = new Set((ctx.kecamatanList ?? []).map((k) => normalizeKecamatanName(k)).filter(Boolean));
+  if (allowedNorms.size === 0) return false;
+  const schoolDistrict = normalizeKecamatanName(resolveSchoolDistrictName(school));
+  if (!schoolDistrict) return false;
+  return allowedNorms.has(schoolDistrict);
 }
 
 function isAcceptedStatusVervalFilter(raw: string): boolean {
@@ -163,24 +350,35 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
 
       const now = new Date();
       const activeExpiryFilter = { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
+      const targetRegionInfo = normalizeKabupatenInfo(effectiveWilayah);
+      const regionFilter = targetRegionInfo
+        ? {
+            OR: [
+              { kabupatenKota: { contains: targetRegionInfo.core, mode: "insensitive" as const } },
+              { regencyName: { contains: targetRegionInfo.core, mode: "insensitive" as const } },
+            ],
+          }
+        : null;
       const [allEligibleSchools, schools] = await Promise.all([
         ctx.isSuperAdmin
           ? prisma.sekolah.findMany({
-              where: { status: "ACTIVE", ...activeExpiryFilter, izinVervalDinas: true, penerimaBosp: true, kabupatenKota: { not: null } },
-              select: { kabupatenKota: true },
-              distinct: ["kabupatenKota"],
+              where: {
+                status: "ACTIVE",
+                ...activeExpiryFilter,
+                izinVervalDinas: true,
+                penerimaBosp: true,
+              },
+              select: { kabupatenKota: true, regencyName: true },
               orderBy: { kabupatenKota: "asc" },
+              take: 1000,
             })
           : Promise.resolve([]),
         prisma.sekolah.findMany({
           where: {
             status: "ACTIVE",
-            ...activeExpiryFilter,
             izinVervalDinas: true,
             penerimaBosp: true,
-            ...(effectiveWilayah
-              ? { kabupatenKota: { equals: effectiveWilayah.trim(), mode: "insensitive" } }
-              : {}),
+            AND: regionFilter ? [activeExpiryFilter, regionFilter] : [activeExpiryFilter],
           },
           select: {
             id: true,
@@ -189,6 +387,11 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
             slug: true,
             plan: true,
             kabupatenKota: true,
+            regencyId: true,
+            regencyName: true,
+            districtId: true,
+            districtName: true,
+            alamatSekolah: true,
             izinVervalDinas: true,
             penerimaBosp: true,
             tanggalCutOffDapodik: true,
@@ -199,9 +402,7 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
         }),
       ]);
 
-      const scopedSchools = effectiveWilayah
-        ? schools.filter((s) => sameRegion(s.kabupatenKota, effectiveWilayah))
-        : schools;
+      const scopedSchools = schools.filter((s) => schoolMatchesDinasScope(s, ctx, effectiveWilayah));
       const schoolIds = scopedSchools.map((s) => s.id);
 
       const [students, kelasRows] = schoolIds.length
@@ -329,7 +530,8 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
           npsn: school.npsn,
           slug: school.slug,
           plan: school.plan ?? "basic",
-          kabupatenKota: school.kabupatenKota,
+          kabupatenKota: school.regencyName || school.kabupatenKota,
+          districtName: resolveSchoolDistrictName(school),
           totalSiswa,
           totalDapodik: pkbmTotalDapodik,
           totalSiswaDapodik: pkbmTotalDapodik,
@@ -353,13 +555,18 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
         };
       });
 
-      const availableWilayah = [
-        ...new Set(
-          allEligibleSchools
-            .map((item) => item.kabupatenKota?.trim())
-            .filter((val): val is string => Boolean(val)),
-        ),
-      ];
+      const seenWilayahKeys = new Set<string>();
+      const availableWilayah: string[] = [];
+      for (const item of allEligibleSchools) {
+        const label = (item.regencyName || item.kabupatenKota || "").trim();
+        if (!label) continue;
+        const info = normalizeKabupatenInfo(label);
+        const dedupeKey = info ? `${info.kind}:${info.core}` : label.toLowerCase();
+        if (seenWilayahKeys.has(dedupeKey)) continue;
+        seenWilayahKeys.add(dedupeKey);
+        availableWilayah.push(label);
+      }
+      availableWilayah.sort((a, b) => a.localeCompare(b, "id"));
 
       return res.json({
         wilayah: effectiveWilayah ?? "Semua Wilayah",
@@ -369,6 +576,9 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
           nama: ctx.nama,
           peran: ctx.peran,
           isSuperAdmin: ctx.isSuperAdmin,
+          level: ctx.isSuperAdmin ? "KABID" : (ctx.level ?? "KABID"),
+          dapilNama: ctx.dapilNama ?? null,
+          kecamatanList: ctx.kecamatanList ?? [],
         },
         kpi: {
           totalPkbm: pkbm.length,
@@ -412,13 +622,31 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
     try {
       const school = await prisma.sekolah.findUnique({
         where: { id: sekolahId },
-        select: { id: true, nama: true, npsn: true, slug: true, kabupatenKota: true, izinVervalDinas: true, penerimaBosp: true, tanggalCutOffDapodik: true, status: true, expiresAt: true },
+        select: {
+          id: true,
+          nama: true,
+          npsn: true,
+          slug: true,
+          kabupatenKota: true,
+          regencyName: true,
+          districtName: true,
+          alamatSekolah: true,
+          izinVervalDinas: true,
+          penerimaBosp: true,
+          tanggalCutOffDapodik: true,
+          status: true,
+          expiresAt: true,
+        },
       });
       if (!school || !tenantAccessible(school) || !school.izinVervalDinas || school.penerimaBosp === false) {
         return res.status(404).json({ error: "PKBM tidak ditemukan, masa aktif berakhir, bukan penerima BOSP, atau tidak mengaktifkan akses verval Dinas." });
       }
-      if (!ctx.isSuperAdmin && !sameRegion(school.kabupatenKota, ctx.wilayahKabupaten)) {
-        return res.status(403).json({ error: "PKBM ini berada di luar wilayah tugas Anda." });
+      if (!ctx.isSuperAdmin && !schoolMatchesDinasScope(school, ctx)) {
+        return res.status(403).json({
+          error: isPicDapilContext(ctx)
+            ? "PKBM ini berada di luar wilayah Dapil / kecamatan tugas Anda."
+            : "PKBM ini berada di luar wilayah kabupaten/kota tugas Anda.",
+        });
       }
 
       const { cutoffDate, cutoffLabel } = resolveActiveCutoffDate();
@@ -580,6 +808,9 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
               status: true,
               expiresAt: true,
               kabupatenKota: true,
+              regencyName: true,
+              districtName: true,
+              alamatSekolah: true,
               izinVervalDinas: true,
               penerimaBosp: true,
             },
@@ -596,8 +827,12 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
       ) {
         return res.status(404).json({ error: "Siswa bukan calon penerima BOSP, atau PKBM tidak aktif / bukan penerima BOSP." });
       }
-      if (!ctx.isSuperAdmin && !sameRegion(target.sekolah.kabupatenKota, ctx.wilayahKabupaten)) {
-        return res.status(403).json({ error: "Siswa ini berada di PKBM di luar wilayah kabupaten/kota Anda." });
+      if (!ctx.isSuperAdmin && !schoolMatchesDinasScope(target.sekolah, ctx)) {
+        return res.status(403).json({
+          error: isPicDapilContext(ctx)
+            ? "Siswa ini berada di PKBM di luar wilayah Dapil / kecamatan tugas Anda."
+            : "Siswa ini berada di PKBM di luar wilayah kabupaten/kota Anda.",
+        });
       }
 
       const updated = await prisma.siswa.update({
@@ -789,6 +1024,320 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
     } catch (error) {
       console.error("Gagal menghapus siswa manual Dinas:", error);
       return res.status(503).json({ error: "Data siswa manual belum dapat dihapus." });
+    }
+  });
+
+  // Manajemen PIC Dapil & Pembagian Wilayah Kecamatan (Khusus Kabid / Admin Dinas Kabupaten & Super Admin)
+  function requireKabidAccess(ctx: DinasContext): string | null {
+    if (isPicDapilContext(ctx)) {
+      return "Hanya Kabid / Admin Dinas Kabupaten yang dapat mengatur pembagian wilayah PIC Dapil.";
+    }
+    return null;
+  }
+
+  router.get("/pic-dapil", async (req, res) => {
+    const ctx = res.locals.dinas as DinasContext;
+    const denied = requireKabidAccess(ctx);
+    if (denied) return res.status(403).json({ error: denied });
+    const requestedWilayah = typeof req.query.kabupaten === "string" ? req.query.kabupaten.trim() : "";
+    const effectiveWilayah = ctx.isSuperAdmin ? (requestedWilayah || ctx.wilayahKabupaten || null) : ctx.wilayahKabupaten;
+    if (!effectiveWilayah) {
+      return res.status(400).json({ error: "Pilih wilayah kabupaten/kota terlebih dahulu." });
+    }
+
+    try {
+      const targetInfo = normalizeKabupatenInfo(effectiveWilayah);
+      const [allDinasAccounts, schoolsInKab] = await Promise.all([
+        prisma.akun.findMany({
+          where: { peran: "DINAS" },
+          select: { id: true, nama: true, email: true, wilayahKabupaten: true, aktif: true, createdAt: true },
+          orderBy: [{ createdAt: "desc" }],
+          take: 500,
+        }),
+        prisma.sekolah.findMany({
+          where: {
+            status: "ACTIVE",
+            ...(targetInfo
+              ? {
+                  OR: [
+                    { kabupatenKota: { contains: targetInfo.core, mode: "insensitive" } },
+                    { regencyName: { contains: targetInfo.core, mode: "insensitive" } },
+                  ],
+                }
+              : {}),
+          },
+          select: {
+            id: true,
+            nama: true,
+            kabupatenKota: true,
+            regencyId: true,
+            regencyName: true,
+            districtName: true,
+            alamatSekolah: true,
+          },
+          take: 500,
+        }),
+      ]);
+
+      const scopedAccounts = allDinasAccounts.filter((acc) => sameRegion(acc.wilayahKabupaten, effectiveWilayah));
+      const scopedSchools = schoolsInKab.filter((s) => schoolMatchesKabupaten(s, effectiveWilayah));
+      const scopes = await Promise.all(scopedAccounts.map((acc) => readDinasAccountScope(acc.id)));
+
+      const picList = scopedAccounts.map((acc, idx) => {
+        const scope = scopes[idx];
+        const assignedNorms = new Set(scope.kecamatanList.map((k) => normalizeKecamatanName(k)));
+        const pkbmCount =
+          scope.level === "PIC_DAPIL"
+            ? scopedSchools.filter((s) => assignedNorms.has(normalizeKecamatanName(resolveSchoolDistrictName(s)))).length
+            : scopedSchools.length;
+        return {
+          id: acc.id,
+          nama: acc.nama,
+          email: acc.email,
+          wilayahKabupaten: acc.wilayahKabupaten,
+          aktif: acc.aktif,
+          level: scope.level,
+          dapilNama: scope.dapilNama,
+          kecamatanList: scope.kecamatanList,
+          pkbmCount,
+          createdAt: acc.createdAt.toISOString(),
+        };
+      });
+
+      const districtMap = new Map<string, string>();
+      const sampleRegencyId = scopedSchools.find((s) => s.regencyId)?.regencyId ?? null;
+      if (sampleRegencyId) {
+        const officialDistricts = await fetchRegionsFromSiput("districts", sampleRegencyId).catch(() => []);
+        for (const d of officialDistricts) {
+          const norm = normalizeKecamatanName(d.name);
+          if (norm && !districtMap.has(norm)) districtMap.set(norm, d.name);
+        }
+      }
+      for (const s of scopedSchools) {
+        const name = resolveSchoolDistrictName(s);
+        const norm = normalizeKecamatanName(name);
+        if (name && norm && !districtMap.has(norm)) districtMap.set(norm, name);
+      }
+      for (const scope of scopes) {
+        for (const k of scope.kecamatanList) {
+          const norm = normalizeKecamatanName(k);
+          if (norm && !districtMap.has(norm)) districtMap.set(norm, k);
+        }
+      }
+
+      const availableKecamatan = [...districtMap.values()].sort((a, b) => a.localeCompare(b, "id"));
+
+      return res.json({
+        wilayah: effectiveWilayah,
+        totalPkbmKabupaten: scopedSchools.length,
+        availableKecamatan,
+        accounts: picList,
+      });
+    } catch (error) {
+      console.error("Gagal memuat daftar PIC Dapil Dinas:", error);
+      return res.status(503).json({ error: "Daftar PIC Dapil belum dapat dimuat." });
+    }
+  });
+
+  router.post("/pic-dapil", async (req, res) => {
+    const ctx = res.locals.dinas as DinasContext;
+    const denied = requireKabidAccess(ctx);
+    if (denied) return res.status(403).json({ error: denied });
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+    const requestedWilayah = cleanStr(body.wilayahKabupaten, 150);
+    const effectiveWilayah = ctx.isSuperAdmin ? (requestedWilayah || ctx.wilayahKabupaten || "") : (ctx.wilayahKabupaten ?? "");
+    if (!effectiveWilayah) {
+      return res.status(400).json({ error: "Wilayah kabupaten/kota wajib ditentukan." });
+    }
+
+    const nama = cleanStr(body.nama, 200);
+    const email = cleanStr(body.email, 254).toLowerCase();
+    const password = typeof body.password === "string" ? body.password : "";
+    const level: DinasScopeLevel = body.level === "KABID" ? "KABID" : "PIC_DAPIL";
+    const dapilNama = cleanStr(body.dapilNama, 100) || (level === "PIC_DAPIL" ? "Dapil" : null);
+    const kecamatanList = level === "PIC_DAPIL" ? sanitizeKecamatanList(body.kecamatanList) : [];
+
+    if (
+      nama.length < 2 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !isValidPasswordLength(password)
+    ) {
+      return res.status(400).json({ error: "Periksa nama (min 2 karakter), email valid, dan password (6-1024 karakter)." });
+    }
+    if (level === "PIC_DAPIL" && kecamatanList.length === 0) {
+      return res.status(400).json({ error: "Pilih minimal 1 kecamatan tugas untuk PIC Dapil." });
+    }
+
+    try {
+      const passwordHash = await hashPassword(password);
+      const created = await prisma.akun.create({
+        data: {
+          nama,
+          email,
+          wilayahKabupaten: effectiveWilayah,
+          passwordHash,
+          peran: "DINAS",
+          aktif: true,
+          wajibGantiPassword: false,
+        },
+        select: { id: true, nama: true, email: true, wilayahKabupaten: true, aktif: true, createdAt: true },
+      });
+      const scope = await writeDinasAccountScope(created.id, {
+        level,
+        dapilNama,
+        kecamatanList,
+        createdByAkunId: ctx.akunId,
+      });
+
+      return res.status(201).json({
+        message: level === "PIC_DAPIL"
+          ? `Akun PIC ${dapilNama ?? "Dapil"} (${created.nama}) berhasil dibuat untuk ${kecamatanList.length} kecamatan.`
+          : `Akun Kabid Dinas (${created.nama}) berhasil dibuat untuk ${effectiveWilayah}.`,
+        account: {
+          id: created.id,
+          nama: created.nama,
+          email: created.email,
+          wilayahKabupaten: created.wilayahKabupaten,
+          aktif: created.aktif,
+          level: scope.level,
+          dapilNama: scope.dapilNama,
+          kecamatanList: scope.kecamatanList,
+          createdAt: created.createdAt.toISOString(),
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return res.status(409).json({ error: "Email sudah terdaftar pada sistem." });
+      }
+      console.error("Gagal membuat akun PIC Dapil:", error);
+      return res.status(503).json({ error: "Akun PIC Dapil belum dapat dibuat." });
+    }
+  });
+
+  router.patch("/pic-dapil/:akunId", async (req, res) => {
+    const ctx = res.locals.dinas as DinasContext;
+    const denied = requireKabidAccess(ctx);
+    if (denied) return res.status(403).json({ error: denied });
+    const targetId = req.params.akunId;
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+
+    try {
+      const target = await prisma.akun.findUnique({
+        where: { id: targetId },
+        select: { id: true, nama: true, email: true, peran: true, wilayahKabupaten: true, aktif: true, createdAt: true },
+      });
+      if (!target || target.peran !== "DINAS") {
+        return res.status(404).json({ error: "Akun Dinas / PIC Dapil tidak ditemukan." });
+      }
+      if (!ctx.isSuperAdmin && !sameRegion(target.wilayahKabupaten, ctx.wilayahKabupaten)) {
+        return res.status(403).json({ error: "Anda tidak dapat mengubah akun Dinas dari kabupaten/kota lain." });
+      }
+
+      const currentScope = await readDinasAccountScope(target.id);
+      const nextLevel: DinasScopeLevel =
+        body.level === "KABID" || body.level === "PIC_DAPIL" ? body.level : currentScope.level;
+      const nextDapilNama =
+        body.dapilNama !== undefined
+          ? (cleanStr(body.dapilNama, 100) || null)
+          : currentScope.dapilNama;
+      const nextKecamatanList =
+        nextLevel === "PIC_DAPIL"
+          ? (body.kecamatanList !== undefined ? sanitizeKecamatanList(body.kecamatanList) : currentScope.kecamatanList)
+          : [];
+
+      if (nextLevel === "PIC_DAPIL" && nextKecamatanList.length === 0) {
+        return res.status(400).json({ error: "PIC Dapil wajib memiliki minimal 1 kecamatan tugas." });
+      }
+
+      const updateData: Prisma.AkunUpdateInput = {};
+      if (typeof body.nama === "string" && body.nama.trim().length >= 2) {
+        updateData.nama = body.nama.trim().slice(0, 200);
+      }
+      if (typeof body.aktif === "boolean") {
+        if (target.id === ctx.akunId && body.aktif === false) {
+          return res.status(400).json({ error: "Anda tidak dapat menonaktifkan akun sendiri." });
+        }
+        updateData.aktif = body.aktif;
+      }
+      if (typeof body.password === "string" && body.password.length > 0) {
+        if (!isValidPasswordLength(body.password)) {
+          return res.status(400).json({ error: "Password baru harus 6-1024 karakter." });
+        }
+        updateData.passwordHash = await hashPassword(body.password);
+      }
+
+      const updated = Object.keys(updateData).length > 0
+        ? await prisma.akun.update({
+            where: { id: target.id },
+            data: updateData,
+            select: { id: true, nama: true, email: true, wilayahKabupaten: true, aktif: true, createdAt: true },
+          })
+        : target;
+
+      if (updateData.aktif === false) {
+        await prisma.sesiAkun.updateMany({ where: { akunId: target.id, revokedAt: null }, data: { revokedAt: new Date() } }).catch(() => undefined);
+      }
+
+      const savedScope = await writeDinasAccountScope(target.id, {
+        level: nextLevel,
+        dapilNama: nextLevel === "PIC_DAPIL" ? nextDapilNama : null,
+        kecamatanList: nextKecamatanList,
+        createdByAkunId: currentScope.createdByAkunId ?? ctx.akunId,
+      });
+
+      return res.json({
+        message: `Pembagian wilayah & akun ${updated.nama} berhasil diperbarui.`,
+        account: {
+          id: updated.id,
+          nama: updated.nama,
+          email: updated.email,
+          wilayahKabupaten: updated.wilayahKabupaten,
+          aktif: updated.aktif,
+          level: savedScope.level,
+          dapilNama: savedScope.dapilNama,
+          kecamatanList: savedScope.kecamatanList,
+          createdAt: updated.createdAt.toISOString(),
+        },
+      });
+    } catch (error) {
+      console.error("Gagal memperbarui akun PIC Dapil:", error);
+      return res.status(503).json({ error: "Akun PIC Dapil belum dapat diperbarui." });
+    }
+  });
+
+  router.delete("/pic-dapil/:akunId", async (req, res) => {
+    const ctx = res.locals.dinas as DinasContext;
+    const denied = requireKabidAccess(ctx);
+    if (denied) return res.status(403).json({ error: denied });
+    const targetId = req.params.akunId;
+    if (targetId === ctx.akunId) {
+      return res.status(400).json({ error: "Anda tidak dapat menghapus akun sendiri." });
+    }
+
+    try {
+      const target = await prisma.akun.findUnique({
+        where: { id: targetId },
+        select: { id: true, nama: true, peran: true, wilayahKabupaten: true },
+      });
+      if (!target || target.peran !== "DINAS") {
+        return res.status(404).json({ error: "Akun PIC Dapil tidak ditemukan." });
+      }
+      if (!ctx.isSuperAdmin && !sameRegion(target.wilayahKabupaten, ctx.wilayahKabupaten)) {
+        return res.status(403).json({ error: "Anda tidak dapat menghapus akun Dinas dari kabupaten/kota lain." });
+      }
+
+      await prisma.sesiAkun.deleteMany({ where: { akunId: target.id } }).catch(() => undefined);
+      await prisma.akun.delete({ where: { id: target.id } });
+      await deleteDinasAccountScope(target.id);
+
+      return res.json({ success: true, message: `Akun PIC Dapil ${target.nama} berhasil dihapus.` });
+    } catch (error) {
+      console.error("Gagal menghapus akun PIC Dapil:", error);
+      return res.status(503).json({ error: "Akun PIC Dapil belum dapat dihapus." });
     }
   });
 

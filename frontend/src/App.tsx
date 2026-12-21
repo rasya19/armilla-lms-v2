@@ -38,6 +38,7 @@ const LmsHome = lazy(() => import("./components/LmsAccess").then((m) => ({ defau
 const LmsLogin = lazy(() => import("./components/LmsAccess").then((m) => ({ default: m.LmsLogin })));
 const DinasHome = lazy(() => import("./components/DinasDashboard").then((m) => ({ default: m.DinasHome })));
 const DinasLogin = lazy(() => import("./components/DinasDashboard").then((m) => ({ default: m.DinasLogin })));
+const DinasRegistrationPage = lazy(() => import("./components/DinasRegistrationPage").then((m) => ({ default: m.DinasRegistrationPage })));
 
 function SchoolSubdomainRedirect({
   baseDomain = "pkbm.siput.id",
@@ -882,7 +883,7 @@ function MasterHome() {
 function AppRoutes() {
   return (
     <Suspense fallback={<PortalSpinner label="Memuat halaman" />}>
-      <Routes><Route path="/" element={<LandingPage />} /><Route path="/daftar" element={<SchoolRegistration />} /><Route path="/login" element={<SchoolLogin />} /><Route path="/sekolah" element={<SchoolHome />} /><Route path="/lms/login" element={<LmsLogin />} /><Route path="/lms" element={<LmsHome />} /><Route path="/ppdb/:slug" element={<PublicPPDB />} /><Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} /><Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas" element={<DinasHome />} /><Route path="/dinas/berita-acara" element={<DinasHome />} /><Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/master/login" element={<MasterLogin />} /><Route path="/master" element={<MasterHome />} /><Route path="*" element={<Unavailable />} /></Routes>
+      <Routes><Route path="/" element={<LandingPage />} /><Route path="/daftar" element={<SchoolRegistration />} /><Route path="/login" element={<SchoolLogin />} /><Route path="/sekolah" element={<SchoolHome />} /><Route path="/lms/login" element={<LmsLogin />} /><Route path="/lms" element={<LmsHome />} /><Route path="/ppdb/:slug" element={<PublicPPDB />} /><Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} /><Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas/registrasi" element={<DinasRegistrationPage />} /><Route path="/dinas" element={<DinasHome />} /><Route path="/dinas/berita-acara" element={<DinasHome />} /><Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/dinas/pic-dapil" element={<DinasHome />} /><Route path="/master/login" element={<MasterLogin />} /><Route path="/master" element={<MasterHome />} /><Route path="*" element={<Unavailable />} /></Routes>
     </Suspense>
   );
 }
@@ -998,10 +999,10 @@ export default function App() {
           <Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} />
           <Route path="/login" element={<SchoolSubdomainRedirect baseDomain={activeBase} defaultTarget="admin" />} />
           <Route path="/lms/login" element={<SchoolSubdomainRedirect baseDomain={activeBase} defaultTarget="lms" />} />
-          <Route path="/dinas/login" element={<DinasLogin />} />
+          <Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas/registrasi" element={<DinasRegistrationPage />} />
           <Route path="/dinas" element={<DinasHome />} />
           <Route path="/dinas/berita-acara" element={<DinasHome />} />
-          <Route path="/dinas/arsip-berita-acara" element={<DinasHome />} />
+          <Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/dinas/pic-dapil" element={<DinasHome />} />
           <Route path="/master/login" element={<MasterLogin />} />
           <Route path="/master" element={<MasterHome />} />
           <Route path="*" element={<Unavailable />} />
@@ -1027,10 +1028,10 @@ export default function App() {
             <Route path="/lms" element={<LmsHome />} />
             <Route path="/ppdb/:slug" element={<PublicPPDB />} />
             <Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} />
-            <Route path="/dinas/login" element={<DinasLogin />} />
+            <Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas/registrasi" element={<DinasRegistrationPage />} />
             <Route path="/dinas" element={<DinasHome />} />
             <Route path="/dinas/berita-acara" element={<DinasHome />} />
-            <Route path="/dinas/arsip-berita-acara" element={<DinasHome />} />
+            <Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/dinas/pic-dapil" element={<DinasHome />} />
             <Route path="*" element={<Unavailable />} />
           </Routes>
         </Suspense>

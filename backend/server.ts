@@ -1,7 +1,7 @@
 import express from "express";
 import { createHash, randomBytes, randomInt, randomUUID } from "crypto";
 import { loginPool, pool, prisma } from "./db.js";
-import { DEFAULT_ACCOUNT_PASSWORD, DEFAULT_STUDENT_PASSWORD, hashPassword, isStandardPasswordHash, isValidPasswordLength, verifyPassword } from "./password.js";
+import { DEFAULT_ACCOUNT_PASSWORD, DEFAULT_STUDENT_PASSWORD, generateTemporaryPassword, hashPassword, isStandardPasswordHash, isValidPasswordLength, verifyPassword } from "./password.js";
 import { findStudentLoginCandidates } from "./student-login.js";
 import {
   buildMonthlyCalendarSummary,
@@ -59,7 +59,7 @@ import {
   SANDBOX_SLUG,
 } from "./sandbox-seed.js";
 import { vervalRoutes } from "./verval-routes.js";
-import { dinasRoutes, type DinasContext } from "./dinas-routes.js";
+import { dinasRoutes, readDinasAccountScope, writeDinasAccountScope, type DinasContext, type DinasScopeLevel } from "./dinas-routes.js";
 import { tahap2AcademicRoutes } from "./academic-raport-routes.js";
 import { publicGuestbookRoutes, schoolGuestbookRoutes } from "./guestbook-routes.js";
 import { mailAgendaRoutes } from "./mail-agenda-routes.js";
@@ -239,7 +239,7 @@ app.use("/api", (req, res, next) => {
     if (/^\/auth\/(?:sekolah|lms)\/login$/.test(req.path)) return res.status(401).json({ error: "Akun tidak terdaftar pada instansi ini. Gunakan subdomain sekolah Anda." });
     return res.status(404).json({ error: "Fitur ini tersedia melalui subdomain sekolah." });
   }
-  if (tenant.kind === "school" && /^\/(?:auth\/(?:master|dinas)|master|dinas|pendaftaran-sekolah)(?:\/|$)/.test(req.path)) {
+  if (tenant.kind === "school" && /^\/(?:auth\/(?:master|dinas)|master|dinas|pendaftaran-sekolah|pendaftaran-dinas)(?:\/|$)/.test(req.path)) {
     return res.status(404).json({ error: "Fitur ini tersedia melalui domain utama." });
   }
   return next();
@@ -1122,6 +1122,9 @@ async function getDinasSession(req: express.Request): Promise<DinasContext | nul
       const account = session.akun;
       const isSuperAdmin = account.peran === "MASTER_ADMIN" || isDeveloperAccount(account.email);
       if (account.peran === "DINAS" || isSuperAdmin) {
+        const scope = isSuperAdmin
+          ? { level: "KABID" as DinasScopeLevel, dapilNama: null, kecamatanList: [] as string[] }
+          : await readDinasAccountScope(account.id);
         return {
           akunId: account.id,
           nama: account.nama,
@@ -1129,6 +1132,9 @@ async function getDinasSession(req: express.Request): Promise<DinasContext | nul
           peran: account.peran === "MASTER_ADMIN" ? "MASTER_ADMIN" : "DINAS",
           wilayahKabupaten: account.wilayahKabupaten ?? null,
           isSuperAdmin,
+          level: scope.level,
+          dapilNama: scope.dapilNama,
+          kecamatanList: scope.kecamatanList,
         };
       }
     }
@@ -1142,6 +1148,9 @@ async function getDinasSession(req: express.Request): Promise<DinasContext | nul
       peran: "MASTER_ADMIN",
       wilayahKabupaten: masterSession.akun.wilayahKabupaten ?? null,
       isSuperAdmin: true,
+      level: "KABID",
+      dapilNama: null,
+      kecamatanList: [],
     };
   }
   return null;
@@ -1166,6 +1175,9 @@ app.post("/api/auth/dinas/login", async (req, res) => {
       peran: "DINAS" | "MASTER_ADMIN";
       wilayahKabupaten: string | null;
       isSuperAdmin: boolean;
+      level: DinasScopeLevel;
+      dapilNama: string | null;
+      kecamatanList: string[];
     }>(clientIp, email, async () => {
       const normalizedEmail = email.trim().toLowerCase();
       if (normalizedEmail === SANDBOX_DINAS_EMAIL && (!production || process.env.ENABLE_PUBLIC_SANDBOX === "true")) {
@@ -1180,6 +1192,9 @@ app.post("/api/auth/dinas/login", async (req, res) => {
       }
       const token = await createLoginSession(account, new Date(Date.now() + sessionDurationMs));
       if (!token) return { kind: "failure" };
+      const scope = isSuperAdmin
+        ? { level: "KABID" as DinasScopeLevel, dapilNama: null, kecamatanList: [] as string[] }
+        : await readDinasAccountScope(account.id);
       return {
         kind: "success",
         value: {
@@ -1189,6 +1204,9 @@ app.post("/api/auth/dinas/login", async (req, res) => {
           peran: account.peran === "MASTER_ADMIN" ? "MASTER_ADMIN" : "DINAS",
           wilayahKabupaten: account.wilayahKabupaten ?? null,
           isSuperAdmin,
+          level: scope.level,
+          dapilNama: scope.dapilNama,
+          kecamatanList: scope.kecamatanList,
         },
       };
     });
@@ -1208,6 +1226,9 @@ app.post("/api/auth/dinas/login", async (req, res) => {
       peran: result.value.peran,
       wilayahKabupaten: result.value.wilayahKabupaten,
       isSuperAdmin: result.value.isSuperAdmin,
+      level: result.value.level,
+      dapilNama: result.value.dapilNama,
+      kecamatanList: result.value.kecamatanList,
       token: createHash("sha256").update(result.value.token).digest("hex").slice(0, 32),
       user: {
         nama: result.value.nama,
@@ -1215,6 +1236,9 @@ app.post("/api/auth/dinas/login", async (req, res) => {
         peran: result.value.peran,
         wilayahKabupaten: result.value.wilayahKabupaten,
         isSuperAdmin: result.value.isSuperAdmin,
+        level: result.value.level,
+        dapilNama: result.value.dapilNama,
+        kecamatanList: result.value.kecamatanList,
       },
     });
   } catch (error) {
@@ -1233,6 +1257,9 @@ app.get("/api/auth/dinas/session", async (req, res) => {
       peran: ctx.peran,
       wilayahKabupaten: ctx.wilayahKabupaten,
       isSuperAdmin: ctx.isSuperAdmin,
+      level: ctx.level ?? "KABID",
+      dapilNama: ctx.dapilNama ?? null,
+      kecamatanList: ctx.kecamatanList ?? [],
     });
   } catch (error) {
     console.error("Gagal memeriksa sesi Dinas Pendidikan:", error);
@@ -6253,6 +6280,228 @@ app.post("/api/master/dinas-akun", async (req, res) => {
     }
     console.error("Gagal membuat akun Dinas Pendidikan:", error);
     return res.status(503).json({ error: "Akun Dinas Pendidikan belum dapat dibuat." });
+  }
+});
+
+type DinasRegistrationRecord = {
+  id: string;
+  namaDinas: string;
+  provinceId: string | null;
+  provinceName: string | null;
+  regencyId: string | null;
+  regencyName: string;
+  wilayahKabupaten: string;
+  namaPejabat: string;
+  jabatan: string;
+  email: string;
+  telepon: string;
+  nomorSuratTugas: string | null;
+  catatan: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  alasanPenolakan: string | null;
+  akunId: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+};
+
+const DINAS_REGISTRATIONS_KEY = "dinas_registrations_queue";
+
+async function readDinasRegistrations(): Promise<DinasRegistrationRecord[]> {
+  const row = await prisma.platformSetting
+    .findUnique({ where: { key: DINAS_REGISTRATIONS_KEY }, select: { value: true } })
+    .catch(() => null);
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? (parsed as DinasRegistrationRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeDinasRegistrations(list: DinasRegistrationRecord[]): Promise<void> {
+  const value = JSON.stringify(list.slice(0, 500));
+  await prisma.platformSetting.upsert({
+    where: { key: DINAS_REGISTRATIONS_KEY },
+    create: { key: DINAS_REGISTRATIONS_KEY, value },
+    update: { value },
+  });
+}
+
+app.post("/api/pendaftaran-dinas", async (req, res) => {
+  const clientIp = extractRequestIp(req);
+  const mem = trialSignupMemoryLimiter.consume(clientIp);
+  if (!mem.allowed) {
+    res.setHeader("Retry-After", String(mem.retryAfter));
+    return res.status(429).json({ error: "Terlalu banyak pengajuan dalam waktu singkat. Coba lagi beberapa menit lagi." });
+  }
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+    ? (req.body as Record<string, unknown>)
+    : {};
+
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const namaDinas = str(body.namaDinas, 200);
+  const provinceId = str(body.provinceId, 30) || null;
+  const provinceName = str(body.provinceName, 120) || null;
+  const regencyId = str(body.regencyId, 30) || null;
+  const regencyName = str(body.regencyName, 150) || str(body.wilayahKabupaten, 150);
+  const namaPejabat = str(body.namaPejabat, 200);
+  const jabatan = str(body.jabatan, 150) || "Kepala Bidang PAUD & Dikmas";
+  const email = str(body.email, 254).toLowerCase();
+  const telepon = str(body.telepon, 40);
+  const nomorSuratTugas = str(body.nomorSuratTugas, 120) || null;
+  const catatan = str(body.catatan, 500) || null;
+
+  if (
+    namaDinas.length < 3 ||
+    regencyName.length < 2 ||
+    namaPejabat.length < 2 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    telepon.length < 8
+  ) {
+    return res.status(400).json({
+      error: "Lengkapi Nama Dinas, Kabupaten/Kota, Nama Pejabat/PIC, Email resmi valid, dan Nomor WhatsApp (minimal 8 digit).",
+    });
+  }
+
+  try {
+    const [existingAccount, existingQueue] = await Promise.all([
+      prisma.akun.findUnique({ where: { email }, select: { id: true } }),
+      readDinasRegistrations(),
+    ]);
+    if (existingAccount) {
+      return res.status(409).json({ error: "Email tersebut sudah terdaftar sebagai akun aktif. Silakan langsung masuk di halaman login Dinas." });
+    }
+    if (existingQueue.some((item) => item.email === email && item.status === "PENDING")) {
+      return res.status(409).json({ error: "Pengajuan dengan email ini sudah tercatat dan sedang menunggu persetujuan Master Admin." });
+    }
+
+    const record: DinasRegistrationRecord = {
+      id: randomUUID(),
+      namaDinas,
+      provinceId,
+      provinceName,
+      regencyId,
+      regencyName,
+      wilayahKabupaten: regencyName,
+      namaPejabat,
+      jabatan,
+      email,
+      telepon,
+      nomorSuratTugas,
+      catatan,
+      status: "PENDING",
+      alasanPenolakan: null,
+      akunId: null,
+      createdAt: new Date().toISOString(),
+      reviewedAt: null,
+    };
+
+    await writeDinasRegistrations([record, ...existingQueue]);
+    return res.status(201).json({
+      success: true,
+      message: "Pengajuan akun Dinas Pendidikan berhasil dikirim dan menunggu verifikasi Master Admin.",
+      registration: record,
+    });
+  } catch (error) {
+    console.error("Gagal menyimpan pengajuan akun Dinas:", error);
+    return res.status(503).json({ error: "Pengajuan akun Dinas belum dapat diproses." });
+  }
+});
+
+app.get("/api/master/dinas-registrations", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const registrations = await readDinasRegistrations();
+    return res.json({ registrations });
+  } catch (error) {
+    console.error("Gagal memuat antrean pengajuan Dinas:", error);
+    return res.status(503).json({ error: "Antrean pengajuan Dinas belum tersedia." });
+  }
+});
+
+app.post("/api/master/dinas-registrations/:id/approve", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const list = await readDinasRegistrations();
+    const idx = list.findIndex((item) => item.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: "Pengajuan akun Dinas tidak ditemukan." });
+    const target = list[idx];
+    if (target.status === "APPROVED") {
+      return res.status(409).json({ error: "Pengajuan ini sudah disetujui sebelumnya." });
+    }
+
+    const customPassword = typeof req.body?.password === "string" && isValidPasswordLength(req.body.password)
+      ? req.body.password
+      : null;
+    const temporaryPassword = customPassword ?? generateTemporaryPassword();
+    const passwordHash = await hashPassword(temporaryPassword);
+
+    const created = await prisma.akun.create({
+      data: {
+        nama: `${target.namaPejabat} (${target.namaDinas})`.slice(0, 200),
+        email: target.email,
+        wilayahKabupaten: target.wilayahKabupaten,
+        passwordHash,
+        peran: "DINAS",
+        aktif: true,
+        wajibGantiPassword: false,
+      },
+      select: { id: true, nama: true, email: true, wilayahKabupaten: true, aktif: true, createdAt: true },
+    });
+
+    await writeDinasAccountScope(created.id, {
+      level: "KABID",
+      dapilNama: null,
+      kecamatanList: [],
+      createdByAkunId: session.akun.id,
+    });
+
+    list[idx] = {
+      ...target,
+      status: "APPROVED",
+      akunId: created.id,
+      reviewedAt: new Date().toISOString(),
+    };
+    await writeDinasRegistrations(list);
+
+    return res.status(201).json({
+      success: true,
+      message: `Akun Kabid Dinas ${target.wilayahKabupaten} berhasil disetujui & dibuat.`,
+      akun: created,
+      temporaryPassword,
+      loginUrl: "/dinas/login",
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return res.status(409).json({ error: "Email pendaftar sudah terdaftar di sistem." });
+    }
+    console.error("Gagal menyetujui pengajuan akun Dinas:", error);
+    return res.status(503).json({ error: "Pengajuan akun Dinas belum dapat disetujui." });
+  }
+});
+
+app.post("/api/master/dinas-registrations/:id/reject", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const list = await readDinasRegistrations();
+    const idx = list.findIndex((item) => item.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: "Pengajuan akun Dinas tidak ditemukan." });
+    const alasan = typeof req.body?.alasan === "string" ? req.body.alasan.trim().slice(0, 300) : null;
+    list[idx] = {
+      ...list[idx],
+      status: "REJECTED",
+      alasanPenolakan: alasan || null,
+      reviewedAt: new Date().toISOString(),
+    };
+    await writeDinasRegistrations(list);
+    return res.json({ success: true, message: "Pengajuan akun Dinas ditolak.", registration: list[idx] });
+  } catch (error) {
+    console.error("Gagal menolak pengajuan akun Dinas:", error);
+    return res.status(503).json({ error: "Pengajuan akun Dinas belum dapat ditolak." });
   }
 });
 

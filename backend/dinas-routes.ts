@@ -45,6 +45,38 @@ export type ManualDinasStudentRecord = {
 
 const MANUAL_VERVAL_KEY_PREFIX = "dinas_manual_verval:";
 const DINAS_SCOPE_KEY_PREFIX = "dinas_scope:";
+const regencyIdLookupCache = new Map<string, string | null>();
+
+async function resolveOfficialRegencyIdByName(wilayah: string): Promise<string | null> {
+  const target = normalizeKabupatenInfo(wilayah);
+  if (!target) return null;
+  const cacheKey = `${target.kind}:${target.core}`;
+  if (regencyIdLookupCache.has(cacheKey)) {
+    return regencyIdLookupCache.get(cacheKey) ?? null;
+  }
+  try {
+    const provinces = await fetchRegionsFromSiput("provinces");
+    // Search in small parallel batches so we find the regency quickly without overwhelming upstream
+    const batchSize = 8;
+    for (let i = 0; i < provinces.length; i += batchSize) {
+      const batch = provinces.slice(i, i + batchSize);
+      const results = await Promise.all(
+        batch.map((prov) => fetchRegionsFromSiput("regencies", prov.id).catch(() => [])),
+      );
+      for (const regencies of results) {
+        const found = regencies.find((r) => sameRegion(r.name, wilayah));
+        if (found) {
+          regencyIdLookupCache.set(cacheKey, found.id);
+          return found.id;
+        }
+      }
+    }
+  } catch {
+    // ignore upstream lookup error
+  }
+  regencyIdLookupCache.set(cacheKey, null);
+  return null;
+}
 
 export type DinasScopeLevel = "KABID" | "PIC_DAPIL";
 
@@ -1105,7 +1137,10 @@ export function dinasRoutes(resolveDinas: (req: Request) => Promise<DinasContext
       });
 
       const districtMap = new Map<string, string>();
-      const sampleRegencyId = scopedSchools.find((s) => s.regencyId)?.regencyId ?? null;
+      let sampleRegencyId = scopedSchools.find((s) => s.regencyId)?.regencyId ?? null;
+      if (!sampleRegencyId && effectiveWilayah) {
+        sampleRegencyId = await resolveOfficialRegencyIdByName(effectiveWilayah);
+      }
       if (sampleRegencyId) {
         const officialDistricts = await fetchRegionsFromSiput("districts", sampleRegencyId).catch(() => []);
         for (const d of officialDistricts) {

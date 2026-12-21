@@ -52,6 +52,7 @@ type PkbmSummary = {
   slug: string;
   plan: string;
   kabupatenKota: string | null;
+  districtName?: string | null;
   namaKepalaSekolah?: string | null;
   totalSiswa: number;
   totalDapodik: number;
@@ -2564,6 +2565,7 @@ export function DinasHome() {
                         </div>
                         <p className="mt-0.5 text-xs font-medium text-slate-600">
                           NPSN: <span className="font-mono text-slate-800">{item.npsn ?? "—"}</span> · {item.kabupatenKota ?? "—"}
+                          {item.districtName ? ` · Kec. ${item.districtName}` : ""}
                         </p>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-700">

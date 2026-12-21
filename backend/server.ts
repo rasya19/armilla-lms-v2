@@ -5947,12 +5947,29 @@ app.get("/api/master/sekolah", async (req, res) => {
       status: string;
       expiresAt: Date | null;
       kabupatenKota?: string | null;
+      provinceName?: string | null;
+      regencyName?: string | null;
+      districtName?: string | null;
       izinVervalDinas?: boolean;
       createdAt: Date;
     }>;
     try {
       schools = await prisma.sekolah.findMany({
-        select: { id: true, nama: true, slug: true, npsn: true, plan: true, status: true, expiresAt: true, kabupatenKota: true, izinVervalDinas: true, createdAt: true },
+        select: {
+          id: true,
+          nama: true,
+          slug: true,
+          npsn: true,
+          plan: true,
+          status: true,
+          expiresAt: true,
+          kabupatenKota: true,
+          provinceName: true,
+          regencyName: true,
+          districtName: true,
+          izinVervalDinas: true,
+          createdAt: true,
+        },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize + 1,
@@ -5990,7 +6007,10 @@ app.get("/api/master/sekolah", async (req, res) => {
           status: effectiveStatus,
           plan: normalizeTenantPlan(school.plan),
           expiresAt: school.expiresAt ? school.expiresAt.toISOString() : null,
-          kabupatenKota: school.kabupatenKota ?? null,
+          kabupatenKota: school.regencyName || school.kabupatenKota || null,
+          provinceName: school.provinceName ?? null,
+          regencyName: school.regencyName ?? null,
+          districtName: school.districtName ?? null,
           izinVervalDinas: school.izinVervalDinas ?? true,
         };
       }),
@@ -6201,13 +6221,21 @@ app.patch("/api/master/sekolah/:id/wilayah", async (req, res) => {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
     const rawKab = req.body?.kabupatenKota;
+    const rawKec = req.body?.districtName;
     const rawIzin = req.body?.izinVervalDinas;
     if (rawKab !== undefined && rawKab !== null && typeof rawKab !== "string") {
       return res.status(400).json({ error: "Kabupaten/Kota tidak valid." });
     }
+    if (rawKec !== undefined && rawKec !== null && typeof rawKec !== "string") {
+      return res.status(400).json({ error: "Kecamatan tidak valid." });
+    }
     const kabupatenKota = typeof rawKab === "string" ? rawKab.trim() : undefined;
+    const districtName = typeof rawKec === "string" ? rawKec.trim() : undefined;
     if (kabupatenKota && kabupatenKota.length > 150) {
       return res.status(400).json({ error: "Nama kabupaten/kota maksimal 150 karakter." });
+    }
+    if (districtName && districtName.length > 120) {
+      return res.status(400).json({ error: "Nama kecamatan maksimal 120 karakter." });
     }
     if (rawIzin !== undefined && typeof rawIzin !== "boolean") {
       return res.status(400).json({ error: "Status izin verval Dinas harus berupa boolean." });
@@ -6215,10 +6243,11 @@ app.patch("/api/master/sekolah/:id/wilayah", async (req, res) => {
     const updated = await prisma.sekolah.update({
       where: { id: req.params.id },
       data: {
-        ...(kabupatenKota !== undefined ? { kabupatenKota: kabupatenKota || null } : {}),
+        ...(kabupatenKota !== undefined ? { kabupatenKota: kabupatenKota || null, regencyName: kabupatenKota || null } : {}),
+        ...(districtName !== undefined ? { districtName: districtName || null } : {}),
         ...(typeof rawIzin === "boolean" ? { izinVervalDinas: rawIzin } : {}),
       },
-      select: { id: true, kabupatenKota: true, izinVervalDinas: true },
+      select: { id: true, kabupatenKota: true, regencyName: true, districtName: true, provinceName: true, izinVervalDinas: true },
     });
     return res.json({ message: "Wilayah verval Dinas PKBM diperbarui.", sekolah: updated });
   } catch (error) {

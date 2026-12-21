@@ -28,6 +28,9 @@ type School = {
   status?: string;
   expiresAt?: string | null;
   kabupatenKota?: string | null;
+  provinceName?: string | null;
+  regencyName?: string | null;
+  districtName?: string | null;
   izinVervalDinas?: boolean;
 };
 type SchoolPage = { sekolah: School[]; page: number; hasNext: boolean };
@@ -83,6 +86,7 @@ export function MasterSchools() {
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [regionModalSchool, setRegionModalSchool] = useState<School | null>(null);
   const [regionKabupaten, setRegionKabupaten] = useState("");
+  const [regionKecamatan, setRegionKecamatan] = useState("");
   const [regionIzin, setRegionIzin] = useState(true);
   const [regionBusy, setRegionBusy] = useState(false);
   const [expiryModalSchool, setExpiryModalSchool] = useState<School | null>(null);
@@ -225,13 +229,14 @@ export function MasterSchools() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kabupatenKota: regionKabupaten.trim() || null,
+          districtName: regionKecamatan.trim() || null,
           izinVervalDinas: regionIzin,
         }),
       });
       const body = (await response.json().catch(() => null)) as {
         error?: string;
         message?: string;
-        sekolah?: { kabupatenKota: string | null; izinVervalDinas: boolean };
+        sekolah?: { kabupatenKota: string | null; districtName?: string | null; izinVervalDinas: boolean };
       } | null;
       if (!response.ok) {
         throw new Error(body?.error || "Gagal menyimpan wilayah verval Dinas PKBM.");
@@ -246,6 +251,8 @@ export function MasterSchools() {
                   ? {
                       ...item,
                       kabupatenKota: body?.sekolah?.kabupatenKota ?? (regionKabupaten.trim() || null),
+                      regencyName: body?.sekolah?.kabupatenKota ?? (regionKabupaten.trim() || null),
+                      districtName: body?.sekolah?.districtName ?? (regionKecamatan.trim() || null),
                       izinVervalDinas: body?.sekolah?.izinVervalDinas ?? regionIzin,
                     }
                   : item,
@@ -353,7 +360,7 @@ export function MasterSchools() {
     const matchStatus = statusFilter === "ALL" || resolveTenantEffectiveStatus(school) === statusFilter;
     const matchQuery =
       !normalizedQuery ||
-      `${school.nama} ${school.slug} ${school.npsn ?? ""} ${school.kabupatenKota ?? ""}`
+      `${school.nama} ${school.slug} ${school.npsn ?? ""} ${school.kabupatenKota ?? ""} ${school.districtName ?? ""} ${school.provinceName ?? ""}`
         .toLowerCase()
         .includes(normalizedQuery);
     return matchStatus && matchQuery;
@@ -685,13 +692,14 @@ export function MasterSchools() {
                         <td data-label="Wilayah Dinas" className="py-3 pr-4">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-xs font-semibold text-slate-800">
-                              {school.kabupatenKota || "Belum diatur"}
+                              {school.regencyName || school.kabupatenKota || "Belum diatur"}
                             </span>
                             <button
                               type="button"
                               onClick={() => {
                                 setRegionModalSchool(school);
-                                setRegionKabupaten(school.kabupatenKota ?? "");
+                                setRegionKabupaten(school.regencyName || school.kabupatenKota || "");
+                                setRegionKecamatan(school.districtName ?? "");
                                 setRegionIzin(school.izinVervalDinas !== false);
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"
@@ -699,6 +707,13 @@ export function MasterSchools() {
                               <MapPin size={12} /> Atur
                             </button>
                           </div>
+                          {(school.districtName || school.provinceName) && (
+                            <p className="mt-0.5 text-[11px] font-medium text-slate-600">
+                              {school.districtName ? `Kec. ${school.districtName}` : ""}
+                              {school.districtName && school.provinceName ? " · " : ""}
+                              {school.provinceName ?? ""}
+                            </p>
+                          )}
                           <span className={`mt-1 inline-block text-[10px] font-bold ${school.izinVervalDinas === false ? "text-rose-700" : "text-emerald-700"}`}>
                             {school.izinVervalDinas === false ? "Akses Dinas nonaktif" : "Verval Dinas aktif"}
                           </span>
@@ -822,7 +837,19 @@ export function MasterSchools() {
                 maxLength={150}
                 value={regionKabupaten}
                 onChange={(e) => setRegionKabupaten(e.target.value)}
-                placeholder="Contoh: Kabupaten Bandung"
+                placeholder="Contoh: Kabupaten Kuningan"
+                className="master-field mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </label>
+
+            <label className="block text-xs font-bold text-slate-700">
+              Kecamatan (untuk Pembagian PIC Dapil)
+              <input
+                type="text"
+                maxLength={120}
+                value={regionKecamatan}
+                onChange={(e) => setRegionKecamatan(e.target.value)}
+                placeholder="Contoh: Ciawigebang"
                 className="master-field mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
               />
             </label>

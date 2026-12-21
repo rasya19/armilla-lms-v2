@@ -651,13 +651,34 @@ export function DinasPicDapilPanel({
                 <span className="text-xs font-extrabold text-slate-800">
                   Kecamatan Tugas ({editKecamatan.length} dipilih)
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    aria-label="Pilih kecamatan dari daftar"
+                    value=""
+                    onChange={(e) => {
+                      const picked = e.target.value;
+                      if (picked && !editKecamatan.some((item) => normalizeKecKey(item) === normalizeKecKey(picked))) {
+                        setEditKecamatan([...editKecamatan, picked]);
+                      }
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800"
+                  >
+                    <option value="">+ Pilih dari dropdown ({allKecamatanOptions.length} kec)...</option>
+                    {allKecamatanOptions.map((kec) => {
+                      const already = editKecamatan.some((item) => normalizeKecKey(item) === normalizeKecKey(kec));
+                      return (
+                        <option key={kec} value={kec} disabled={already}>
+                          {already ? `✓ ${kec}` : kec}
+                        </option>
+                      );
+                    })}
+                  </select>
                   <input
                     type="text"
                     value={editCustomKec}
                     onChange={(e) => setEditCustomKec(e.target.value)}
-                    placeholder="Tambah kecamatan..."
-                    className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                    placeholder="Atau ketik kecamatan..."
+                    className="w-36 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
                   />
                   <button
                     type="button"

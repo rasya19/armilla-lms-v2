@@ -26,6 +26,7 @@ import {
   type RaportAttendanceCounts,
   type RaportAttendanceOverride,
   type RaportPreviewMapelRow,
+  type RaportWatermarkMode,
   type RaportWorkflowStatus,
 } from "./RaportPreviewSheet";
 import { invalidateTranscriptCache, RaportLegerPanel } from "./RaportLegerTranscript";
@@ -1155,6 +1156,25 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
   const [studentDrafts, setStudentDrafts] = useState<Record<string, StudentRaportDraft>>({});
   const [titiMangsaByYear, setTitiMangsaByYear] = useState<Record<string, string>>({});
   const [titiMangsaErrors, setTitiMangsaErrors] = useState<Record<string, string>>({});
+  const [watermarkMode, setWatermarkMode] = useState<RaportWatermarkMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("siput_raport_watermark_mode");
+      if (saved === "logo_lembaga" || saved === "tut_wuri" || saved === "none") {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return "logo_lembaga";
+  });
+  const handleSelectWatermarkMode = useCallback((mode: RaportWatermarkMode) => {
+    setWatermarkMode(mode);
+    try {
+      window.localStorage.setItem("siput_raport_watermark_mode", mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Add Tahun Ajaran modal state
   const [addYearOpen, setAddYearOpen] = useState(false);
@@ -2344,6 +2364,39 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             Berlaku untuk semua kelas pada tahun ajaran dan semester ini, tersimpan hanya di browser ini. Jika kosong, tanggal hari ini digunakan.
           </p>
           {titiMangsaError && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">{titiMangsaError}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 pt-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold">Watermark Lembar Rapor:</span>
+              {(
+                [
+                  { id: "logo_lembaga", label: "Logo Lembaga" },
+                  { id: "tut_wuri", label: "Tut Wuri Handayani" },
+                  { id: "none", label: "Tanpa Watermark" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={watermarkMode === opt.id}
+                  onClick={() => handleSelectWatermarkMode(opt.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                    watermarkMode === opt.id
+                      ? "bg-sky-700 text-white shadow-xs"
+                      : isDark
+                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {watermarkMode === "logo_lembaga" && !(data?.kopSurat?.logoUrl || data?.sekolah?.logoUrl) && (
+              <span className="text-[11px] font-semibold text-amber-700">
+                Logo lembaga belum diunggah — unggah di Pengaturan Lembaga / Kop Surat atau pilih Tut Wuri Handayani.
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/60 pt-3 text-xs">
             {activeProgram === "PAKET_C" ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -3387,6 +3440,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                                           hasTransferScoresInSemester={preview.hasTransferScoresInSemester}
                                           raportExtra={preview.draft.raportExtra}
                                           titiMangsa={titiMangsa}
+                                          watermarkMode={watermarkMode}
                                           catatanWali={preview.draft.catatanWali}
                                           statusKenaikanLabel={
                                             STATUS_KENAIKAN_LABELS[preview.draft.statusKenaikan] ??
@@ -3481,6 +3535,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             hasTransferScoresInSemester={printTargetPreview.hasTransferScoresInSemester}
             raportExtra={printTargetPreview.draft.raportExtra}
             titiMangsa={titiMangsa}
+            watermarkMode={watermarkMode}
             catatanWali={printTargetPreview.draft.catatanWali}
             statusKenaikanLabel={
               STATUS_KENAIKAN_LABELS[printTargetPreview.draft.statusKenaikan] ??

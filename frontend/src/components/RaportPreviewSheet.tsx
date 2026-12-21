@@ -15,6 +15,8 @@ import {
 } from "../utils/raportNarrative";
 
 export type RaportWorkflowStatus = "DRAFT" | "SIAP_CETAK";
+export type RaportWatermarkMode = "logo_lembaga" | "tut_wuri" | "none";
+export const TUT_WURI_WATERMARK_URL = "/icons/tut-wuri-handayani.svg";
 
 export type RaportAttendanceCounts = {
   sakit: number;
@@ -93,6 +95,7 @@ export type RaportPreviewSheetProps = {
   hasTransferScoresInSemester: boolean;
   raportExtra: RaportPreviewExtra;
   titiMangsa?: string;
+  watermarkMode?: RaportWatermarkMode;
   catatanWali: string;
   statusKenaikanLabel: string;
   attendance: {
@@ -123,6 +126,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   hasTransferScoresInSemester,
   raportExtra,
   titiMangsa,
+  watermarkMode = "logo_lembaga",
   catatanWali,
   statusKenaikanLabel,
   attendance,
@@ -144,6 +148,11 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   }, [raportExtra.p5]);
 
   const kopProfile = useMemo(() => buildKopSuratProfile(kopSurat, sekolah), [kopSurat, sekolah]);
+  const watermarkSrc = useMemo(() => {
+    if (watermarkMode === "none") return null;
+    if (watermarkMode === "tut_wuri") return TUT_WURI_WATERMARK_URL;
+    return kopProfile.logoUrl || sekolah.logoUrl || null;
+  }, [watermarkMode, kopProfile.logoUrl, sekolah.logoUrl]);
   const umumRows = kelompokUmumScores.length > 0 ? kelompokUmumScores : allScores;
   const formattedToday = useMemo(
     () => new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }),
@@ -156,11 +165,25 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
 
   return (
     <article
-      className={
+      className={`relative overflow-hidden ${
         sheetClassName ??
         "print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
-      }
+      }`}
     >
+      {watermarkSrc && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none"
+          style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}
+        >
+          <img
+            src={watermarkSrc}
+            alt=""
+            className="h-80 w-80 max-w-[68%] object-contain opacity-[0.075] sm:h-96 sm:w-96"
+          />
+        </div>
+      )}
+      <div className="relative z-10">
       {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
       <KopSurat profile={kopProfile} />
 
@@ -514,6 +537,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
           <div className="h-16" />
           <p className="font-bold underline">{waliKelasNama || "Wali Kelas"}</p>
         </div>
+      </div>
       </div>
     </article>
   );

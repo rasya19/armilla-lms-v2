@@ -5,6 +5,7 @@ import { resolvePlanSlug, type PlanSlug } from "./subscriptionPlans";
 import { TableSkeleton } from "./DashboardUI";
 import { getCached, invalidateCache, setCached } from "./schoolCache";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+import { EMPTY_REGION_SELECTION, RegionCascadeSelect, type RegionSelection } from "./RegionCascadeSelect";
 import { dispatchTenantThemeChange, isThemeKey, type ThemeKey } from "./TenantThemeProvider";
 import { formatDateInputValue, getTrialCountdown, isTenantTrialStatus } from "./trialDates";
 import { MasterStatusFilterBar } from "./master/MasterStatusFilterBar";
@@ -28,8 +29,11 @@ type School = {
   status?: string;
   expiresAt?: string | null;
   kabupatenKota?: string | null;
+  provinceId?: string | null;
   provinceName?: string | null;
+  regencyId?: string | null;
   regencyName?: string | null;
+  districtId?: string | null;
   districtName?: string | null;
   izinVervalDinas?: boolean;
 };
@@ -85,8 +89,7 @@ export function MasterSchools() {
   });
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [regionModalSchool, setRegionModalSchool] = useState<School | null>(null);
-  const [regionKabupaten, setRegionKabupaten] = useState("");
-  const [regionKecamatan, setRegionKecamatan] = useState("");
+  const [regionSelection, setRegionSelection] = useState<RegionSelection>(EMPTY_REGION_SELECTION);
   const [regionIzin, setRegionIzin] = useState(true);
   const [regionBusy, setRegionBusy] = useState(false);
   const [expiryModalSchool, setExpiryModalSchool] = useState<School | null>(null);
@@ -228,15 +231,33 @@ export function MasterSchools() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          kabupatenKota: regionKabupaten.trim() || null,
-          districtName: regionKecamatan.trim() || null,
+          ...(regionSelection.regencyName.trim()
+            ? {
+                kabupatenKota: regionSelection.regencyName.trim(),
+                provinceId: regionSelection.provinceId || null,
+                provinceName: regionSelection.provinceName || null,
+                regencyId: regionSelection.regencyId || null,
+                regencyName: regionSelection.regencyName.trim(),
+                districtId: regionSelection.districtId || null,
+                districtName: regionSelection.districtName.trim() || null,
+              }
+            : {}),
           izinVervalDinas: regionIzin,
         }),
       });
       const body = (await response.json().catch(() => null)) as {
         error?: string;
         message?: string;
-        sekolah?: { kabupatenKota: string | null; districtName?: string | null; izinVervalDinas: boolean };
+        sekolah?: {
+          kabupatenKota: string | null;
+          provinceId?: string | null;
+          provinceName?: string | null;
+          regencyId?: string | null;
+          regencyName?: string | null;
+          districtId?: string | null;
+          districtName?: string | null;
+          izinVervalDinas: boolean;
+        };
       } | null;
       if (!response.ok) {
         throw new Error(body?.error || "Gagal menyimpan wilayah verval Dinas PKBM.");
@@ -250,9 +271,13 @@ export function MasterSchools() {
                 item.id === regionModalSchool.id
                   ? {
                       ...item,
-                      kabupatenKota: body?.sekolah?.kabupatenKota ?? (regionKabupaten.trim() || null),
-                      regencyName: body?.sekolah?.kabupatenKota ?? (regionKabupaten.trim() || null),
-                      districtName: body?.sekolah?.districtName ?? (regionKecamatan.trim() || null),
+                      kabupatenKota: body?.sekolah?.kabupatenKota ?? item.kabupatenKota,
+                      provinceId: body?.sekolah?.provinceId ?? item.provinceId,
+                      provinceName: body?.sekolah?.provinceName ?? item.provinceName,
+                      regencyId: body?.sekolah?.regencyId ?? item.regencyId,
+                      regencyName: body?.sekolah?.regencyName ?? item.regencyName,
+                      districtId: body?.sekolah?.districtId ?? item.districtId,
+                      districtName: body?.sekolah?.districtName ?? item.districtName,
                       izinVervalDinas: body?.sekolah?.izinVervalDinas ?? regionIzin,
                     }
                   : item,
@@ -698,8 +723,14 @@ export function MasterSchools() {
                               type="button"
                               onClick={() => {
                                 setRegionModalSchool(school);
-                                setRegionKabupaten(school.regencyName || school.kabupatenKota || "");
-                                setRegionKecamatan(school.districtName ?? "");
+                                setRegionSelection({
+                                  provinceId: school.provinceId ?? "",
+                                  provinceName: school.provinceName ?? "",
+                                  regencyId: school.regencyId ?? "",
+                                  regencyName: school.regencyName || school.kabupatenKota || "",
+                                  districtId: school.districtId ?? "",
+                                  districtName: school.districtName ?? "",
+                                });
                                 setRegionIzin(school.izinVervalDinas !== false);
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"
@@ -830,29 +861,27 @@ export function MasterSchools() {
               </button>
             </div>
 
-            <label className="block text-xs font-bold text-slate-700">
-              Kabupaten / Kota Wilayah Dinas
-              <input
-                type="text"
-                maxLength={150}
-                value={regionKabupaten}
-                onChange={(e) => setRegionKabupaten(e.target.value)}
-                placeholder="Contoh: Kabupaten Kuningan"
-                className="master-field mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
-              />
-            </label>
+            {(regionModalSchool.regencyName || regionModalSchool.kabupatenKota || regionModalSchool.districtName) && (
+              <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-slate-700">
+                <span className="font-bold text-indigo-900">Wilayah tersimpan saat ini:</span>{" "}
+                {[
+                  regionModalSchool.districtName ? `Kec. ${regionModalSchool.districtName}` : "",
+                  regionModalSchool.regencyName || regionModalSchool.kabupatenKota || "",
+                  regionModalSchool.provinceName || "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </div>
+            )}
 
-            <label className="block text-xs font-bold text-slate-700">
-              Kecamatan (untuk Pembagian PIC Dapil)
-              <input
-                type="text"
-                maxLength={120}
-                value={regionKecamatan}
-                onChange={(e) => setRegionKecamatan(e.target.value)}
-                placeholder="Contoh: Ciawigebang"
-                className="master-field mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
-              />
-            </label>
+            <RegionCascadeSelect
+              value={regionSelection}
+              onChange={setRegionSelection}
+              disabled={regionBusy}
+              compact
+              labelClassName="block text-xs font-bold text-slate-700"
+              selectClassName="master-field mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
+            />
 
             <label className="flex items-center gap-2.5 text-xs font-bold text-slate-800">
               <input

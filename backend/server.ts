@@ -5947,8 +5947,11 @@ app.get("/api/master/sekolah", async (req, res) => {
       status: string;
       expiresAt: Date | null;
       kabupatenKota?: string | null;
+      provinceId?: string | null;
       provinceName?: string | null;
+      regencyId?: string | null;
       regencyName?: string | null;
+      districtId?: string | null;
       districtName?: string | null;
       izinVervalDinas?: boolean;
       createdAt: Date;
@@ -5964,8 +5967,11 @@ app.get("/api/master/sekolah", async (req, res) => {
           status: true,
           expiresAt: true,
           kabupatenKota: true,
+          provinceId: true,
           provinceName: true,
+          regencyId: true,
           regencyName: true,
+          districtId: true,
           districtName: true,
           izinVervalDinas: true,
           createdAt: true,
@@ -6008,8 +6014,11 @@ app.get("/api/master/sekolah", async (req, res) => {
           plan: normalizeTenantPlan(school.plan),
           expiresAt: school.expiresAt ? school.expiresAt.toISOString() : null,
           kabupatenKota: school.regencyName || school.kabupatenKota || null,
+          provinceId: school.provinceId ?? null,
           provinceName: school.provinceName ?? null,
+          regencyId: school.regencyId ?? null,
           regencyName: school.regencyName ?? null,
+          districtId: school.districtId ?? null,
           districtName: school.districtName ?? null,
           izinVervalDinas: school.izinVervalDinas ?? true,
         };
@@ -6220,7 +6229,11 @@ app.patch("/api/master/sekolah/:id/wilayah", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
-    const rawKab = req.body?.kabupatenKota;
+    const rawKab = req.body?.kabupatenKota ?? req.body?.regencyName;
+    const rawProvId = req.body?.provinceId;
+    const rawProvName = req.body?.provinceName;
+    const rawRegId = req.body?.regencyId;
+    const rawKecId = req.body?.districtId;
     const rawKec = req.body?.districtName;
     const rawIzin = req.body?.izinVervalDinas;
     if (rawKab !== undefined && rawKab !== null && typeof rawKab !== "string") {
@@ -6229,14 +6242,13 @@ app.patch("/api/master/sekolah/:id/wilayah", async (req, res) => {
     if (rawKec !== undefined && rawKec !== null && typeof rawKec !== "string") {
       return res.status(400).json({ error: "Kecamatan tidak valid." });
     }
-    const kabupatenKota = typeof rawKab === "string" ? rawKab.trim() : undefined;
-    const districtName = typeof rawKec === "string" ? rawKec.trim() : undefined;
-    if (kabupatenKota && kabupatenKota.length > 150) {
-      return res.status(400).json({ error: "Nama kabupaten/kota maksimal 150 karakter." });
-    }
-    if (districtName && districtName.length > 120) {
-      return res.status(400).json({ error: "Nama kecamatan maksimal 120 karakter." });
-    }
+    const cleanOpt = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : undefined);
+    const kabupatenKota = cleanOpt(rawKab, 150);
+    const provinceId = cleanOpt(rawProvId, 30);
+    const provinceName = cleanOpt(rawProvName, 120);
+    const regencyId = cleanOpt(rawRegId, 30);
+    const districtId = cleanOpt(rawKecId, 30);
+    const districtName = cleanOpt(rawKec, 120);
     if (rawIzin !== undefined && typeof rawIzin !== "boolean") {
       return res.status(400).json({ error: "Status izin verval Dinas harus berupa boolean." });
     }
@@ -6244,10 +6256,24 @@ app.patch("/api/master/sekolah/:id/wilayah", async (req, res) => {
       where: { id: req.params.id },
       data: {
         ...(kabupatenKota !== undefined ? { kabupatenKota: kabupatenKota || null, regencyName: kabupatenKota || null } : {}),
+        ...(provinceId !== undefined ? { provinceId: provinceId || null } : {}),
+        ...(provinceName !== undefined ? { provinceName: provinceName || null } : {}),
+        ...(regencyId !== undefined ? { regencyId: regencyId || null } : {}),
+        ...(districtId !== undefined ? { districtId: districtId || null } : {}),
         ...(districtName !== undefined ? { districtName: districtName || null } : {}),
         ...(typeof rawIzin === "boolean" ? { izinVervalDinas: rawIzin } : {}),
       },
-      select: { id: true, kabupatenKota: true, regencyName: true, districtName: true, provinceName: true, izinVervalDinas: true },
+      select: {
+        id: true,
+        kabupatenKota: true,
+        provinceId: true,
+        provinceName: true,
+        regencyId: true,
+        regencyName: true,
+        districtId: true,
+        districtName: true,
+        izinVervalDinas: true,
+      },
     });
     return res.json({ message: "Wilayah verval Dinas PKBM diperbarui.", sekolah: updated });
   } catch (error) {

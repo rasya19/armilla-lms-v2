@@ -1831,6 +1831,16 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
       if (!res.ok) throw new Error(body?.error || "Gagal menyinkronkan nilai otomatis.");
       setNotice(body?.message || "Sinkronisasi nilai selesai.");
+      const draftPrefix = `${effectiveKelasId}::${effectiveTahunId}::`;
+      setStudentDrafts((prev) => {
+        const next: Record<string, StudentRaportDraft> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!k.startsWith(draftPrefix)) next[k] = v;
+        }
+        return next;
+      });
+      writeStoredRaportDrafts(effectiveKelasId, effectiveTahunId, {});
+      invalidateTranscriptCache();
       await loadRaport(effectiveKelasId, effectiveTahunId, { force: true, silent: true });
     } catch (failure) {
       setError(describeFetchError(failure, "Sinkronisasi nilai otomatis gagal."));

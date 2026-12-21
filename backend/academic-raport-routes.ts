@@ -2664,7 +2664,10 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
 
       const [kelas, year] = await Promise.all([
         prisma.kelas.findFirst({ where: { id: kelasId, sekolahId }, select: { id: true, nama: true } }),
-        prisma.tahunAjaran.findFirst({ where: { id: tahunAjaranId, sekolahId }, select: { id: true } }),
+        prisma.tahunAjaran.findFirst({
+          where: { id: tahunAjaranId, sekolahId },
+          select: { id: true, mulai: true, selesai: true },
+        }),
       ]);
       if (!kelas || !year) {
         return res.status(404).json({ error: "Kelas atau tahun ajaran tidak ditemukan." });
@@ -2691,12 +2694,17 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         return res.json({ syncedCount: 0, studentsCount: 0, message: "Belum ada siswa aktif pada kelas ini." });
       }
 
+      const semesterDateRange = { gte: year.mulai, lte: year.selesai };
       const [taskSubmissions, cbtAttempts, existingGrades] = await Promise.all([
         prisma.pengumpulanTugas.findMany({
           where: {
             siswaId: { in: siswaIds },
             nilai: { not: null },
-            tugas: { sekolahId, kelasId, tahunAjaranId },
+            tugas: { sekolahId },
+            OR: [
+              { tugas: { tahunAjaranId } },
+              { dikumpulkanPada: semesterDateRange },
+            ],
           },
           select: {
             siswaId: true,
@@ -2707,8 +2715,24 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         prisma.percobaanUjian.findMany({
           where: {
             siswaId: { in: siswaIds },
-            dikumpulkanPada: { not: null },
-            ujian: { sekolahId, kelasId, tahunAjaranId },
+            ujian: { sekolahId },
+            AND: [
+              {
+                OR: [
+                  { dikumpulkanPada: { not: null } },
+                  { nilaiOverride: { not: null } },
+                  { nilai: { not: null } },
+                ],
+              },
+              {
+                OR: [
+                  { ujian: { tahunAjaranId } },
+                  { dikumpulkanPada: semesterDateRange },
+                  { dimulaiPada: semesterDateRange },
+                  { ujian: { mulai: semesterDateRange } },
+                ],
+              },
+            ],
           },
           select: {
             siswaId: true,
@@ -2768,8 +2792,10 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           ? round2(cbtScores.reduce((a, b) => a + b, 0) / cbtScores.length)
           : null;
 
-        const nilaiMandiri = avgTask ?? existing?.nilaiMandiri ?? avgCbt ?? 0;
-        const nilaiSimulasi = avgCbt ?? existing?.nilaiSimulasi ?? avgTask ?? 0;
+        const existingMandiri = existing && existing.nilaiMandiri > 0 ? existing.nilaiMandiri : null;
+        const existingSimulasi = existing && existing.nilaiSimulasi > 0 ? existing.nilaiSimulasi : null;
+        const nilaiMandiri = avgTask ?? existingMandiri ?? avgCbt ?? 0;
+        const nilaiSimulasi = avgCbt ?? existingSimulasi ?? avgTask ?? 0;
         const nilaiAkhir = round2((nilaiMandiri + nilaiSimulasi) / 2);
 
         if (existing) {
@@ -2805,6 +2831,352 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
     } catch (error) {
       console.error("Gagal menyinkronkan nilai raport otomatis:", error);
       return res.status(503).json({ error: "Sinkronisasi nilai otomatis belum dapat diproses." });
+    }
+  });
+
+  // ==========================================
+  // 6. BUKU INDUK PESERTA DIDIK (PAKET REGULER+)
+  // ==========================================
+  router.get("/buku-induk", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const { sekolahId } = auth.session;
+
+      const [school, webSettings, kopSurat, kelasList, siswaList, nilaiGrouped] = await Promise.all([
+        prisma.sekolah.findUnique({
+          where: { id: sekolahId },
+          select: { nama: true, npsn: true, alamatSekolah: true, kabupatenKota: true, namaKepalaSekolah: true },
+        }),
+        prisma.websiteSettings.findUnique({
+          where: { school_id: sekolahId },
+          select: { logo_url: true },
+        }).catch(() => null),
+        readSchoolKopSurat(sekolahId),
+        prisma.kelas.findMany({
+          where: { sekolahId },
+          select: { id: true, nama: true },
+          orderBy: { nama: "asc" },
+          take: 500,
+        }),
+        prisma.siswa.findMany({
+          where: { sekolahId },
+          select: {
+            id: true,
+            nisn: true,
+            nik: true,
+            nama: true,
+            jenisKelamin: true,
+            tempatLahir: true,
+            tanggalLahir: true,
+            jenjang: true,
+            kelasId: true,
+            status: true,
+            tanggalMasuk: true,
+            sekolahAsal: true,
+            namaAyah: true,
+            namaIbu: true,
+            namaIbuKandung: true,
+            telepon: true,
+            alamatLengkap: true,
+            desaKelurahan: true,
+            kecamatan: true,
+            urlFotoIjazah: true,
+            transkripDiterbitkan: true,
+            transkripDiterbitkanPada: true,
+          },
+          orderBy: [{ nama: "asc" }, { nisn: "asc" }],
+          take: 2500,
+        }),
+        prisma.nilai.groupBy({
+          by: ["siswaId", "tahunAjaranId"],
+          where: { sekolahId, AND: [NOT_UPK_MARKER_FILTER] },
+        }).catch(() => []),
+      ]);
+
+      const kelasMap = new Map(kelasList.map((k) => [k.id, k.nama]));
+      const semesterCountBySiswa = new Map<string, number>();
+      for (const row of nilaiGrouped) {
+        semesterCountBySiswa.set(row.siswaId, (semesterCountBySiswa.get(row.siswaId) ?? 0) + 1);
+      }
+
+      let aktif = 0;
+      let alumni = 0;
+      let lainnya = 0;
+
+      const items = siswaList.map((s, idx) => {
+        const statusNorm = (s.status || "Aktif").trim();
+        const statusLower = statusNorm.toLowerCase();
+        if (statusLower === "aktif") aktif += 1;
+        else if (statusLower === "alumni" || statusLower === "lulus") alumni += 1;
+        else lainnya += 1;
+
+        const alamatParts = [s.alamatLengkap, s.desaKelurahan, s.kecamatan].filter((p): p is string => Boolean(p && p.trim()));
+        return {
+          noRegister: idx + 1,
+          id: s.id,
+          nisn: s.nisn,
+          nik: s.nik,
+          nama: s.nama,
+          jenisKelamin: s.jenisKelamin,
+          tempatLahir: s.tempatLahir,
+          tanggalLahir: s.tanggalLahir ? s.tanggalLahir.toISOString().slice(0, 10) : null,
+          jenjang: s.jenjang,
+          kelasId: s.kelasId,
+          kelasNama: s.kelasId ? (kelasMap.get(s.kelasId) ?? "-") : "-",
+          status: statusNorm,
+          tanggalMasuk: s.tanggalMasuk ? s.tanggalMasuk.toISOString().slice(0, 10) : null,
+          sekolahAsal: s.sekolahAsal,
+          namaAyah: s.namaAyah,
+          namaIbu: s.namaIbu || s.namaIbuKandung,
+          telepon: s.telepon,
+          alamatRingkas: alamatParts.join(", ") || null,
+          urlFotoIjazah: s.urlFotoIjazah,
+          transkripDiterbitkan: s.transkripDiterbitkan,
+          transkripDiterbitkanPada: s.transkripDiterbitkanPada ? s.transkripDiterbitkanPada.toISOString().slice(0, 10) : null,
+          semesterNilaiCount: semesterCountBySiswa.get(s.id) ?? 0,
+        };
+      });
+
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({
+        sekolah: {
+          nama: school?.nama ?? "PKBM",
+          npsn: school?.npsn ?? null,
+          alamat: school?.alamatSekolah ?? null,
+          kabupatenKota: school?.kabupatenKota ?? null,
+          kepalaSekolah: school?.namaKepalaSekolah ?? null,
+          logoUrl: webSettings?.logo_url ?? null,
+        },
+        kopSurat,
+        kelasList,
+        summary: {
+          total: items.length,
+          aktif,
+          alumni,
+          lainnya,
+        },
+        items,
+      });
+    } catch (error) {
+      console.error("Gagal memuat daftar Buku Induk:", error);
+      return res.status(503).json({ error: "Data Buku Induk belum dapat dimuat." });
+    }
+  });
+
+  router.get("/buku-induk/:siswaId", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const { sekolahId } = auth.session;
+      const siswaId = cleanText(req.params.siswaId, 100);
+      if (!siswaId) return res.status(400).json({ error: "ID siswa tidak valid." });
+
+      const [siswa, school, webSettings, kopSurat, bioSetting, nilaiRows, presensiRows, catatanRows, tahunList, mapelList] =
+        await Promise.all([
+          prisma.siswa.findFirst({
+            where: { id: siswaId, sekolahId },
+            select: {
+              id: true,
+              nisn: true,
+              nik: true,
+              noKk: true,
+              nama: true,
+              kelasId: true,
+              email: true,
+              telepon: true,
+              status: true,
+              tempatLahir: true,
+              tanggalLahir: true,
+              jenisKelamin: true,
+              jenjang: true,
+              tanggalMasuk: true,
+              jalurPendaftaran: true,
+              namaAyah: true,
+              teleponAyah: true,
+              pekerjaanAyah: true,
+              namaIbu: true,
+              namaIbuKandung: true,
+              teleponIbu: true,
+              pekerjaanIbu: true,
+              namaWali: true,
+              teleponWali: true,
+              pekerjaanWali: true,
+              alamatLengkap: true,
+              desaKelurahan: true,
+              kecamatan: true,
+              sekolahAsal: true,
+              npsnAsal: true,
+              nomorIjazahTerakhir: true,
+              urlFotoIjazah: true,
+              transkripDiterbitkan: true,
+              transkripDiterbitkanPada: true,
+            },
+          }),
+          prisma.sekolah.findUnique({
+            where: { id: sekolahId },
+            select: { nama: true, npsn: true, alamatSekolah: true, kabupatenKota: true, namaKepalaSekolah: true },
+          }),
+          prisma.websiteSettings.findUnique({
+            where: { school_id: sekolahId },
+            select: { logo_url: true },
+          }).catch(() => null),
+          readSchoolKopSurat(sekolahId),
+          prisma.platformSetting.findUnique({
+            where: { key: raportBiodataSettingKey(sekolahId, siswaId) },
+          }).catch(() => null),
+          prisma.nilai.findMany({
+            where: { sekolahId, siswaId, AND: [NOT_UPK_MARKER_FILTER] },
+            select: {
+              id: true,
+              mapelId: true,
+              tahunAjaranId: true,
+              nilaiMandiri: true,
+              nilaiSimulasi: true,
+              nilaiAkhir: true,
+              catatanKompetensi: true,
+            },
+            orderBy: { tanggalSimulasi: "asc" },
+          }),
+          prisma.presensi.findMany({
+            where: { sekolahId, siswaId },
+            select: { tahunAjaranId: true, status: true },
+          }).catch(() => []),
+          prisma.catatanRaport.findMany({
+            where: { sekolahId, siswaId },
+            select: {
+              tahunAjaranId: true,
+              catatanWali: true,
+              statusKenaikan: true,
+              raportDiterbitkan: true,
+              tanggalRapor: true,
+            },
+          }).catch(() => []),
+          prisma.tahunAjaran.findMany({
+            where: { sekolahId },
+            select: { id: true, nama: true, semester: true, mulai: true },
+            orderBy: [{ mulai: "asc" }, { nama: "asc" }],
+            take: 100,
+          }),
+          prisma.mapel.findMany({
+            where: { sekolahId },
+            select: { id: true, nama: true, kkm: true },
+            orderBy: { nama: "asc" },
+            take: 500,
+          }),
+        ]);
+
+      if (!siswa) {
+        return res.status(404).json({ error: "Data warga belajar tidak ditemukan." });
+      }
+
+      const kelas = siswa.kelasId
+        ? await prisma.kelas.findFirst({ where: { id: siswa.kelasId, sekolahId }, select: { nama: true } })
+        : null;
+
+      let biodata: RaportExtraBiodata = {};
+      if (bioSetting?.value) {
+        try {
+          biodata = sanitizeRaportBiodata(JSON.parse(bioSetting.value));
+        } catch {
+          biodata = {};
+        }
+      }
+
+      const mapelMap = new Map(mapelList.map((m) => [m.id, m] as const));
+      const catatanMap = new Map(
+        catatanRows.map((c) => [c.tahunAjaranId, c] as [string, (typeof catatanRows)[number]]),
+      );
+
+      const attendanceByYear = new Map<string, { hadir: number; sakit: number; izin: number; alpa: number }>();
+      for (const p of presensiRows) {
+        const cur = attendanceByYear.get(p.tahunAjaranId) ?? { hadir: 0, sakit: 0, izin: 0, alpa: 0 };
+        const st = String(p.status || "").toUpperCase();
+        if (st === "HADIR") cur.hadir += 1;
+        else if (st === "SAKIT") cur.sakit += 1;
+        else if (st === "IZIN") cur.izin += 1;
+        else if (st === "ALPA" || st === "ALPHA") cur.alpa += 1;
+        attendanceByYear.set(p.tahunAjaranId, cur);
+      }
+
+      const nilaiByYear = new Map<string, typeof nilaiRows>();
+      for (const n of nilaiRows) {
+        const list = nilaiByYear.get(n.tahunAjaranId) ?? [];
+        list.push(n);
+        nilaiByYear.set(n.tahunAjaranId, list);
+      }
+
+      const relevantYearIds = new Set<string>([
+        ...nilaiByYear.keys(),
+        ...attendanceByYear.keys(),
+        ...catatanMap.keys(),
+      ]);
+
+      const semesters = tahunList
+        .filter((t) => relevantYearIds.has(t.id))
+        .map((t) => {
+          const rows = (nilaiByYear.get(t.id) ?? [])
+            .map((n) => {
+              const mapel = mapelMap.get(n.mapelId);
+              const { cleanNote } = sanitizeCompetencyNote(n.catatanKompetensi);
+              return {
+                mapelId: n.mapelId,
+                mapelNama: mapel?.nama ?? "Mata Pelajaran",
+                kkm: mapel?.kkm ?? 75,
+                nilaiMandiri: n.nilaiMandiri,
+                nilaiSimulasi: n.nilaiSimulasi,
+                nilaiAkhir: n.nilaiAkhir,
+                catatanKompetensi: cleanNote,
+              };
+            })
+            .sort((a, b) => a.mapelNama.localeCompare(b.mapelNama, "id"));
+
+          const validScores = rows.filter((r) => typeof r.nilaiAkhir === "number" && r.nilaiAkhir > 0);
+          const rataRata =
+            validScores.length > 0
+              ? round2(validScores.reduce((acc, r) => acc + r.nilaiAkhir, 0) / validScores.length)
+              : null;
+
+          const catatan = catatanMap.get(t.id);
+          return {
+            tahunAjaranId: t.id,
+            tahunNama: t.nama,
+            semester: t.semester,
+            statusKenaikan: catatan?.statusKenaikan ?? null,
+            catatanWali: catatan?.catatanWali ?? null,
+            raportDiterbitkan: catatan?.raportDiterbitkan ?? false,
+            kehadiran: attendanceByYear.get(t.id) ?? { hadir: 0, sakit: 0, izin: 0, alpa: 0 },
+            rataRata,
+            nilai: rows,
+          };
+        });
+
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({
+        sekolah: {
+          nama: school?.nama ?? "PKBM",
+          npsn: school?.npsn ?? null,
+          alamat: school?.alamatSekolah ?? null,
+          kabupatenKota: school?.kabupatenKota ?? null,
+          kepalaSekolah: school?.namaKepalaSekolah ?? null,
+          logoUrl: webSettings?.logo_url ?? null,
+        },
+        kopSurat,
+        kelasNama: kelas?.nama ?? "-",
+        siswa: {
+          ...siswa,
+          tanggalLahir: siswa.tanggalLahir ? siswa.tanggalLahir.toISOString().slice(0, 10) : null,
+          tanggalMasuk: siswa.tanggalMasuk ? siswa.tanggalMasuk.toISOString().slice(0, 10) : null,
+          transkripDiterbitkanPada: siswa.transkripDiterbitkanPada
+            ? siswa.transkripDiterbitkanPada.toISOString().slice(0, 10)
+            : null,
+        },
+        biodata,
+        semesters,
+      });
+    } catch (error) {
+      console.error("Gagal memuat detail Buku Induk siswa:", error);
+      return res.status(503).json({ error: "Detail Buku Induk siswa belum dapat dimuat." });
     }
   });
 

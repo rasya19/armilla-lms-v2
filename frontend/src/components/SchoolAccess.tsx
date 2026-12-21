@@ -96,6 +96,7 @@ import {
 } from "./SchoolEquivalenceRaport";
 import { SchoolGuestbookView } from "./SchoolGuestbookView";
 import { SchoolMailAgendaView } from "./SchoolMailAgendaView";
+import { SchoolBukuIndukView } from "./SchoolBukuInduk";
 import { SchoolReviewCard } from "./SchoolReviewCard";
 import { SchoolSklView } from "./SchoolSklView";
 import { MandatoryNotificationGate, SchoolNotificationBell } from "./MandatoryNotificationGate";
@@ -145,6 +146,7 @@ type SchoolModuleId =
   | "akreditasi-snp"
   | "data-alumni"
   | "cek-raport"
+  | "buku-induk"
   | "buku-tamu-qr"
   | "agenda-surat"
   | "cbt-bank-soal"
@@ -256,6 +258,7 @@ const SIDEBAR_NAV_GROUPS: SchoolNavGroup[] = [
     icon: Award,
     items: [
       { label: "E-Raport", tooltip: "Cek & Cetak E-Raport Semester", icon: ClipboardCheck, target: "cek-raport", requiredPlan: "reguler" },
+      { label: "Buku Induk", tooltip: "Buku Induk Register Peserta Didik", icon: BookOpen, target: "buku-induk", requiredPlan: "reguler" },
       { label: "SKL", tooltip: "Leger 1-6, Surat Keterangan Kelulusan & Transkrip", icon: Award, target: "skl", requiredPlan: "pro" },
       { label: "Kartu QR", tooltip: "Kartu Pelajar Digital QR", icon: QrCode, target: "kartu-digital-qr", requiredPlan: "reguler" },
       { label: "Buku Tamu", tooltip: "Buku Tamu Digital QR", icon: QrCode, target: "buku-tamu-qr", requiredPlan: "reguler" },
@@ -1432,6 +1435,7 @@ export function SchoolHome() {
           )}
           {view === "mapel" && mapelSkkTab === "skk" && <ModulKesetaraanView />}
           {view === "cek-raport" && hasPlanAccess(plan, "reguler") && <CekRaportView />}
+          {view === "buku-induk" && hasPlanAccess(plan, "reguler") && <SchoolBukuIndukView />}
           {view === "skl" && hasPlanAccess(plan, "pro") && <SchoolSklView />}
           {view === "cbt-bank-soal" && hasPlanAccess(plan, "reguler") && (
             <CbtBankSoalView onOpenSettings={() => selectView("cbt-pengaturan", "reguler", "Pengaturan Ujian CBT")} />

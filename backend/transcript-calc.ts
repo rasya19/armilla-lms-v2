@@ -11,7 +11,7 @@ export function isUpkExam(kode: string | null | undefined, judul: string | null 
   const k = (kode ?? "").trim().toUpperCase();
   const j = (judul ?? "").trim().toUpperCase();
   if (k.startsWith("UAK-") || k.startsWith("UPK-")) return true;
-  return /\b(UPK|UAK|UJIAN\s*AKHIR|UJIAN\s*PENDIDIKAN\s*KESETARAAN|USBN)\b/.test(j);
+  return /\b(UPK|UAK|UJIAN\s*AKHIR(?!\s*SEMESTER)|UJIAN\s*PENDIDIKAN\s*KESETARAAN|USBN)\b/.test(j);
 }
 
 export function transcriptPredikat(score: number | null): string {

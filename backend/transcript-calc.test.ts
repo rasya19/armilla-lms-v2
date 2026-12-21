@@ -34,6 +34,8 @@ test("detects UPK / Ujian Akhir exam codes and titles", () => {
   assert.equal(isUpkExam("UPK-2026", "Bahasa Indonesia"), true);
   assert.equal(isUpkExam("CBT-1234", "Ujian Akhir Pendidikan Kesetaraan Paket C"), true);
   assert.equal(isUpkExam("UTS-1234", "UTS Matematika"), false);
+  assert.equal(isUpkExam("AS-1234", "Ujian Akhir Semester Ganjil Matematika"), false);
+  assert.equal(isUpkExam("CBT-5678", "Ujian Akhir Semester (UAS) Bahasa Inggris"), false);
 });
 
 test("14-day free trial signup always unlocks full Pro plan regardless of requested tier", () => {

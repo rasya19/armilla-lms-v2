@@ -895,22 +895,9 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
       }
 
       if (!tahunAjaranId) {
-        const firstYear = await prisma.tahunAjaran.findFirst({ where: { sekolahId }, orderBy: { mulai: "desc" }, select: { id: true } });
-        if (firstYear) {
-          tahunAjaranId = firstYear.id;
-        } else {
-          const yearNow = new Date().getUTCFullYear();
-          const createdYear = await prisma.tahunAjaran.create({
-            data: {
-              sekolahId,
-              nama: `${yearNow}/${yearNow + 1}`,
-              semester: "Ganjil",
-              mulai: new Date(`${yearNow}-07-01T00:00:00.000Z`),
-              selesai: new Date(`${yearNow + 1}-06-30T00:00:00.000Z`),
-            },
-            select: { id: true },
-          });
-          tahunAjaranId = createdYear.id;
+        const resolvedYearId = await resolveOrCreateSchoolYear(sekolahId);
+        if (resolvedYearId) {
+          tahunAjaranId = resolvedYearId;
         }
       }
 
@@ -2232,20 +2219,11 @@ export function tahap2CbtRoutes(getSchoolSession: SchoolContextResolver) {
         guruId = firstGuru.id;
       }
 
-      let tahunAjaran = await prisma.tahunAjaran.findFirst({ where: { sekolahId }, orderBy: { mulai: "desc" }, select: { id: true } });
-      if (!tahunAjaran) {
-        const yearNow = new Date().getUTCFullYear();
-        tahunAjaran = await prisma.tahunAjaran.create({
-          data: {
-            sekolahId,
-            nama: `${yearNow}/${yearNow + 1}`,
-            semester: "Ganjil",
-            mulai: new Date(`${yearNow}-07-01T00:00:00.000Z`),
-            selesai: new Date(`${yearNow + 1}-06-30T00:00:00.000Z`),
-          },
-          select: { id: true },
-        });
+      const resolvedAiYearId = await resolveOrCreateSchoolYear(sekolahId, cleanText(req.body?.tahunAjaranId, 100) || undefined);
+      if (!resolvedAiYearId) {
+        return res.status(400).json({ error: "Tahun ajaran tidak ditemukan." });
       }
+      const tahunAjaran = { id: resolvedAiYearId };
 
       const [school, kelas, mapel, guru, settings] = await Promise.all([
         prisma.sekolah.findUnique({ where: { id: sekolahId }, select: { nama: true } }),

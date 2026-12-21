@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, CreditCard, ExternalLink, Loader2, MessageCircle, Printer } from "lucide-react";
+import { Check, CreditCard, ExternalLink, Loader2, MessageCircle } from "lucide-react";
 import { SchoolModal } from "./SchoolModal";
 import { ADMIN_WA_DISPLAY, ADMIN_WA_NUMBER, SUBSCRIPTION_PLANS, type PlanSlug } from "./subscriptionPlans";
 import { describeFetchError, fetchWithTimeout } from "./fetchWithTimeout";
@@ -76,21 +76,6 @@ export function UpgradePlanModal({
     }
   }
 
-  function escapeHtml(text: string): string {
-    return text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? ch));
-  }
-
-  function handlePrintInvoice() {
-    if (!checkoutInfo) return;
-    const win = window.open("", "_blank", "width=820,height=900");
-    if (!win) return;
-    const todayStr = new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
-    const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Invoice ${escapeHtml(checkoutInfo.orderId)}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#0f172a;padding:32px;max-width:760px;margin:auto}h1{margin:0;font-size:22px}.muted{color:#475569;font-size:12px}.box{border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}th{background:#f1f5f9}.right{text-align:right}.total{font-size:16px;font-weight:800;background:#eef2ff}@media print{button{display:none}}</style></head><body><div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:16px"><div><h1>INVOICE LANGGANAN LMS</h1><p class="muted">Tagihan Resmi Aktivasi / Perpanjangan Layanan Platform Pendidikan</p></div><div class="right"><p style="margin:0;font-weight:700;font-family:monospace">${escapeHtml(checkoutInfo.orderId)}</p><p class="muted" style="margin:4px 0 0">Tanggal: ${escapeHtml(todayStr)}</p></div></div><div class="box"><p style="margin:0;font-size:12px;color:#64748b">Ditagihkan Kepada:</p><p style="margin:4px 0 0;font-size:16px;font-weight:700">${escapeHtml(school)}</p></div><table><thead><tr><th>Deskripsi Layanan</th><th class="right">Durasi</th><th class="right">Nominal</th></tr></thead><tbody><tr><td><strong>${escapeHtml(checkoutInfo.planLabel)}</strong><br><span class="muted">Akses penuh portal LMS multi-tenant, E-Modul, CBT &amp; E-Raport</span></td><td class="right">12 Bulan (365 Hari)</td><td class="right">Rp ${checkoutInfo.amount.toLocaleString("id-ID")}</td></tr><tr class="total"><td colspan="2" class="right">Total Tagihan</td><td class="right">Rp ${checkoutInfo.amount.toLocaleString("id-ID")}</td></tr></tbody></table><p class="muted" style="margin-top:20px">Dokumen ini dicetak secara elektronik dan sah digunakan untuk administrasi pembayaran lembaga / dana BOP / BOS.</p><button onclick="window.print()" style="margin-top:16px;padding:10px 18px;border-radius:8px;border:0;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Cetak / Simpan sebagai PDF</button></body></html>`;
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
-  }
-
   return (
     <SchoolModal title="Aktivasi / Upgrade Langganan" onClose={onClose}>
       <div className="space-y-4 text-sm">
@@ -149,15 +134,10 @@ export function UpgradePlanModal({
                   Buka Halaman Pembayaran QRIS / VA <ExternalLink size={13} />
                 </a>
               )}
-              <button
-                type="button"
-                onClick={handlePrintInvoice}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-800 hover:bg-slate-50"
-              >
-                <Printer size={13} />
-                Cetak / Simpan Invoice PDF
-              </button>
             </div>
+            <p className="text-[11px] leading-relaxed text-emerald-900">
+              Invoice / Kwitansi resmi (DP maupun Pelunasan) diterbitkan langsung oleh Admin Rasyatech. Hubungi Admin via WhatsApp jika membutuhkan salinan invoice.
+            </p>
           </div>
         )}
 

@@ -10,7 +10,7 @@ import {
   ExternalLink,
   Landmark,
   Loader2,
-  Printer,
+  MessageCircle,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -24,10 +24,7 @@ import { ADMIN_WA_DISPLAY, buildAdminWhatsappUrl, SUBSCRIPTION_PLANS, getPlanByS
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { sanitizeHttpUrl } from "../utils/safeUrl";
 import {
-  SubscriptionInvoiceModal,
-  type InvoiceBankRecord,
   type InvoicePaymentRecord,
-  type SubscriptionInvoicePayload,
 } from "./SubscriptionInvoiceModal";
 import { isTenantTrialStatus } from "./trialDates";
 
@@ -211,7 +208,6 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
   const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState("");
   const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
-  const [previewInvoice, setPreviewInvoice] = useState<SubscriptionInvoicePayload | null>(null);
   const [checkoutResult, setCheckoutResult] = useState<{
     orderId: string;
     reference: string | null;
@@ -409,76 +405,6 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
     return data?.bankAccounts ?? [];
   })();
 
-  const invoiceBanksList: InvoiceBankRecord[] = normalizedBanks.map((b) => ({
-    bankName: b.bankName,
-    accountNumber: b.accountNumber,
-    accountHolder: b.accountHolder,
-    branch: b.branch,
-    type: b.type,
-  }));
-
-  function handleOpenMasterInvoice(selectedPayment?: InvoicePaymentRecord) {
-    const mb = masterBilling?.data;
-    if (!mb) return;
-    const inv = mb.billing.invoices[0];
-    const totalAmount = inv?.total_amount ?? mb.billing.total_amount;
-    const paidAmount = inv?.paid_amount ?? mb.billing.paid_amount;
-    const remainingAmount = inv?.remaining_amount ?? mb.billing.remaining_amount;
-    const paymentStatus = inv?.payment_status ?? mb.billing.payment_status;
-
-    setPreviewInvoice({
-      orderId: inv?.number || selectedPayment?.reference || `INV-LMS-${mb.school.npsn || mb.school.subdomain}`,
-      reference: selectedPayment?.reference || inv?.number || null,
-      invoiceTitle: inv?.title || selectedPayment?.title || `Tagihan Langganan ${mb.school.package} — ${mb.school.name}`,
-      planLabel: mb.school.package || currentPlanInfo?.name || "Paket Pro (12 Bulan)",
-      amount: totalAmount,
-      paidAmount,
-      remainingAmount,
-      paymentStatus,
-      status: paymentStatus === "paid" ? "PAID" : paymentStatus === "partial" ? "DP" : "UNPAID",
-      paymentMethod: selectedPayment?.method || mb.billing.payments[0]?.method || "Transfer Bank",
-      provider: "master_admin",
-      createdAt: inv?.issued_at || selectedPayment?.date || mb.generated_at,
-      dueAt: inv?.due_at || mb.subscription.expires_at,
-      paidAt: paymentStatus === "paid" ? (selectedPayment?.date || mb.billing.payments[0]?.date || null) : null,
-      schoolName: mb.school.name || data?.sekolah.nama || "Lembaga Pendidikan",
-      schoolNpsn: mb.school.npsn || data?.sekolah.npsn || null,
-      schoolSlug: mb.school.subdomain || data?.sekolah.slug || null,
-      expiresAt: mb.subscription.expires_at || data?.sekolah.expiresAt || null,
-      banks: invoiceBanksList,
-      payments: mb.billing.payments,
-    });
-  }
-
-  function handleOpenInvoicePreview(order: {
-    orderId: string;
-    reference?: string | null;
-    planLabel: string;
-    amount: number;
-    status?: string;
-    paymentMethod?: string | null;
-    provider?: string;
-    createdAt?: string | null;
-    paidAt?: string | null;
-  }) {
-    setPreviewInvoice({
-      orderId: order.orderId,
-      reference: order.reference ?? null,
-      planLabel: order.planLabel,
-      amount: order.amount,
-      status: order.status || "PENDING",
-      paymentMethod: order.paymentMethod ?? null,
-      provider: order.provider || data?.paymentProvider || "duitku",
-      createdAt: order.createdAt ?? new Date().toISOString(),
-      paidAt: order.paidAt ?? null,
-      schoolName: data?.sekolah.nama || "Lembaga Pendidikan",
-      schoolNpsn: data?.sekolah.npsn ?? null,
-      schoolSlug: data?.sekolah.slug ?? null,
-      expiresAt: data?.sekolah.expiresAt ?? null,
-      banks: invoiceBanksList,
-    });
-  }
-
   const currentPlanInfo = data ? getPlanBySlug(resolvePlanSlug(data.sekolah.plan)) : null;
 
   return (
@@ -674,17 +600,30 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                   </span>
                 );
               })()}
-              {(masterBilling.data.billing.paid_amount > 0 || masterBilling.data.billing.invoices.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenMasterInvoice()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-sky-700"
-                >
-                  <Printer size={14} />
-                  Cetak Invoice Resmi (PDF)
-                </button>
-              )}
             </div>
+          </div>
+
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+              isDark
+                ? "border-sky-400/25 bg-sky-500/10 text-sky-100"
+                : "border-sky-200 bg-sky-50/70 text-sky-950"
+            }`}
+          >
+            <p className="min-w-0 flex-1 leading-relaxed">
+              Invoice / Kwitansi resmi (DP maupun Pelunasan) diterbitkan langsung oleh Admin Rasyatech. Hubungi Admin via WhatsApp jika membutuhkan salinan invoice.
+            </p>
+            <a
+              href={buildAdminWhatsappUrl(
+                `Halo Admin Rasyatech, kami dari ${masterBilling.data.school.name || data?.sekolah.nama || "lembaga"} membutuhkan salinan Invoice / Kwitansi resmi langganan.`,
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700"
+            >
+              <MessageCircle size={14} aria-hidden="true" />
+              Hubungi Admin ({ADMIN_WA_DISPLAY})
+            </a>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
@@ -776,8 +715,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                     <th className="py-2.5 pr-4">Keterangan &amp; Referensi</th>
                     <th className="py-2.5 pr-4">Metode</th>
                     <th className="py-2.5 pr-4">Status</th>
-                    <th className="py-2.5 pr-4 text-right">Nominal</th>
-                    <th className="py-2.5 text-right">Invoice</th>
+                    <th className="py-2.5 text-right">Nominal</th>
                   </tr>
                 </thead>
                 <tbody className={`divide-y ${isDark ? "divide-white/10 text-slate-200" : "divide-slate-200 text-slate-800"}`}>
@@ -806,22 +744,8 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                             {pay.status}
                           </span>
                         </td>
-                        <td className="py-2.5 pr-4 text-right font-mono font-bold">
+                        <td className="py-2.5 text-right font-mono font-bold">
                           {formatRupiah(pay.amount)}
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMasterInvoice(pay)}
-                            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                              isDark
-                                ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
-                                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                            }`}
-                          >
-                            <Printer size={12} />
-                            Cetak
-                          </button>
                         </td>
                       </tr>
                     );
@@ -1045,7 +969,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                 </a>
               )}
               <span className="text-[11px] opacity-85">
-                Kwitansi &amp; Invoice Resmi akan otomatis tersedia setelah pembayaran berstatus <strong>LUNAS</strong>.
+                Invoice / Kwitansi resmi (DP maupun Pelunasan) diterbitkan langsung oleh Admin Rasyatech. Hubungi Admin via WhatsApp jika membutuhkan salinan invoice.
               </span>
             </div>
           </div>
@@ -1353,32 +1277,6 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                                 Batalkan
                               </button>
                             ))}
-                          {isPaid && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleOpenInvoicePreview({
-                                  orderId: item.merchantOrderId,
-                                  reference: item.reference,
-                                  planLabel: item.planLabel,
-                                  amount: item.amount,
-                                  status: item.status,
-                                  paymentMethod: item.paymentMethod,
-                                  provider: item.provider,
-                                  createdAt: item.createdAt,
-                                  paidAt: item.paidAt,
-                                })
-                              }
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
-                                isDark
-                                  ? "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
-                                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                              }`}
-                            >
-                              <Printer size={12} />
-                              Invoice
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -1388,12 +1286,29 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
             </table>
           </div>
         )}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+            isDark
+              ? "border-sky-400/25 bg-sky-500/10 text-sky-100"
+              : "border-sky-200 bg-sky-50/70 text-sky-950"
+          }`}
+        >
+          <p className="min-w-0 flex-1 leading-relaxed">
+            Invoice / Kwitansi resmi (DP maupun Pelunasan) diterbitkan langsung oleh Admin Rasyatech. Hubungi Admin via WhatsApp jika membutuhkan salinan invoice.
+          </p>
+          <a
+            href={buildAdminWhatsappUrl(
+              `Halo Admin Rasyatech, kami dari ${data?.sekolah.nama || "lembaga"} membutuhkan salinan Invoice / Kwitansi resmi langganan.`,
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700"
+          >
+            <MessageCircle size={14} aria-hidden="true" />
+            Hubungi Admin ({ADMIN_WA_DISPLAY})
+          </a>
+        </div>
       </section>
-
-      <SubscriptionInvoiceModal
-        invoice={previewInvoice}
-        onClose={() => setPreviewInvoice(null)}
-      />
     </div>
   );
 }

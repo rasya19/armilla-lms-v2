@@ -675,6 +675,7 @@ export function SchoolAttendance({
             return {
               id: s.id,
               name: nickname || s.nama,
+              shortName: nickname || null,
               subtitle: nickname ? s.nama : s.nisn ? `NISN: ${s.nisn}` : null,
             };
           })}

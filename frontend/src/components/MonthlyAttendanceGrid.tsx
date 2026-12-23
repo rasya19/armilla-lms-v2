@@ -8,7 +8,57 @@ export type QuickStampMode = MonthlyAttendanceCode | "CLEAR" | "CYCLE";
 export interface MonthlyAttendanceGridRow {
   id: string;
   name: string;
+  shortName?: string | null;
   subtitle?: string | null;
+}
+
+const NAME_PREFIXES = new Set([
+  "m",
+  "m.",
+  "moh",
+  "moh.",
+  "muh",
+  "muh.",
+  "h",
+  "h.",
+  "hj",
+  "hj.",
+  "dr",
+  "dr.",
+  "drs",
+  "drs.",
+  "dra",
+  "dra.",
+  "ir",
+  "ir.",
+  "kh",
+  "kh.",
+  "ust",
+  "ust.",
+  "ustadz",
+  "ustadzah",
+  "bpk",
+  "bpk.",
+  "ibu",
+  "pak",
+  "bu",
+]);
+
+function getMobileShortName(name: string, explicitShortName?: string | null): string {
+  const custom = explicitShortName?.trim();
+  if (custom) return custom;
+  const cleaned = name.trim().replace(/,.*$/, "").trim();
+  if (!cleaned) return "";
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] ?? cleaned;
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (NAME_PREFIXES.has(lower) || (part.length <= 2 && part.endsWith("."))) {
+      continue;
+    }
+    return part;
+  }
+  return parts[0] ?? cleaned;
 }
 
 const MONTH_NAMES_ID = [
@@ -237,11 +287,12 @@ export function MonthlyAttendanceGrid({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className={isDark ? "bg-slate-800/90 text-slate-200" : "bg-slate-100 text-slate-700"}>
-                <th className={`sticky left-0 z-10 w-8 border-b border-r px-2 py-2 text-center font-bold ${isDark ? "border-slate-700 bg-slate-800" : "border-slate-200 bg-slate-100"}`}>
+                <th className={`hidden sm:table-cell sticky left-0 z-10 w-8 border-b border-r px-2 py-2 text-center font-bold ${isDark ? "border-slate-700 bg-slate-800" : "border-slate-200 bg-slate-100"}`}>
                   No
                 </th>
-                <th className={`sticky left-8 z-10 min-w-[165px] border-b border-r px-2.5 py-2 font-bold ${isDark ? "border-slate-700 bg-slate-800" : "border-slate-200 bg-slate-100"}`}>
-                  {entityLabel}
+                <th className={`sticky left-0 sm:left-8 z-10 w-[88px] min-w-[88px] max-w-[96px] sm:w-auto sm:min-w-[165px] sm:max-w-none border-b border-r px-2 sm:px-2.5 py-2 font-bold ${isDark ? "border-slate-700 bg-slate-800" : "border-slate-200 bg-slate-100"}`}>
+                  <span className="sm:hidden">Nama</span>
+                  <span className="hidden sm:inline">{entityLabel}</span>
                 </th>
                 {days.map((d) => {
                   const isToday = d.iso === todayIso;
@@ -285,15 +336,22 @@ export function MonthlyAttendanceGrid({
                   else if (st === "IZIN") i += 1;
                   else if (st === "ALPA") a += 1;
                 }
+                const mobileName = getMobileShortName(row.name, row.shortName);
                 return (
                   <tr key={row.id} className={isDark ? "hover:bg-slate-800/40" : "hover:bg-slate-50/80"}>
-                    <td className={`sticky left-0 z-10 border-r px-2 py-1.5 text-center font-mono text-[11px] ${isDark ? "border-slate-800 bg-slate-900 text-slate-400" : "border-slate-200 bg-white text-slate-500"}`}>
+                    <td className={`hidden sm:table-cell sticky left-0 z-10 border-r px-2 py-1.5 text-center font-mono text-[11px] ${isDark ? "border-slate-800 bg-slate-900 text-slate-400" : "border-slate-200 bg-white text-slate-500"}`}>
                       {idx + 1}
                     </td>
-                    <td className={`sticky left-8 z-10 border-r px-2.5 py-1.5 ${isDark ? "border-slate-800 bg-slate-900" : "border-slate-200 bg-white"}`}>
-                      <p className="truncate font-semibold leading-tight max-w-[180px]">{row.name}</p>
+                    <td
+                      title={row.name}
+                      className={`sticky left-0 sm:left-8 z-10 w-[88px] min-w-[88px] max-w-[96px] sm:w-auto sm:max-w-none border-r px-2 sm:px-2.5 py-1.5 ${isDark ? "border-slate-800 bg-slate-900" : "border-slate-200 bg-white"}`}
+                    >
+                      <p className="sm:hidden truncate font-semibold leading-tight text-[11px] max-w-[80px]">
+                        {mobileName}
+                      </p>
+                      <p className="hidden sm:block truncate font-semibold leading-tight max-w-[180px]">{row.name}</p>
                       {row.subtitle && (
-                        <p className={`truncate font-mono text-[10px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                        <p className={`hidden sm:block truncate font-mono text-[10px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                           {row.subtitle}
                         </p>
                       )}

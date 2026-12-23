@@ -1258,11 +1258,11 @@ function SchoolPortal({ slug }: { slug: string }) {
               alt={`Logo ${school.nama}`}
               className="h-10 w-10 shrink-0 rounded-xl shadow-sm"
             />
-            <span className="min-w-0">
-              <span className={`block max-w-[190px] truncate text-sm font-bold tracking-tight sm:max-w-[260px] sm:text-base ${palette.heading}`}>
+            <span className="min-w-0 flex-1">
+              <span className={`block truncate text-sm font-bold tracking-tight sm:max-w-[260px] sm:text-base ${palette.heading}`}>
                 {school.nama}
               </span>
-              <span className={`block text-[9px] font-semibold uppercase tracking-[0.18em] ${palette.brandSub}`}>
+              <span className={`block truncate whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.14em] ${palette.brandSub}`}>
                 Portal Resmi PKBM
               </span>
             </span>
@@ -1272,7 +1272,7 @@ function SchoolPortal({ slug }: { slug: string }) {
             {navLinks}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => openPpdbView()}
@@ -1283,11 +1283,12 @@ function SchoolPortal({ slug }: { slug: string }) {
             </button>
             <Link
               to={loginPath}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2.5 text-xs font-bold transition hover:brightness-110 sm:px-5 sm:text-sm"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold transition hover:brightness-110 sm:gap-2 sm:px-5 sm:py-2.5 sm:text-sm"
               style={accentButtonStyle}
             >
-              <LogIn size={15} aria-hidden="true" />
-              Masuk Portal
+              <LogIn size={14} aria-hidden="true" />
+              <span className="sm:hidden">Masuk</span>
+              <span className="hidden sm:inline">Masuk Portal</span>
             </Link>
             <button
               type="button"
@@ -1348,12 +1349,12 @@ function SchoolPortal({ slug }: { slug: string }) {
             style={{ backgroundColor: hexToRgba(accent, palette.isDark ? 0.16 : 0.14) }}
           />
 
-          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-12 px-5 pb-16 pt-12 sm:px-8 md:pb-20 md:pt-16 lg:grid-cols-[1.08fr_.92fr] lg:gap-16">
+          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-8 px-4 pb-12 pt-6 sm:gap-12 sm:px-8 md:pb-20 md:pt-16 lg:grid-cols-[1.08fr_.92fr] lg:gap-16">
             {/* Left Hero Glass Panel */}
-            <div className="glass-panel rounded-3xl p-6 shadow-xl sm:p-10">
+            <div className="glass-panel min-w-0 overflow-hidden rounded-3xl p-5 shadow-xl sm:p-10">
               {/* Official Status Badge */}
               <div
-                className={`inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border px-3.5 py-1.5 text-[11px] font-bold tracking-wide shadow-sm ${palette.heading}`}
+                className={`inline-flex max-w-full items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-[11px] font-bold leading-snug tracking-wide shadow-sm sm:rounded-full sm:px-3.5 ${palette.heading}`}
                 style={accentBadgeStyle}
               >
                 <ShieldCheck size={14} className="shrink-0" style={{ color: accent }} aria-hidden="true" />
@@ -1363,50 +1364,50 @@ function SchoolPortal({ slug }: { slug: string }) {
               </div>
 
               {school.branding.heroTitle !== school.nama && (
-                <p className={`mt-5 text-xs font-bold uppercase tracking-[0.18em] ${palette.eyebrow}`}>
+                <p className={`mt-4 text-xs font-bold uppercase tracking-[0.18em] sm:mt-5 ${palette.eyebrow}`}>
                   {school.nama}
                 </p>
               )}
 
               <h1
-                className={`mt-5 max-w-2xl text-balance text-3xl font-bold leading-[1.12] tracking-[-0.03em] sm:text-5xl lg:text-[3.35rem] ${palette.heading}`}
+                className={`mt-4 max-w-2xl text-balance text-2xl font-extrabold leading-[1.15] tracking-[-0.02em] sm:mt-5 sm:text-5xl lg:text-[3.35rem] ${palette.heading}`}
               >
                 {school.branding.heroTitle}
               </h1>
 
               <div
-                className="mt-4 h-1 w-16 rounded-full"
+                className="mt-3.5 h-1 w-14 rounded-full sm:mt-4 sm:w-16"
                 style={{ background: `linear-gradient(90deg, ${accent}, ${shiftHexColor(accent, 0.35)})` }}
                 aria-hidden="true"
               />
 
-              <p className={`mt-5 max-w-xl text-base leading-8 sm:text-lg ${palette.bodyText}`}>
+              <p className={`mt-4 max-w-xl text-sm leading-6 sm:mt-5 sm:text-lg sm:leading-8 ${palette.bodyText}`}>
                 {school.branding.heroSubtitle}
               </p>
 
-              <p className={`mt-4 flex items-start gap-2.5 text-sm leading-6 ${palette.mutedText}`}>
-                <MapPin size={16} className="mt-1 shrink-0" style={{ color: accent }} aria-hidden="true" />
+              <p className={`mt-3.5 flex items-start gap-2 text-xs leading-5 sm:mt-4 sm:text-sm sm:leading-6 ${palette.mutedText}`}>
+                <MapPin size={15} className="mt-0.5 shrink-0" style={{ color: accent }} aria-hidden="true" />
                 <span>{cleanLocationText}</span>
               </p>
 
               {/* High-Contrast Dual CTAs */}
-              <div className="mt-8 flex flex-wrap items-center gap-3.5">
+              <div className="mt-6 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
                 <Link
                   to={loginPath}
-                  className="inline-flex min-h-[50px] items-center justify-center gap-3 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-bold transition hover:-translate-y-0.5 hover:brightness-110"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-full px-5 py-3 text-sm font-bold transition hover:-translate-y-0.5 hover:brightness-110 sm:w-auto sm:px-6 sm:py-3.5"
                   style={accentButtonStyle}
                 >
-                  <LogIn size={17} aria-hidden="true" />
-                  Masuk Portal Belajar (Login)
-                  <ArrowRight size={16} aria-hidden="true" />
+                  <LogIn size={17} className="shrink-0" aria-hidden="true" />
+                  <span>Masuk Portal Belajar (Login)</span>
+                  <ArrowRight size={16} className="shrink-0" aria-hidden="true" />
                 </Link>
                 <button
                   type="button"
                   onClick={() => openPpdbView()}
-                  className="landing-secondary inline-flex min-h-[50px] items-center justify-center gap-2.5 whitespace-nowrap rounded-full px-6 py-3.5 text-sm font-semibold shadow-sm transition hover:-translate-y-0.5"
+                  className="landing-secondary inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-semibold shadow-sm transition hover:-translate-y-0.5 sm:w-auto sm:px-6 sm:py-3.5"
                 >
-                  <UserPlus size={17} aria-hidden="true" />
-                  Daftar PPDB Online
+                  <UserPlus size={17} className="shrink-0" aria-hidden="true" />
+                  <span>Daftar PPDB Online</span>
                 </button>
               </div>
 

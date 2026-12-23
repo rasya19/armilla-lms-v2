@@ -828,6 +828,7 @@ export function StudentPortal({
                   attendanceShort={attendanceShort}
                   attendanceSource={attendanceSource}
                   activeTab={activeTab}
+                  isDark={isDark}
                   sandboxRole={sandboxRole}
                   onSelectTab={selectTab}
                   onOpenDrawer={() => setMenuOpen(true)}
@@ -839,7 +840,7 @@ export function StudentPortal({
                   }}
                 />
               ) : (
-                /* Strip Ringkas saat di sub-halaman mobile (CBT, Jadwal, Diskusi, Nilai, Profil) */
+                /* Strip Ringkas saat di sub-halaman mobile (CBT, Jadwal, Diskusi, Nilai, Profil) — serasi warna Ocean portal siswa */
                 <div
                   className={`flex items-center justify-between gap-2 rounded-2xl px-4 py-3 text-white shadow-md ${
                     isDark
@@ -854,7 +855,7 @@ export function StudentPortal({
                   <button
                     type="button"
                     onClick={() => selectTab("kbm")}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/20 px-3 py-1.5 text-xs font-extrabold text-white backdrop-blur-sm transition active:scale-95"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/20 px-3 py-1.5 text-xs font-extrabold text-white backdrop-blur-sm transition active:scale-95"
                   >
                     <ArrowLeft size={14} aria-hidden="true" />
                     Beranda
@@ -1075,10 +1076,14 @@ export function StudentPortal({
       </div>
       </div>
 
-      {/* Mobile Bottom Navigation Bar — Curved White App Bar with Center Floating Action Button */}
+      {/* Mobile Bottom Navigation Bar — Curved App Bar with Center Floating Action Button */}
       <nav
         aria-label="Navigasi bawah siswa"
-        className={`print:hidden md:hidden ${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t border-slate-200/90 bg-white/98 px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl`}
+        className={`print:hidden md:hidden ${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.12)] backdrop-blur-xl ${
+          isDark
+            ? "border-slate-800 bg-slate-900/95"
+            : "border-slate-200/90 bg-white/98"
+        }`}
         style={{ paddingBottom: "max(0.6rem, env(safe-area-inset-bottom))" }}
       >
         <div className="mx-auto grid max-w-md grid-cols-5 items-end gap-1">
@@ -1095,11 +1100,13 @@ export function StudentPortal({
                 aria-current={active ? "page" : undefined}
                 onClick={() => selectTab(id)}
                 className={`flex flex-col items-center justify-center gap-1 py-1.5 transition active:scale-95 ${
-                  active ? "text-[#0f172a]" : "text-slate-400 hover:text-slate-700"
+                  active
+                    ? isDark ? "text-sky-400" : "text-[#0f172a]"
+                    : isDark ? "text-slate-400 hover:text-white" : "text-slate-400 hover:text-slate-700"
                 }`}
               >
                 <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
-                <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#0f172a]" : "bg-transparent"}`} />
+                <span className={`h-1.5 w-1.5 rounded-full ${active ? (isDark ? "bg-sky-400" : "bg-[#0f172a]") : "bg-transparent"}`} />
               </button>
             );
           })}
@@ -1111,13 +1118,13 @@ export function StudentPortal({
               aria-label="Buka Ujian CBT"
               aria-current={activeTab === "cbt" ? "page" : undefined}
               onClick={() => selectTab("cbt")}
-              className={`-mt-8 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#4f9cff] to-[#2563eb] text-white shadow-[0_10px_24px_rgba(37,99,235,0.45)] ring-4 ring-[#f4f7fc] transition active:scale-95 ${
-                activeTab === "cbt" ? "scale-105 ring-blue-200" : ""
-              }`}
+              className={`-mt-8 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#0b5ed7] to-[#0284c7] text-white shadow-[0_10px_24px_rgba(2,132,199,0.4)] ring-4 transition active:scale-95 ${
+                isDark ? "ring-slate-950" : "ring-white"
+              } ${activeTab === "cbt" ? "scale-105" : ""}`}
             >
               <ClipboardCheck size={24} strokeWidth={2.3} aria-hidden="true" />
             </button>
-            <span className="mt-0.5 text-[10px] font-extrabold text-blue-700">CBT</span>
+            <span className={`mt-0.5 text-[10px] font-extrabold ${isDark ? "text-sky-400" : "text-sky-700"}`}>CBT</span>
           </div>
 
           {([
@@ -1133,11 +1140,13 @@ export function StudentPortal({
                 aria-current={active ? "page" : undefined}
                 onClick={() => selectTab(id)}
                 className={`flex flex-col items-center justify-center gap-1 py-1.5 transition active:scale-95 ${
-                  active ? "text-[#0f172a]" : "text-slate-400 hover:text-slate-700"
+                  active
+                    ? isDark ? "text-sky-400" : "text-[#0f172a]"
+                    : isDark ? "text-slate-400 hover:text-white" : "text-slate-400 hover:text-slate-700"
                 }`}
               >
                 <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
-                <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#0f172a]" : "bg-transparent"}`} />
+                <span className={`h-1.5 w-1.5 rounded-full ${active ? (isDark ? "bg-sky-400" : "bg-[#0f172a]") : "bg-transparent"}`} />
               </button>
             );
           })}

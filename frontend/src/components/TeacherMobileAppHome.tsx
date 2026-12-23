@@ -25,10 +25,10 @@ type TeacherViewTarget =
   | "profil";
 
 const CARD_GRADIENTS = [
-  "from-[#0d1f3c] via-[#132d56] to-[#1a3c70]",
-  "from-[#1d4ed8] via-[#2563eb] to-[#1e40af]",
-  "from-[#0f172a] via-[#1e293b] to-[#1e3a5f]",
-  "from-[#0c4a6e] via-[#0369a1] to-[#1d4ed8]",
+  "from-[#0f766e] via-[#0d9488] to-[#0284c7]",
+  "from-[#115e59] via-[#0f766e] to-[#0369a1]",
+  "from-[#047857] via-[#0d9488] to-[#0ea5e9]",
+  "from-[#0c4a6e] via-[#0284c7] to-[#0d9488]",
 ];
 
 function TeacherProgressRing({ percent }: { percent: number }) {
@@ -177,9 +177,9 @@ export function TeacherMobileAppHome({
   ];
 
   return (
-    <div className="-mx-4 -mt-4 space-y-5 bg-[#f4f7fc] pb-4 md:hidden">
-      {/* Curved Deep-Blue App Header */}
-      <div className="relative overflow-hidden rounded-b-[32px] bg-gradient-to-br from-[#1b3668] via-[#26569e] to-[#4a8be2] px-4 pb-24 pt-5 text-white shadow-[0_10px_30px_rgba(29,78,216,0.22)]">
+    <div className="-mx-4 -mt-4 space-y-5 bg-transparent pb-4 md:hidden">
+      {/* Curved Teal-Ocean App Header (warna asli portal guru) */}
+      <div className="relative overflow-hidden rounded-b-[32px] bg-gradient-to-br from-[#0f766e] via-[#0d9488] to-[#0284c7] px-4 pb-24 pt-5 text-white shadow-[0_12px_32px_rgba(13,148,136,0.24)]">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full bg-white/10 blur-xl" />
         <div aria-hidden="true" className="pointer-events-none absolute left-1/3 top-4 h-28 w-28 rounded-full bg-sky-300/15 blur-2xl" />
 
@@ -220,20 +220,20 @@ export function TeacherMobileAppHome({
         </div>
       </div>
 
-      {/* Floating Dark-Navy Teaching Summary Card */}
+      {/* Floating Teaching Summary Card */}
       <div className="relative z-20 -mt-20 px-4">
-        <div className="relative rounded-[24px] bg-gradient-to-br from-[#0b1b38] via-[#102952] to-[#173a70] p-4 pb-6 text-white shadow-[0_18px_36px_rgba(11,27,56,0.32)] ring-1 ring-white/10">
+        <div className="relative rounded-[24px] bg-gradient-to-br from-[#115e59] via-[#0f766e] to-[#0369a1] p-4 pb-6 text-white shadow-[0_16px_34px_rgba(15,118,110,0.28)] ring-1 ring-white/15">
           <div className="flex items-center gap-4">
             <TeacherProgressRing percent={gradedPercent} />
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold text-blue-100/90">Ringkasan Mengajar</p>
+              <p className="text-[13px] font-semibold text-teal-100/95">Ringkasan Mengajar</p>
               <p className="mt-0.5 text-base font-black tracking-tight text-white">
-                <span className="text-[#22c55e]">{totalSiswa}</span> Siswa · {totalMateri}{" "}
-                <span className="font-semibold text-slate-300">Materi</span>
+                <span className="text-[#4ade80]">{totalSiswa}</span> Siswa · {totalMateri}{" "}
+                <span className="font-semibold text-teal-100">Materi</span>
               </p>
               <div className="mt-2.5 h-2 w-full max-w-[175px] overflow-hidden rounded-full bg-white/20">
                 <div
-                  className="h-full rounded-full bg-[#22c55e] transition-all duration-700"
+                  className="h-full rounded-full bg-[#4ade80] transition-all duration-700"
                   style={{ width: `${Math.max(10, gradedPercent)}%` }}
                 />
               </div>
@@ -243,10 +243,10 @@ export function TeacherMobileAppHome({
           <button
             type="button"
             onClick={() => onNavigate("presensi")}
-            className="absolute -bottom-4 right-3 inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#56a8ff] to-[#2563eb] py-1.5 pl-4 pr-1.5 text-xs font-extrabold text-white shadow-[0_8px_20px_rgba(37,99,235,0.45)] ring-4 ring-[#f4f7fc] transition active:scale-95"
+            className="absolute -bottom-4 right-3 inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#14b8a6] to-[#0284c7] py-1.5 pl-4 pr-1.5 text-xs font-extrabold text-white shadow-[0_8px_20px_rgba(13,148,136,0.4)] ring-4 ring-white transition active:scale-95"
           >
             <span>Isi Presensi</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0b1b38] text-white">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#115e59] text-white">
               <ArrowRight size={14} aria-hidden="true" />
             </span>
           </button>
@@ -274,8 +274,8 @@ export function TeacherMobileAppHome({
                 onClick={item.onClick}
                 className={`relative flex min-h-[86px] flex-col items-center justify-center gap-1.5 rounded-[18px] p-2 text-center transition active:scale-95 ${
                   item.featured
-                    ? "bg-gradient-to-b from-[#1a335c] to-[#0f2242] text-white shadow-[0_8px_18px_rgba(15,34,66,0.28)]"
-                    : "bg-[#dceafe] text-slate-800 shadow-[0_2px_8px_rgba(37,99,235,0.06)] hover:bg-[#cfe3fe]"
+                    ? "bg-gradient-to-b from-[#0f766e] to-[#0284c7] text-white shadow-[0_8px_18px_rgba(13,148,136,0.28)]"
+                    : "border border-slate-200/80 bg-white/95 text-slate-800 shadow-[0_4px_14px_rgba(15,23,42,0.04)] hover:bg-teal-50/70"
                 }`}
               >
                 {item.badge && (
@@ -289,10 +289,10 @@ export function TeacherMobileAppHome({
                 )}
                 <span
                   className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-                    item.featured ? "bg-white/12 text-sky-300" : "bg-white/75 shadow-2xs"
+                    item.featured ? "bg-white/15 text-white" : "bg-teal-50"
                   }`}
                 >
-                  <Icon size={20} className={item.featured ? "text-sky-300" : item.iconTint} aria-hidden="true" />
+                  <Icon size={20} className={item.featured ? "text-white" : item.iconTint} aria-hidden="true" />
                 </span>
                 <span className={`text-[11px] font-bold leading-tight ${item.featured ? "text-white" : "text-slate-800"}`}>
                   {item.label}

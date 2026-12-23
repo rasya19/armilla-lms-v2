@@ -824,13 +824,13 @@ export function TeacherPortal({
               aria-label="Presensi Siswa"
               aria-current={!menuOpen && view === "presensi" ? "page" : undefined}
               onClick={() => selectView("presensi")}
-              className={`-mt-8 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#4f9cff] to-[#2563eb] text-white shadow-[0_10px_24px_rgba(37,99,235,0.45)] ring-4 ring-[#f4f7fc] transition active:scale-95 ${
-                !menuOpen && view === "presensi" ? "scale-105 ring-blue-200" : ""
+              className={`-mt-8 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#0f766e] to-[#0284c7] text-white shadow-[0_10px_24px_rgba(13,148,136,0.4)] ring-4 ring-white transition active:scale-95 ${
+                !menuOpen && view === "presensi" ? "scale-105 ring-teal-200" : ""
               }`}
             >
               <UserCheck size={24} strokeWidth={2.3} aria-hidden="true" />
             </button>
-            <span className="mt-0.5 text-[10px] font-extrabold text-blue-700">Presensi</span>
+            <span className="mt-0.5 text-[10px] font-extrabold text-teal-700">Presensi</span>
           </div>
 
           {([

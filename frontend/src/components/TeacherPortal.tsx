@@ -63,6 +63,7 @@ import { hasPlanAccess, type PlanSlug } from "./subscriptionPlans";
 import { ModuleBankView } from "./ModuleBankView";
 import { isSafeSubmissionPhotoSrc, SubmissionPhotoModal } from "./LmsLearning";
 import { compressPasFoto4x6 } from "./StudentVervalForm";
+import { TeacherMobileAppHome } from "./TeacherMobileAppHome";
 import {
   buildStudentReminderMessage,
   buildStudentReminderWaUrl,
@@ -526,9 +527,11 @@ export function TeacherPortal({
 
         {/* Konten Utama */}
         <div className="min-w-0 flex-1 transition-all duration-300">
-          {/* Mobile Compact Single-Row Header (< 768px) */}
+          {/* Mobile Compact Single-Row Header (< 768px, disembunyikan di Beranda karena pakai Curved App Header) */}
           <header
-            className={`sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl md:hidden ${
+            className={`sticky top-0 z-30 items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl md:hidden ${
+              view === "beranda" ? "hidden" : "flex"
+            } ${
               isDark
                 ? "border-slate-800/90 bg-slate-950/90 text-white"
                 : "border-slate-200/80 bg-white/92 text-slate-900"
@@ -667,6 +670,9 @@ export function TeacherPortal({
                 error={berandaError}
                 plan={effectivePlan}
                 isDark={isDark}
+                fotoUrl={teacherFotoUrl}
+                schoolDisplay={effectiveSchool}
+                onOpenDrawer={() => setMenuOpen(true)}
                 onReload={() => void loadBeranda()}
                 onOpenClass={(kelasId) => openClassroom(kelasId, "materi")}
                 onOpenGrading={(kelasId) => openClassroom(kelasId, "tugas")}
@@ -785,55 +791,67 @@ export function TeacherPortal({
         </div>
       </div>
 
-      {/* Navigasi Bawah Mobile (< 768px, disembunyikan saat drawer terbuka) */}
+      {/* Navigasi Bawah Mobile — Curved White App Bar with Center Floating Action Button */}
       <nav
         aria-label="Navigasi bawah guru"
-        className={`${menuOpen ? "hidden" : ""} ${
-          isDark
-            ? "fixed inset-x-3 bottom-2.5 z-40 mx-auto grid max-w-md grid-cols-5 gap-1 rounded-2xl border border-slate-700/70 bg-slate-900/95 p-1.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-2xl md:hidden"
-            : "fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200/90 bg-white/95 px-2 pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.08)] backdrop-blur-xl md:hidden"
-        }`}
-        style={isDark ? undefined : { paddingBottom: "max(0.55rem, env(safe-area-inset-bottom))" }}
+        className={`${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t border-slate-200/90 bg-white/98 px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl md:hidden`}
+        style={{ paddingBottom: "max(0.6rem, env(safe-area-inset-bottom))" }}
       >
-        {([
-          { label: "Beranda", icon: Home, active: !menuOpen && view === "beranda", onClick: () => selectView("beranda") },
-          { label: "Kelas", icon: BookOpen, active: !menuOpen && view === "materi-tugas", onClick: () => selectView("materi-tugas") },
-          { label: "Presensi", icon: UserCheck, active: !menuOpen && view === "presensi", onClick: () => selectView("presensi") },
-          { label: "CBT", icon: MonitorCheck, active: !menuOpen && view === "cbt", onClick: () => selectView("cbt", "reguler", "Ujian Online (CBT)") },
-          { label: "Menu", icon: LayoutGrid, active: menuOpen || (view !== "beranda" && view !== "materi-tugas" && view !== "presensi" && view !== "cbt"), onClick: () => setMenuOpen(true) },
-        ] as const).map(({ label, icon: Icon, active, onClick }) =>
-          isDark ? (
+        <div className="mx-auto grid max-w-md grid-cols-5 items-end gap-1">
+          {([
+            { label: "Beranda", icon: Home, active: !menuOpen && view === "beranda", onClick: () => selectView("beranda") },
+            { label: "Kelas", icon: BookOpen, active: !menuOpen && view === "materi-tugas", onClick: () => selectView("materi-tugas") },
+          ] as const).map(({ label, icon: Icon, active, onClick }) => (
             <button
               key={label}
               type="button"
+              aria-label={label}
               aria-current={active ? "page" : undefined}
               onClick={onClick}
-              className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 text-[10px] transition ${
-                active
-                  ? "bg-gradient-to-r from-amber-400 to-amber-500 font-extrabold text-slate-950 shadow-[0_0_18px_rgba(245,158,11,0.35)]"
-                  : "font-medium text-slate-400 hover:text-white"
+              className={`flex flex-col items-center justify-center gap-1 py-1.5 transition active:scale-95 ${
+                active ? "text-[#0f172a]" : "text-slate-400 hover:text-slate-700"
               }`}
             >
-              <Icon size={17} aria-hidden="true" />
-              <span className="truncate">{label}</span>
+              <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+              <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#0f172a]" : "bg-transparent"}`} />
             </button>
-          ) : (
+          ))}
+
+          {/* Elevated Center Blue FAB (Presensi) */}
+          <div className="flex flex-col items-center">
+            <button
+              type="button"
+              aria-label="Presensi Siswa"
+              aria-current={!menuOpen && view === "presensi" ? "page" : undefined}
+              onClick={() => selectView("presensi")}
+              className={`-mt-8 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#4f9cff] to-[#2563eb] text-white shadow-[0_10px_24px_rgba(37,99,235,0.45)] ring-4 ring-[#f4f7fc] transition active:scale-95 ${
+                !menuOpen && view === "presensi" ? "scale-105 ring-blue-200" : ""
+              }`}
+            >
+              <UserCheck size={24} strokeWidth={2.3} aria-hidden="true" />
+            </button>
+            <span className="mt-0.5 text-[10px] font-extrabold text-blue-700">Presensi</span>
+          </div>
+
+          {([
+            { label: "CBT", icon: MonitorCheck, active: !menuOpen && view === "cbt", onClick: () => selectView("cbt", "reguler", "Ujian Online (CBT)") },
+            { label: "Menu", icon: LayoutGrid, active: menuOpen || (view !== "beranda" && view !== "materi-tugas" && view !== "presensi" && view !== "cbt"), onClick: () => setMenuOpen(true) },
+          ] as const).map(({ label, icon: Icon, active, onClick }) => (
             <button
               key={label}
               type="button"
+              aria-label={label}
               aria-current={active ? "page" : undefined}
               onClick={onClick}
-              className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1 text-[10px] ${
-                active ? `font-semibold ${palette.mobileAccentText}` : "font-medium text-slate-600"
+              className={`flex flex-col items-center justify-center gap-1 py-1.5 transition active:scale-95 ${
+                active ? "text-[#0f172a]" : "text-slate-400 hover:text-slate-700"
               }`}
             >
-              <span className={`rounded-xl p-1.5 ${active ? palette.mobileAccentBg : ""}`}>
-                <Icon size={19} aria-hidden="true" />
-              </span>
-              {label}
+              <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+              <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#0f172a]" : "bg-transparent"}`} />
             </button>
-          ),
-        )}
+          ))}
+        </div>
       </nav>
 
       {/* Dialog Paket Terkunci */}
@@ -888,6 +906,9 @@ function TeacherBerandaSection({
   error,
   plan,
   isDark,
+  fotoUrl,
+  schoolDisplay,
+  onOpenDrawer,
   onReload,
   onOpenClass,
   onOpenGrading,
@@ -898,6 +919,9 @@ function TeacherBerandaSection({
   error: string;
   plan: PlanSlug;
   isDark: boolean;
+  fotoUrl: string | null;
+  schoolDisplay: string;
+  onOpenDrawer: () => void;
   onReload: () => void;
   onOpenClass: (kelasId: string) => void;
   onOpenGrading: (kelasId: string) => void;
@@ -978,108 +1002,23 @@ function TeacherBerandaSection({
 
   return (
     <div className="space-y-6">
-      {/* Mobile-Banking Style Hero Card & Quick Actions (< 768px) */}
-      <div className="space-y-4 md:hidden">
-        <section
-          className={`relative overflow-hidden rounded-[26px] p-5 text-white shadow-[0_16px_38px_rgba(13,148,136,0.28)] ${
-            isDark
-              ? "bg-gradient-to-br from-teal-700 via-emerald-700 to-sky-700"
-              : "bg-gradient-to-br from-[#0f766e] via-[#0d9488] to-[#0284c7]"
-          }`}
-        >
-          <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/15 blur-2xl" />
-          <div aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-10 h-32 w-32 rounded-full bg-emerald-300/20 blur-2xl" />
-          <div className="relative z-10">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="truncate text-[10px] font-extrabold uppercase tracking-[0.16em] text-teal-100/90">
-                  {data?.isWaliKelas ? "WALI KELAS & TUTOR" : "PORTAL GURU / TUTOR"}
-                </p>
-                <h2 className="mt-0.5 truncate text-lg font-black tracking-tight text-white">
-                  {data?.profil.nama ?? "Guru"}
-                </h2>
-              </div>
-              <span className="shrink-0 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-extrabold text-white ring-1 ring-white/30">
-                {stats?.totalKelas ?? 0} Rombel
-              </span>
-            </div>
-
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => onNavigate("materi-tugas")}
-                className="rounded-2xl bg-white/14 p-2.5 text-left backdrop-blur-sm ring-1 ring-white/20 transition active:scale-95"
-              >
-                <p className="text-[10px] font-semibold text-teal-100">Warga Belajar</p>
-                <p className="mt-0.5 text-base font-black tabular-nums text-white">{stats?.totalSiswa ?? 0}</p>
-                <p className="truncate text-[9px] text-teal-100/85">{stats?.totalMateri ?? 0} materi</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate("materi-tugas")}
-                className="rounded-2xl bg-white/14 p-2.5 text-left backdrop-blur-sm ring-1 ring-white/20 transition active:scale-95"
-              >
-                <p className="text-[10px] font-semibold text-teal-100">Koreksi</p>
-                <p className="mt-0.5 text-base font-black tabular-nums text-white">{stats?.tugasPerluDikoreksi ?? 0}</p>
-                <p className="truncate text-[9px] text-teal-100/85">{stats?.totalTugas ?? 0} tugas</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate("cbt", "reguler", "Ujian Online (CBT)")}
-                className="rounded-2xl bg-amber-400/95 p-2.5 text-left text-slate-950 shadow-sm transition active:scale-95"
-              >
-                <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-900/75">Ujian CBT</p>
-                <p className="mt-0.5 text-base font-black tabular-nums">{stats?.totalUjianCbt ?? 0}</p>
-                <p className="truncate text-[9px] font-bold text-slate-900/80">Kelola ujian</p>
-              </button>
-            </div>
-
-            <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-[11px]">
-              <span className="truncate font-semibold text-teal-50">
-                {data?.profil.mapelUtama ? `Mapel: ${data.profil.mapelUtama}` : `${stats?.totalMapel ?? 0} mata pelajaran`}
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate("presensi")}
-                className="shrink-0 rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-teal-800 shadow-xs transition active:scale-95"
-              >
-                Isi Presensi
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Grid Menu Cepat Guru (3x2) */}
-        <section aria-label="Menu cepat guru">
-          <div className="mb-2 flex items-center justify-between px-0.5">
-            <h3 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? "text-slate-300" : "text-slate-500"}`}>
-              Menu Mengajar
-            </h3>
-            <span className={`text-[11px] font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Akses cepat tutor
-            </span>
-          </div>
-          <div className="grid grid-cols-3 gap-2.5">
-            {mobileQuickActions.map(({ label, icon: Icon, iconBg, iconColor, onClick }) => (
-              <button
-                key={label}
-                type="button"
-                onClick={onClick}
-                className={`flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition active:scale-95 ${
-                  isDark
-                    ? "border-slate-800 bg-slate-900/85 text-slate-200"
-                    : "border-slate-200/80 bg-white/95 text-slate-800 shadow-[0_4px_14px_rgba(15,23,42,0.04)]"
-                }`}
-              >
-                <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${iconBg} ${iconColor}`}>
-                  <Icon size={20} aria-hidden="true" />
-                </span>
-                <span className="text-[11px] font-bold leading-tight">{label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
+      {/* Modern Mobile App Home UI (< 768px) */}
+      <TeacherMobileAppHome
+        nama={data?.profil.nama ?? "Guru"}
+        fotoUrl={fotoUrl}
+        schoolDisplay={schoolDisplay}
+        isWaliKelas={Boolean(data?.isWaliKelas)}
+        mapelUtama={data?.profil.mapelUtama ?? null}
+        totalKelas={stats?.totalKelas ?? 0}
+        totalSiswa={stats?.totalSiswa ?? 0}
+        totalMateri={stats?.totalMateri ?? 0}
+        totalTugas={stats?.totalTugas ?? 0}
+        tugasPerluDikoreksi={stats?.tugasPerluDikoreksi ?? 0}
+        totalUjianCbt={stats?.totalUjianCbt ?? 0}
+        kelasList={(data?.kelasDiampu ?? []).map((k) => ({ id: k.id, nama: k.nama, totalSiswa: k.jumlahSiswa }))}
+        onNavigate={onNavigate}
+        onOpenDrawer={onOpenDrawer}
+      />
 
       {/* Desktop Hero & KPI Cards (>= 768px, tidak diubah) */}
       <div className="hidden md:block">

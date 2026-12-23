@@ -11,6 +11,7 @@ import {
   Clock,
   FileText,
   GraduationCap,
+  Home,
   KeyRound,
   Lock,
   LogOut,
@@ -40,6 +41,7 @@ import { PWAInstallButton } from "./PWAInstallButton";
 import { SIDEBAR_THEMES } from "./SchoolAccess";
 import { buildRaportCompetencyNarrative, type RaportScoreSource } from "../utils/raportNarrative";
 import { StudentVervalForm } from "./StudentVervalForm";
+import { StudentMobileAppHome } from "./StudentMobileAppHome";
 import { useTenantTheme } from "./TenantThemeProvider";
 import { describeFetchError, fetchWithTimeout, isCallerAborted, readApiErrorMessage } from "./fetchWithTimeout";
 import {
@@ -659,9 +661,11 @@ export function StudentPortal({
 
         {/* Konten Utama */}
         <div className="min-w-0 flex-1 transition-all duration-300">
-          {/* Mobile Compact Single-Row Header (< 768px) */}
+          {/* Mobile Compact Single-Row Header (< 768px, disembunyikan di Beranda karena pakai Curved App Header) */}
           <header
-            className={`sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl print:hidden md:hidden ${
+            className={`sticky top-0 z-30 items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl print:hidden md:hidden ${
+              activeTab === "kbm" ? "hidden" : "flex"
+            } ${
               isDark
                 ? "border-slate-800/90 bg-slate-950/90 text-white"
                 : "border-slate-200/80 bg-white/92 text-slate-900"
@@ -813,128 +817,27 @@ export function StudentPortal({
           return (
             <div className="space-y-4 print:hidden md:hidden">
               {activeTab === "kbm" ? (
-                <>
-                  {/* High-Contrast Mobile-Banking Hero Card */}
-                  <section
-                    className={`relative overflow-hidden rounded-[26px] p-5 text-white shadow-[0_16px_38px_rgba(2,132,199,0.28)] ${
-                      isDark
-                        ? "bg-gradient-to-br from-indigo-700 via-sky-700 to-cyan-600"
-                        : "bg-gradient-to-br from-[#0b5ed7] via-[#0284c7] to-[#06b6d4]"
-                    }`}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-white/15 blur-2xl"
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -bottom-14 -left-10 h-36 w-36 rounded-full bg-cyan-300/20 blur-2xl"
-                    />
-
-                    <div className="relative z-10">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-[10px] font-extrabold uppercase tracking-[0.16em] text-sky-100/90">
-                            {schoolDisplay}
-                          </p>
-                          <h2 className="mt-0.5 truncate text-lg font-black tracking-tight text-white">
-                            {nama}
-                          </h2>
-                        </div>
-                        <span
-                          role="status"
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-extrabold text-white ring-1 ring-white/30 backdrop-blur-sm"
-                        >
-                          <CheckCircle2 size={13} className="text-emerald-200" aria-hidden="true" />
-                          {attendanceShort}
-                        </span>
-                      </div>
-
-                      {/* 3 Ringkasan Status Utama */}
-                      <div className="mt-4 grid grid-cols-3 gap-2">
-                        <div className="rounded-2xl bg-white/14 p-2.5 backdrop-blur-sm ring-1 ring-white/20">
-                          <p className="text-[10px] font-semibold text-sky-100">Presensi</p>
-                          <p className="mt-0.5 truncate text-xs font-black text-white">{attendanceShort}</p>
-                          <p className="truncate text-[9px] text-sky-100/85">{attendanceSource}</p>
-                        </div>
-                        <div className="rounded-2xl bg-white/14 p-2.5 backdrop-blur-sm ring-1 ring-white/20">
-                          <p className="text-[10px] font-semibold text-sky-100">Program</p>
-                          <p className="mt-0.5 truncate text-xs font-black text-white">{compactClass}</p>
-                          <p className="truncate text-[9px] text-sky-100/85">
-                            {resolvedKelasNama ? "Rombel Aktif" : "Belum Ditempatkan"}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => selectTab("cbt")}
-                          className="rounded-2xl bg-amber-400/95 p-2.5 text-left text-slate-950 shadow-sm transition active:scale-95"
-                        >
-                          <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-900/75">Ujian CBT</p>
-                          <p className="mt-0.5 truncate text-xs font-black">Buka Ujian</p>
-                          <p className="truncate text-[9px] font-bold text-slate-900/80">Ketuk untuk masuk</p>
-                        </button>
-                      </div>
-
-                      {/* Footer Bar Kartu: NISN / Aksi Lengkapi Profil */}
-                      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-[11px]">
-                        <span className="font-mono font-bold tracking-wide text-sky-50 tabular-nums">
-                          {nisn ? `NISN · ${nisn}` : "Warga Belajar Aktif"}
-                        </span>
-                        {!resolvedKelasNama ? (
-                          <button
-                            type="button"
-                            onClick={() => selectTab("profil")}
-                            className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-extrabold text-sky-800 shadow-xs"
-                          >
-                            Lengkapi Dapodik
-                          </button>
-                        ) : (
-                          <span className="text-[10px] font-bold text-sky-100/90">
-                            {sandboxRole ? "Mode Sandbox" : "Status Aktif"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* Grid Menu Cepat (Quick Actions 3x2) */}
-                  <section aria-label="Menu cepat warga belajar">
-                    <div className="mb-2 flex items-center justify-between px-0.5">
-                      <h3 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? "text-slate-300" : "text-slate-500"}`}>
-                        Menu Cepat
-                      </h3>
-                      <span className={`text-[11px] font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                        Pilih layanan belajar
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2.5">
-                      {MOBILE_QUICK_ACTIONS.map(({ id, label, icon: Icon, iconBg, iconColor }) => {
-                        const isActive = activeTab === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => selectTab(id)}
-                            className={`flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition active:scale-95 ${
-                              isActive
-                                ? isDark
-                                  ? "border-sky-400/60 bg-slate-800/95 text-white ring-2 ring-sky-400/30"
-                                  : "border-sky-300 bg-white text-sky-900 shadow-sm ring-2 ring-sky-200/80"
-                                : isDark
-                                  ? "border-slate-800 bg-slate-900/85 text-slate-200"
-                                  : "border-slate-200/80 bg-white/95 text-slate-800 shadow-[0_4px_14px_rgba(15,23,42,0.04)]"
-                            }`}
-                          >
-                            <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${iconBg} ${iconColor}`}>
-                              <Icon size={20} aria-hidden="true" />
-                            </span>
-                            <span className="text-[11px] font-bold leading-tight">{label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                </>
+                <StudentMobileAppHome
+                  nama={nama}
+                  userInitials={userInitials}
+                  fotoUrl={studentFotoUrl}
+                  schoolDisplay={schoolDisplay}
+                  compactClass={compactClass}
+                  resolvedKelasNama={resolvedKelasNama}
+                  nisn={nisn}
+                  attendanceShort={attendanceShort}
+                  attendanceSource={attendanceSource}
+                  activeTab={activeTab}
+                  sandboxRole={sandboxRole}
+                  onSelectTab={selectTab}
+                  onOpenDrawer={() => setMenuOpen(true)}
+                  onContinueLearning={() => {
+                    selectTab("kbm");
+                    window.setTimeout(() => {
+                      document.getElementById("student-classroom-content")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }, 80);
+                  }}
+                />
               ) : (
                 /* Strip Ringkas saat di sub-halaman mobile (CBT, Jadwal, Diskusi, Nilai, Profil) */
                 <div
@@ -1101,7 +1004,7 @@ export function StudentPortal({
         {/* Active Tab Content */}
         <div>
           {activeTab === "kbm" && (
-            <div className="space-y-4">
+            <div id="student-classroom-content" className="space-y-4 scroll-mt-4">
               <Classroom role="SISWA" sandboxRole={sandboxRole} />
             </div>
           )}
@@ -1172,39 +1075,73 @@ export function StudentPortal({
       </div>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (5 main items, hidden when drawer is open) */}
+      {/* Mobile Bottom Navigation Bar — Curved White App Bar with Center Floating Action Button */}
       <nav
         aria-label="Navigasi bawah siswa"
-        className={`print:hidden md:hidden ${menuOpen ? "hidden" : ""} ${
-          isDark
-            ? "fixed inset-x-3 bottom-2.5 z-40 grid grid-cols-5 gap-1 rounded-2xl border border-slate-700/70 bg-slate-900/95 p-1.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-2xl"
-            : "fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 border-t border-slate-200/90 bg-white/95 px-2 pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.08)] backdrop-blur-xl"
-        }`}
-        style={isDark ? undefined : { paddingBottom: "max(0.55rem, env(safe-area-inset-bottom))" }}
+        className={`print:hidden md:hidden ${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t border-slate-200/90 bg-white/98 px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl`}
+        style={{ paddingBottom: "max(0.6rem, env(safe-area-inset-bottom))" }}
       >
-        {MOBILE_BOTTOM_TABS.map(({ id, shortLabel, icon: Icon }) => {
-          const active = activeTab === id;
-          return (
+        <div className="mx-auto grid max-w-md grid-cols-5 items-end gap-1">
+          {([
+            { id: "kbm" as const, label: "Beranda", icon: Home },
+            { id: "jadwal" as const, label: "Jadwal", icon: CalendarDays },
+          ]).map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                aria-current={active ? "page" : undefined}
+                onClick={() => selectTab(id)}
+                className={`flex flex-col items-center justify-center gap-1 py-1.5 transition active:scale-95 ${
+                  active ? "text-[#0f172a]" : "text-slate-400 hover:text-slate-700"
+                }`}
+              >
+                <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+                <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#0f172a]" : "bg-transparent"}`} />
+              </button>
+            );
+          })}
+
+          {/* Elevated Center Blue FAB (Ujian CBT) */}
+          <div className="flex flex-col items-center">
             <button
-              key={id}
               type="button"
-              aria-current={active ? "page" : undefined}
-              onClick={() => selectTab(id)}
-              className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] transition ${
-                active
-                  ? isDark
-                    ? "bg-sky-500/20 font-extrabold text-sky-300"
-                    : "bg-sky-50 font-extrabold text-sky-700"
-                  : isDark
-                    ? "font-medium text-slate-400 hover:text-white"
-                    : "font-medium text-slate-500"
+              aria-label="Buka Ujian CBT"
+              aria-current={activeTab === "cbt" ? "page" : undefined}
+              onClick={() => selectTab("cbt")}
+              className={`-mt-8 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#4f9cff] to-[#2563eb] text-white shadow-[0_10px_24px_rgba(37,99,235,0.45)] ring-4 ring-[#f4f7fc] transition active:scale-95 ${
+                activeTab === "cbt" ? "scale-105 ring-blue-200" : ""
               }`}
             >
-              <Icon size={19} aria-hidden="true" />
-              <span className="truncate">{shortLabel}</span>
+              <ClipboardCheck size={24} strokeWidth={2.3} aria-hidden="true" />
             </button>
-          );
-        })}
+            <span className="mt-0.5 text-[10px] font-extrabold text-blue-700">CBT</span>
+          </div>
+
+          {([
+            { id: "nilai" as const, label: "Nilai", icon: Award },
+            { id: "profil" as const, label: "Profil", icon: UserRound },
+          ]).map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                aria-current={active ? "page" : undefined}
+                onClick={() => selectTab(id)}
+                className={`flex flex-col items-center justify-center gap-1 py-1.5 transition active:scale-95 ${
+                  active ? "text-[#0f172a]" : "text-slate-400 hover:text-slate-700"
+                }`}
+              >
+                <Icon size={22} strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+                <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#0f172a]" : "bg-transparent"}`} />
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Modal Popup Pengumuman Resmi Sekolah saat Siswa Login */}

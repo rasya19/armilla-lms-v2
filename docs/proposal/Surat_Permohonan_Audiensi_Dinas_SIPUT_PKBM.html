@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Surat Permohonan Audiensi &amp; Penawaran Portal Verval Dinas — PT Rasyatech Digital Zenith</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 18mm 16mm 18mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Times New Roman", Times, Georgia, serif;
+      color: #0f172a;
+      font-size: 11pt;
+      line-height: 1.5;
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+    }
+    .no-print-bar {
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #eff6ff;
+      border-bottom: 1px solid #bfdbfe;
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: #1e3a8a;
+    }
+    .no-print-bar button {
+      background: #1d4ed8;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sheet {
+      max-width: 210mm;
+      margin: 0 auto;
+      padding: 14mm 18mm 16mm 18mm;
+    }
+    @media print {
+      .no-print-bar { display: none !important; }
+      .sheet { max-width: none; padding: 0; }
+      [contenteditable="true"] { background: transparent !important; outline: none !important; }
+    }
+    [contenteditable="true"] {
+      border-bottom: 1px dashed #93c5fd;
+      padding: 0 2px;
+    }
+    [contenteditable="true"]:focus {
+      background: #fef9c3;
+      outline: none;
+    }
+    .kop {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border-bottom: 3px double #0f172a;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .kop-badge {
+      width: 58px;
+      height: 58px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+      color: #ffffff;
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-weight: 900;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 2px solid #f59e0b;
+    }
+    .kop-text {
+      flex: 1;
+      text-align: center;
+    }
+    .kop-text .company {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 15pt;
+      font-weight: 900;
+      letter-spacing: 0.6px;
+      color: #1e3a8a;
+      margin: 0;
+    }
+    .kop-text .tagline {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 8.5pt;
+      font-weight: 700;
+      color: #475569;
+      margin: 2px 0 4px 0;
+      letter-spacing: 0.4px;
+    }
+    .kop-text .addr {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 8pt;
+      color: #334155;
+      line-height: 1.35;
+      margin: 0;
+    }
+    .kop-text .legal {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      color: #1d4ed8;
+      margin: 3px 0 0 0;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 14px;
+      font-size: 10.5pt;
+    }
+    .meta-table {
+      border-collapse: collapse;
+    }
+    .meta-table td {
+      padding: 1.5px 4px 1.5px 0;
+      vertical-align: top;
+    }
+    .meta-table td.lbl { width: 78px; }
+    .meta-table td.sep { width: 10px; }
+    .date-place {
+      text-align: right;
+      white-space: nowrap;
+    }
+    .recipient {
+      margin-bottom: 14px;
+      font-size: 10.5pt;
+    }
+    .body p {
+      margin: 0 0 9px 0;
+      text-align: justify;
+    }
+    .body ol {
+      margin: 4px 0 10px 0;
+      padding-left: 22px;
+    }
+    .body li {
+      margin-bottom: 4px;
+      text-align: justify;
+    }
+    .highlight-box {
+      border: 1px solid #bfdbfe;
+      background: #f8fafc;
+      border-left: 4px solid #1d4ed8;
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin: 8px 0 10px 0;
+      font-size: 10pt;
+    }
+    .sign-wrap {
+      margin-top: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+    .contact-note {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 8.5pt;
+      color: #334155;
+      line-height: 1.5;
+      max-width: 58%;
+    }
+    .signature {
+      text-align: left;
+      width: 225px;
+      font-size: 10.5pt;
+    }
+    .signature .space {
+      height: 54px;
+    }
+    .signature .name {
+      font-weight: 700;
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print-bar">
+    <span>Tip: Klik teks bergaris putus-putus (Nomor, Tanggal, atau Kabupaten tujuan) untuk mengedit langsung sebelum cetak PDF.</span>
+    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
+  </div>
+
+  <div class="sheet">
+    <!-- KOP SURAT RESMI -->
+    <header class="kop">
+      <div class="kop-badge">RDZ</div>
+      <div class="kop-text">
+        <p class="company">PT RASYATECH DIGITAL ZENITH</p>
+        <p class="tagline">PENYELENGGARA PLATFORM DIGITAL PENDIDIKAN KESETARAAN — SIPUT PKBM</p>
+        <p class="addr">
+          Perumahan Grand Lebakwangi Lestari Blok E14, Dusun Manis, Desa Mekarwangi, Kec. Lebakwangi, Kab. Kuningan, Jawa Barat 45574<br/>
+          WhatsApp: 087713737477 · Email: adminrasyatech@gmail.com · Portal: https://pkbm.siput.id
+        </p>
+        <p class="legal">
+          SK Menteri Hukum RI: AHU-A099318.AH.01.30.Tahun 2026 · NIB: 2506260056654 (KBLI 62199) · TDPSE Komdigi: 028744.01/DJAI.PSE/07/2026
+        </p>
+      </div>
+    </header>
+
+    <!-- NOMOR & TANGGAL -->
+    <div class="meta-row">
+      <table class="meta-table">
+        <tr>
+          <td class="lbl">Nomor</td>
+          <td class="sep">:</td>
+          <td><span contenteditable="true">001/RDZ-SIPUT/XII/2026</span></td>
+        </tr>
+        <tr>
+          <td class="lbl">Lampiran</td>
+          <td class="sep">:</td>
+          <td>1 (Satu) Bundel Proposal &amp; Legalitas Perusahaan</td>
+        </tr>
+        <tr>
+          <td class="lbl">Perihal</td>
+          <td class="sep">:</td>
+          <td><strong>Permohonan Audiensi &amp; Penawaran Sistem Portal Verval Warga Belajar PKBM</strong></td>
+        </tr>
+      </table>
+      <div class="date-place">
+        Kuningan, <span contenteditable="true">23 Desember 2026</span>
+      </div>
+    </div>
+
+    <!-- TUJUAN SURAT -->
+    <div class="recipient">
+      Kepada Yth.<br/>
+      <strong>Kepala Dinas Pendidikan dan Kebudayaan <span contenteditable="true">Kabupaten Kuningan</span></strong><br/>
+      u.p. Kepala Bidang PAUD dan Pendidikan Masyarakat (Dikmas)<br/>
+      di Tempat
+    </div>
+
+    <!-- ISI SURAT -->
+    <div class="body">
+      <p>Dengan hormat,</p>
+
+      <p>
+        Dalam rangka mendukung tertib administrasi pendidikan kesetaraan (Paket A, Paket B, dan Paket C) serta meningkatkan akurasi verifikasi dan validasi (Verval) data warga belajar PKBM calon penerima <strong>Bantuan Operasional Satuan Pendidikan (BOSP)</strong>, kami dari <strong>PT Rasyatech Digital Zenith</strong> (badan hukum resmi terdaftar pada Kemenkum RI dan Penyelenggara Sistem Elektronik terdaftar pada Kementerian Komunikasi dan Digital RI untuk platform <strong>siput.id</strong>) bermaksud mengajukan permohonan audiensi sekaligus menawarkan program <strong><em>Pilot Project</em> Portal Verval Wilayah Dinas Pendidikan — SIPUT PKBM</strong>.
+      </p>
+
+      <p>
+        Portal Verval Wilayah ini kami rancang khusus untuk membantu jajaran Bidang PAUD &amp; Dikmas dengan fitur utama sebagai berikut:
+      </p>
+
+      <ol>
+        <li><strong>Pemantauan Real-Time per Kabupaten &amp; Pembagian PIC Dapil Terisolasi:</strong> Kepala Bidang dapat memantau seluruh PKBM se-kabupaten secara menyeluruh, sekaligus membagi wilayah tugas <strong>PIC Dapil per Kecamatan</strong> (berbasis data wilayah resmi Kemendagri) secara terisolasi.</li>
+        <li><strong>Verifikasi 4 Berkas Wajib &amp; <em>Cut-Off</em> Dapodik BOSP:</strong> Inspeksi daring dokumen KK, Akta/KTP, Ijazah Terakhir, dan Surat Pindah beserta penandaan otomatis pemenuhan <em>cut-off</em> tanggal masuk 31 Agustus untuk mencegah selisih data tanpa berkas.</li>
+        <li><strong>Cakupan 100% PKBM (Jalur LMS &amp; Upload Manual Non-LMS):</strong> Terhubung otomatis dengan PKBM pengguna LMS SIPUT sekaligus menyediakan jalur impor Excel/manual untuk PKBM non-LMS, serta murni fokus pada kelayakan administratif tanpa mencampuri KBM harian.</li>
+        <li><strong>Penerbitan Berita Acara Verval Resmi (PDF):</strong> Rekapitulasi hasil verval per PKBM maupun tingkat Kabupaten/Kota siap cetak menjadi Berita Acara resmi lengkap dengan arsip digitalnya.</li>
+      </ol>
+
+      <div class="highlight-box">
+        <strong>Skema Uji Coba &amp; Implementasi Lanjutan:</strong> Untuk memudahkan proses evaluasi awal, kami menyediakan sesi <strong>Demo Langsung (20–30 menit)</strong> serta <strong>uji coba terbatas (<em>Pilot Project</em>) selama 14 hari tanpa biaya awal</strong>. Apabila dinilai sesuai dengan kebutuhan wilayah, implementasi penuh dapat dilanjutkan melalui skema berlangganan satuan pendidikan (PKBM) maupun Perjanjian Kerja Sama (PKS) resmi Dinas Pendidikan sesuai ketentuan yang berlaku.
+      </div>
+
+      <p>
+        Sebagai bahan pertimbangan Bapak/Ibu, bersama surat ini kami lampirkan 1 (satu) bundel Proposal Penawaran serta salinan dokumen legalitas perusahaan (SK Menteri Hukum RI, NIB, Sertifikat Standar, dan Tanda Daftar PSE Komdigi). Besar harapan kami Bapak/Ibu berkenan memberikan waktu untuk audiensi dan demonstrasi sistem secara langsung.
+      </p>
+
+      <p>
+        Demikian surat permohonan ini kami sampaikan. Atas perhatian, dukungan, dan kerja sama Bapak/Ibu, kami ucapkan terima kasih.
+      </p>
+    </div>
+
+    <!-- TANDA TANGAN & KONTAK -->
+    <div class="sign-wrap">
+      <div class="contact-note">
+        <strong>Konfirmasi Jadwal Audiensi &amp; Pendaftaran Akun Dinas:</strong><br/>
+        • WhatsApp / Telp : <strong>087713737477</strong> (Ismanto S. Juliansyah, SE)<br/>
+        • Email Resmi     : <strong>adminrasyatech@gmail.com</strong><br/>
+        • Pengajuan Dinas : <strong>https://pkbm.siput.id/dinas/registrasi</strong><br/>
+        • Login Dinas     : <strong>https://pkbm.siput.id/dinas/login</strong>
+      </div>
+      <div class="signature">
+        Hormat kami,<br/>
+        <strong>PT Rasyatech Digital Zenith</strong>
+        <div class="space"></div>
+        <div class="name">Ismanto S. Juliansyah, SE</div>
+        <div>Pendiri / Penanggung Jawab</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

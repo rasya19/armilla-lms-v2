@@ -1244,10 +1244,10 @@ function SchoolPortal({ slug }: { slug: string }) {
   );
 
   return (
-    <div data-tenant-theme={school.themeKey} className="landing-page min-h-screen antialiased">
+    <div data-tenant-theme={school.themeKey} className="landing-page min-h-screen overflow-x-clip antialiased">
       {/* Sticky Glassmorphism Navbar matching LandingPage.tsx */}
       <header className="landing-header sticky top-0 z-40">
-        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-5 px-5 sm:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2.5 px-3.5 sm:h-20 sm:gap-5 sm:px-8">
           <a
             href="#beranda"
             className="flex min-w-0 items-center gap-3"
@@ -1349,9 +1349,9 @@ function SchoolPortal({ slug }: { slug: string }) {
             style={{ backgroundColor: hexToRgba(accent, palette.isDark ? 0.16 : 0.14) }}
           />
 
-          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-8 px-4 pb-12 pt-6 sm:gap-12 sm:px-8 md:pb-20 md:pt-16 lg:grid-cols-[1.08fr_.92fr] lg:gap-16">
+          <div className="relative z-10 mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-8 px-4 pb-12 pt-6 sm:gap-12 sm:px-8 md:pb-20 md:pt-16 lg:grid-cols-[1.08fr_.92fr] lg:gap-16">
             {/* Left Hero Glass Panel */}
-            <div className="glass-panel min-w-0 overflow-hidden rounded-3xl p-5 shadow-xl sm:p-10">
+            <div className="glass-panel w-full max-w-full min-w-0 overflow-hidden rounded-3xl p-5 shadow-xl sm:p-10">
               {/* Official Status Badge */}
               <div
                 className={`inline-flex max-w-full items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-[11px] font-bold leading-snug tracking-wide shadow-sm sm:rounded-full sm:px-3.5 ${palette.heading}`}
@@ -1494,9 +1494,9 @@ function SchoolPortal({ slug }: { slug: string }) {
             </div>
 
             {/* Right Glassmorphism Institutional Profile Card matching LandingPage.tsx hero showcase */}
-            <div className="relative mx-auto w-full max-w-[520px]">
+            <div className="relative mx-auto w-full max-w-[520px] min-w-0">
               <div
-                className={`pointer-events-none absolute -inset-4 rounded-[2rem] border ${palette.ringBorder}`}
+                className={`pointer-events-none absolute -inset-4 hidden rounded-[2rem] border sm:block ${palette.ringBorder}`}
                 aria-hidden="true"
               />
               <div className="glass-panel relative overflow-hidden rounded-[1.75rem] p-5 shadow-xl sm:p-7">

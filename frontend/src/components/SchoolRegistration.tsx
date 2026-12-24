@@ -288,7 +288,7 @@ export function SchoolRegistration() {
               <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/50 p-3.5">
                 <label className="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
                   <Tag size={14} className="text-indigo-700" aria-hidden="true" />
-                  Kode Promo / Kode Mitra (Opsional)
+                  Kode Promo (Opsional)
                 </label>
                 <div className="mt-2 flex flex-wrap gap-2 sm:flex-nowrap">
                   <input
@@ -297,7 +297,7 @@ export function SchoolRegistration() {
                     disabled={busy || promoBusy}
                     maxLength={40}
                     autoCapitalize="characters"
-                    placeholder="Contoh: KUNINGAN10"
+                    placeholder="Masukkan kode promo jika ada"
                     onChange={(e) => {
                       const next = e.target.value.toUpperCase().replace(/\s+/g, "");
                       setPromoInput(next);

@@ -209,7 +209,7 @@ export function MasterSchoolRegistrations() {
       <div className="mt-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-indigo-950">Kode Promo &amp; Afiliasi Pendaftaran</h3>
+            <h3 className="text-sm font-bold text-indigo-950">Kelola Kode Promo Pendaftaran</h3>
             <p className="text-xs text-slate-600">Berlaku di halaman /daftar untuk semua paket berbayar (Basic, Reguler, Pro), tidak muncul di Coba Gratis.</p>
           </div>
         </div>
@@ -217,21 +217,21 @@ export function MasterSchoolRegistrations() {
         <form onSubmit={handleCreatePromo} className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           <input
             required
-            placeholder="Kode (mis. KUNINGAN10 / FKPKBM-LPG)"
+            placeholder="Kode promo rahasia"
             value={newPromo.code}
             onChange={(e) => setNewPromo((p) => ({ ...p, code: e.target.value.toUpperCase().replace(/\s+/g, "") }))}
             className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold uppercase"
           />
           <select
-            value={newPromo.type}
-            onChange={(e) => setNewPromo((p) => ({ ...p, type: e.target.value as "DISCOUNT_MONTHS" | "AFFILIATE" }))}
+            value={newPromo.discountMonths}
+            onChange={(e) => setNewPromo((p) => ({ ...p, type: "DISCOUNT_MONTHS", discountMonths: e.target.value }))}
             className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
           >
-            <option value="DISCOUNT_MONTHS">Diskon 1 Bulan (Bayar 10 Bln, Aktif 12 Bln)</option>
-            <option value="AFFILIATE">Kode Afiliasi Mitra (Bayar 11 Bln, Komisi 1 Bln)</option>
+            <option value="1">Diskon 1 Bulan (Bayar 10 Bln, Aktif 12 Bln)</option>
+            <option value="2">Diskon 2 Bulan (Bayar 9 Bln, Aktif 12 Bln)</option>
           </select>
           <input
-            placeholder="Wilayah / Nama Mitra (opsional)"
+            placeholder="Wilayah / Catatan (opsional)"
             value={newPromo.partnerName}
             onChange={(e) => setNewPromo((p) => ({ ...p, partnerName: e.target.value }))}
             className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"

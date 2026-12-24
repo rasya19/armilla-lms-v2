@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Surat Permohonan Sosialisasi Daring (Google Meet) — FK PKBM Provinsi Lampung</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 11mm 17mm 12mm 17mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Times New Roman", Times, Georgia, serif;
+      color: #0f172a;
+      font-size: 10.2pt;
+      line-height: 1.4;
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+    }
+    .no-print-bar {
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #eff6ff;
+      border-bottom: 1px solid #bfdbfe;
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: #1e3a8a;
+    }
+    .no-print-bar button {
+      background: #1d4ed8;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sheet {
+      max-width: 210mm;
+      margin: 0 auto;
+      padding: 14mm 18mm 15mm 18mm;
+    }
+    @media print {
+      .no-print-bar { display: none !important; }
+      .sheet { max-width: none; padding: 0; }
+      [contenteditable="true"] { background: transparent !important; outline: none !important; }
+    }
+    [contenteditable="true"] {
+      border-bottom: 1px dashed #93c5fd;
+      padding: 0 2px;
+    }
+    [contenteditable="true"]:focus {
+      background: #fef9c3;
+      outline: none;
+    }
+    .kop {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border-bottom: 3px double #0f172a;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .kop-badge {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+      color: #ffffff;
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-weight: 900;
+      font-size: 19px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 2px solid #f59e0b;
+    }
+    .kop-text {
+      flex: 1;
+      text-align: center;
+    }
+    .kop-text .company {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 15pt;
+      font-weight: 900;
+      letter-spacing: 0.6px;
+      color: #1e3a8a;
+      margin: 0;
+    }
+    .kop-text .tagline {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 8.5pt;
+      font-weight: 700;
+      color: #475569;
+      margin: 2px 0 4px 0;
+      letter-spacing: 0.4px;
+    }
+    .kop-text .addr {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 8pt;
+      color: #334155;
+      line-height: 1.35;
+      margin: 0;
+    }
+    .kop-text .legal {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      color: #1d4ed8;
+      margin: 3px 0 0 0;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 10px;
+      font-size: 10pt;
+    }
+    .meta-table {
+      border-collapse: collapse;
+    }
+    .meta-table td {
+      padding: 1.5px 4px 1.5px 0;
+      vertical-align: top;
+    }
+    .meta-table td.lbl { width: 78px; }
+    .meta-table td.sep { width: 10px; }
+    .date-place {
+      text-align: right;
+      white-space: nowrap;
+    }
+    .recipient {
+      margin-bottom: 9px;
+      font-size: 10pt;
+    }
+    .body p {
+      margin: 0 0 7px 0;
+      text-align: justify;
+    }
+    .body ol {
+      margin: 3px 0 8px 0;
+      padding-left: 22px;
+    }
+    .body li {
+      margin-bottom: 3px;
+      text-align: justify;
+    }
+    .schedule-box {
+      border: 1px solid #bfdbfe;
+      background: #f8fafc;
+      border-left: 4px solid #1d4ed8;
+      border-radius: 6px;
+      padding: 6px 11px;
+      margin: 6px 0 8px 0;
+      font-size: 9.6pt;
+    }
+    .schedule-box table {
+      border-collapse: collapse;
+      width: 100%;
+    }
+    .schedule-box td {
+      padding: 2px 4px;
+      vertical-align: top;
+    }
+    .schedule-box td.slbl {
+      width: 135px;
+      font-weight: 700;
+      color: #1e3a8a;
+    }
+    .sign-wrap {
+      margin-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+    .contact-note {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 8.5pt;
+      color: #334155;
+      line-height: 1.45;
+      max-width: 58%;
+    }
+    .signature {
+      text-align: left;
+      width: 225px;
+      font-size: 10pt;
+    }
+    .signature .space {
+      height: 44px;
+    }
+    .signature .name {
+      font-weight: 700;
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print-bar">
+    <span>Tip: Klik teks bergaris putus-putus (Nomor, Tanggal, atau Usulan Jadwal GMeet) untuk mengedit langsung sebelum cetak PDF.</span>
+    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
+  </div>
+
+  <div class="sheet">
+    <!-- KOP SURAT RESMI -->
+    <header class="kop">
+      <div class="kop-badge">RDZ</div>
+      <div class="kop-text">
+        <p class="company">PT RASYATECH DIGITAL ZENITH</p>
+        <p class="tagline">PENYELENGGARA PLATFORM DIGITAL PENDIDIKAN KESETARAAN — SIPUT PKBM</p>
+        <p class="addr">
+          Perumahan Grand Lebakwangi Lestari Blok E14, Dusun Manis, Desa Mekarwangi, Kec. Lebakwangi, Kab. Kuningan, Jawa Barat 45574<br/>
+          WhatsApp: 087713737477 · Email: adminrasyatech@gmail.com · Portal: https://pkbm.siput.id
+        </p>
+        <p class="legal">
+          SK Menteri Hukum RI: AHU-A099318.AH.01.30.Tahun 2026 · NIB: 2506260056654 (KBLI 62199) · TDPSE Komdigi: 028744.01/DJAI.PSE/07/2026
+        </p>
+      </div>
+    </header>
+
+    <!-- NOMOR & TANGGAL -->
+    <div class="meta-row">
+      <table class="meta-table">
+        <tr>
+          <td class="lbl">Nomor</td>
+          <td class="sep">:</td>
+          <td><span contenteditable="true">002/RDZ-SIPUT/XII/2026</span></td>
+        </tr>
+        <tr>
+          <td class="lbl">Lampiran</td>
+          <td class="sep">:</td>
+          <td>1 (Satu) Berkas Profil &amp; Proposal SIPUT PKBM</td>
+        </tr>
+        <tr>
+          <td class="lbl">Perihal</td>
+          <td class="sep">:</td>
+          <td><strong>Permohonan Waktu Sosialisasi Daring (Google Meet) Platform SIPUT PKBM &amp; Kemitraan Wilayah</strong></td>
+        </tr>
+      </table>
+      <div class="date-place">
+        Kuningan, <span contenteditable="true">24 Desember 2026</span>
+      </div>
+    </div>
+
+    <!-- TUJUAN SURAT -->
+    <div class="recipient">
+      Kepada Yth.<br/>
+      <strong>Ketua &amp; Pengurus Forum Komunikasi (FK) PKBM Provinsi Lampung</strong><br/>
+      di Tempat
+    </div>
+
+    <!-- ISI SURAT -->
+    <div class="body">
+      <p>Dengan hormat,</p>
+
+      <p>
+        Salam sejahtera bagi seluruh pengurus dan pengelola lembaga pendidikan kesetaraan di Provinsi Lampung. Sehubungan dengan upaya percepatan digitalisasi pengelolaan Pusat Kegiatan Belajar Masyarakat (PKBM) — mulai dari pembelajaran daring, ujian CBT, E-Raport Kurikulum Merdeka, administrasi Buku Induk, hingga kesiapan berkas verifikasi dan validasi (Verval) warga belajar calon penerima BOSP — kami dari <strong>PT Rasyatech Digital Zenith</strong> selaku pengembang dan penyelenggara resmi platform <strong>SIPUT PKBM</strong> (<em>terdaftar resmi pada Kemenkum RI dan TDPSE Komdigi RI</em>) bermaksud memohon kesediaan waktu dari Pengurus <strong>FK PKBM Provinsi Lampung</strong> untuk melaksanakan sesi <strong>Sosialisasi &amp; Demo Langsung secara daring melalui Google Meet</strong>.
+      </p>
+
+      <p>Adapun pokok materi yang akan kami sampaikan dalam sesi sosialisasi singkat (± 30–45 menit) meliputi:</p>
+
+      <ol>
+        <li><strong>Demo Lengkap LMS &amp; Administrasi PKBM Terpadu:</strong> Website subdomain resmi lembaga, PPDB Online, Presensi, Bank Modul 102 Kemendikdasmen, Ujian CBT, E-Raport Kurikulum Merdeka, Leger &amp; Transkrip SKL, serta Buku Induk Digital.</li>
+        <li><strong>Fitur Kesiapan Verval Siswa &amp; Sinkronisasi Dinas Pendidikan:</strong> Memudahkan lembaga melengkapi berkas KK, Akta/KTP, Ijazah, Surat Pindah, dan pemantauan cut-off Dapodik secara rapi dan akuntabel.</li>
+        <li><strong>Skema Kemitraan &amp; Program Afiliasi Resmi FK PKBM:</strong> Penjelasan skema manfaat kemitraan daerah (termasuk alokasi program afiliasi/mitra wilayah sebesar 1 bulan dari paket langganan tahunan lembaga) serta fasilitas uji coba gratis 7 hari bagi anggota FK PKBM Provinsi Lampung.</li>
+      </ol>
+
+      <div class="schedule-box">
+        <table>
+          <tr>
+            <td class="slbl">Media Pertemuan</td>
+            <td>: Google Meet (tautan akan kami kirimkan setelah jadwal disepakati)</td>
+          </tr>
+          <tr>
+            <td class="slbl">Durasi Estimasi</td>
+            <td>: ± 30 – 45 Menit (Pemaparan Demo + Diskusi &amp; Tanya Jawab)</td>
+          </tr>
+          <tr>
+            <td class="slbl">Usulan Waktu</td>
+            <td>: <span contenteditable="true">Menyesuaikan kesediaan waktu Pengurus FK PKBM Provinsi Lampung</span></td>
+          </tr>
+        </table>
+      </div>
+
+      <p>
+        Besar harapan kami agar permohonan silaturahmi dan sosialisasi daring ini dapat diterima dengan baik demi mendorong kemajuan bersama lembaga PKBM di Provinsi Lampung. Untuk konfirmasi jadwal maupun koordinasi tautan Google Meet, kami dapat dihubungi melalui WhatsApp <strong>087713737477</strong> atau email <strong>adminrasyatech@gmail.com</strong>.
+      </p>
+
+      <p>
+        Demikian surat permohonan ini kami sampaikan. Atas perhatian, waktu, dan kerja sama Bapak/Ibu Pengurus FK PKBM Provinsi Lampung, kami ucapkan terima kasih.
+      </p>
+    </div>
+
+    <!-- TANDA TANGAN -->
+    <div class="sign-wrap">
+      <div class="contact-note">
+        <strong>Kontak Konfirmasi Jadwal Google Meet:</strong><br/>
+        WhatsApp: 087713737477<br/>
+        Email: adminrasyatech@gmail.com<br/>
+        Portal Demo: https://pkbm.siput.id
+      </div>
+      <div class="signature">
+        Hormat kami,<br/>
+        <strong>PT Rasyatech Digital Zenith</strong>
+        <div class="space"></div>
+        <div class="name">Ismanto S. Juliansyah, SE</div>
+        Direktur / Penanggung Jawab
+      </div>
+    </div>
+  </div>
+</body>
+</html>

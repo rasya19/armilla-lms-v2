@@ -100,6 +100,7 @@ export async function saveRegistrationRecord(
     namaKontak,
     emailKontak,
     teleponKontak,
+    promoNote,
   } = data;
   const baseRequired = { id: registrationId, namaSekolah, npsn, namaKontak, emailKontak, teleponKontak };
   const structuredRegionFields = {
@@ -113,6 +114,7 @@ export async function saveRegistrationRecord(
   const hasStructuredRegion = Object.keys(structuredRegionFields).length > 0;
   const paketNote = formatPaketNote(paket, nominalTahunan);
   const wilayahNote = wilayah ? `Wilayah: ${wilayah}` : null;
+  const promoOnlyNote = promoNote?.trim() || null;
 
   if (hasStructuredRegion) {
     try {
@@ -122,6 +124,7 @@ export async function saveRegistrationRecord(
           wilayah,
           ...structuredRegionFields,
           ...(paket ? { paket } : {}),
+          ...(promoOnlyNote ? { catatanTinjauan: promoOnlyNote } : {}),
         },
         select: { id: true },
       });
@@ -137,6 +140,7 @@ export async function saveRegistrationRecord(
         ...baseRequired,
         wilayah,
         ...(paket ? { paket } : {}),
+        ...(promoOnlyNote ? { catatanTinjauan: promoOnlyNote } : {}),
       },
       select: { id: true },
     });
@@ -145,12 +149,13 @@ export async function saveRegistrationRecord(
     if (!isMissingColumnError(error)) throw error;
   }
 
+  const paketAndPromoNote = [paketNote, promoOnlyNote].filter((item): item is string => Boolean(item)).join(" | ") || null;
   try {
     await pendaftaranSekolah.create({
       data: {
         ...baseRequired,
         wilayah,
-        ...(paketNote ? { catatanTinjauan: paketNote } : {}),
+        ...(paketAndPromoNote ? { catatanTinjauan: paketAndPromoNote } : {}),
       },
       select: { id: true },
     });
@@ -159,7 +164,7 @@ export async function saveRegistrationRecord(
     if (!isMissingColumnError(error)) throw error;
   }
 
-  const combinedNote = [paketNote, wilayahNote].filter((item): item is string => Boolean(item)).join(" | ");
+  const combinedNote = [paketNote, wilayahNote, promoOnlyNote].filter((item): item is string => Boolean(item)).join(" | ");
   await pendaftaranSekolah.create({
     data: {
       ...baseRequired,

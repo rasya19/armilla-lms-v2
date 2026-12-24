@@ -13,6 +13,14 @@ import {
 } from "./attendance-helpers.js";
 import { extractPaketFromNote, registrationRateLimit, registrationRoutes, saveRegistrationRecord } from "./registration-routes.js";
 import { RegistrationDeliveryError } from "./registration-delivery-error.js";
+import {
+  incrementPromoCodeUsage,
+  listPromoCodes,
+  normalizePromoCode,
+  savePromoCodes,
+  validatePromoCode,
+  type PromoCodeEntry,
+} from "./promo-codes.js";
 import { formatPasswordFromBirthDate, normalizeClassKey, parseDapodikStudentImport, slugifyShortName } from "./student-import.js";
 import { parseApplicant, parseTeacher } from "./school-input.js";
 import { parseClass, parsePlacement } from "./class-input.js";
@@ -881,6 +889,24 @@ app.post("/api/pendaftaran-sekolah/coba-gratis", async (req, res) => {
   }
 });
 
+app.get("/api/pendaftaran-sekolah/validasi-promo", async (req, res) => {
+  try {
+    const code = typeof req.query.code === "string" ? req.query.code : "";
+    const paket = typeof req.query.paket === "string" ? req.query.paket : "Basic";
+    if (!code.trim()) {
+      return res.status(400).json({ valid: false, error: "Masukkan kode promo terlebih dahulu." });
+    }
+    const result = await validatePromoCode(code, paket);
+    if (!result.valid) {
+      return res.status(404).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    console.error("Gagal memvalidasi kode promo:", error);
+    return res.status(503).json({ valid: false, error: "Validasi kode promo sedang tidak tersedia." });
+  }
+});
+
 app.use("/api/pendaftaran-sekolah", registrationRoutes({
   production,
   vercel: !!process.env.VERCEL,
@@ -908,8 +934,29 @@ app.use("/api/pendaftaran-sekolah", registrationRoutes({
         `Nama sekolah "${data.namaSekolah}" sudah terdaftar pada sistem.`,
       );
     }
-    await forwardRegistrationToMaster(registrationId, data);
-    await saveRegistrationRecord(prisma.pendaftaranSekolah, registrationId, data);
+    let finalData = data;
+    if (data.kodePromo) {
+      const promoResult = await validatePromoCode(data.kodePromo, data.paket);
+      if (promoResult.valid === false) {
+        throw new RegistrationDeliveryError(
+          400,
+          "REGISTRATION_INVALID_PROMO",
+          promoResult.error,
+        );
+      }
+      finalData = {
+        ...data,
+        kodePromo: promoResult.code,
+        nominalTahunan: promoResult.finalAmount,
+        promoDiscountAmount: promoResult.discountAmount,
+        promoNote: promoResult.summaryNote,
+      };
+    }
+    await forwardRegistrationToMaster(registrationId, finalData);
+    await saveRegistrationRecord(prisma.pendaftaranSekolah, registrationId, finalData);
+    if (finalData.kodePromo) {
+      await incrementPromoCodeUsage(finalData.kodePromo);
+    }
   },
 }));
 
@@ -6661,6 +6708,133 @@ app.get("/api/master/pendaftaran-sekolah", async (req, res) => {
   } catch (error) {
     console.error("Gagal memuat pendaftaran sekolah:", error);
     return res.status(503).json({ error: "Daftar pendaftaran tidak tersedia. Coba lagi nanti." });
+  }
+});
+
+app.get("/api/master/promo-codes", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const promoCodes = await listPromoCodes();
+    return res.json({ promoCodes });
+  } catch (error) {
+    console.error("Gagal memuat kode promo:", error);
+    return res.status(503).json({ error: "Daftar kode promo belum dapat dimuat." });
+  }
+});
+
+app.post("/api/master/promo-codes", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const code = normalizePromoCode(body.code);
+    if (!code) {
+      return res.status(400).json({ error: "Kode promo wajib 3–40 karakter huruf/angka/tanda hubung tanpa spasi." });
+    }
+    const list = await listPromoCodes();
+    if (list.some((item) => item.code === code)) {
+      return res.status(409).json({ error: `Kode promo "${code}" sudah terdaftar.` });
+    }
+    const type = body.type === "AFFILIATE" ? "AFFILIATE" : "DISCOUNT_MONTHS";
+    const discountMonths = type === "DISCOUNT_MONTHS"
+      ? Math.min(6, Math.max(1, Math.floor(Number(body.discountMonths) || 1)))
+      : 0;
+    const rawMax = body.maxUses === null || body.maxUses === "" || body.maxUses === undefined ? null : Number(body.maxUses);
+    const maxUses = rawMax !== null && Number.isFinite(rawMax) && rawMax >= 1 ? Math.floor(rawMax) : null;
+    const nowIso = new Date().toISOString();
+    const nextEntry: PromoCodeEntry = {
+      code,
+      type,
+      label: typeof body.label === "string" && body.label.trim()
+        ? body.label.trim().slice(0, 140)
+        : type === "AFFILIATE"
+          ? `Kode Mitra / Afiliasi (${code})`
+          : `Diskon ${discountMonths} Bulan (Bayar ${Math.max(1, 11 - discountMonths)} Bulan, Aktif 12 Bulan)`,
+      partnerName: typeof body.partnerName === "string" && body.partnerName.trim()
+        ? body.partnerName.trim().slice(0, 100)
+        : null,
+      discountMonths,
+      active: body.active !== false,
+      maxUses,
+      usedCount: 0,
+      expiresAt: typeof body.expiresAt === "string" && /^\d{4}-\d{2}-\d{2}/.test(body.expiresAt.trim())
+        ? body.expiresAt.trim().slice(0, 30)
+        : null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const saved = await savePromoCodes([nextEntry, ...list]);
+    return res.status(201).json({ promoCode: nextEntry, promoCodes: saved });
+  } catch (error) {
+    console.error("Gagal menambah kode promo:", error);
+    return res.status(503).json({ error: "Kode promo belum dapat disimpan." });
+  }
+});
+
+app.patch("/api/master/promo-codes/:code", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const code = normalizePromoCode(req.params.code);
+    if (!code) return res.status(400).json({ error: "Kode promo tidak valid." });
+    const list = await listPromoCodes();
+    const idx = list.findIndex((item) => item.code === code);
+    if (idx < 0) return res.status(404).json({ error: "Kode promo tidak ditemukan." });
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const current = list[idx];
+    const updated: PromoCodeEntry = {
+      ...current,
+      ...(typeof body.active === "boolean" ? { active: body.active } : {}),
+      ...(typeof body.label === "string" && body.label.trim() ? { label: body.label.trim().slice(0, 140) } : {}),
+      ...(body.partnerName !== undefined
+        ? { partnerName: typeof body.partnerName === "string" && body.partnerName.trim() ? body.partnerName.trim().slice(0, 100) : null }
+        : {}),
+      ...(body.maxUses !== undefined
+        ? {
+            maxUses:
+              body.maxUses === null || body.maxUses === ""
+                ? null
+                : Number.isFinite(Number(body.maxUses)) && Number(body.maxUses) >= 1
+                  ? Math.floor(Number(body.maxUses))
+                  : current.maxUses,
+          }
+        : {}),
+      ...(body.expiresAt !== undefined
+        ? {
+            expiresAt:
+              typeof body.expiresAt === "string" && /^\d{4}-\d{2}-\d{2}/.test(body.expiresAt.trim())
+                ? body.expiresAt.trim().slice(0, 30)
+                : null,
+          }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    list[idx] = updated;
+    const saved = await savePromoCodes(list);
+    return res.json({ promoCode: updated, promoCodes: saved });
+  } catch (error) {
+    console.error("Gagal memperbarui kode promo:", error);
+    return res.status(503).json({ error: "Kode promo belum dapat diperbarui." });
+  }
+});
+
+app.delete("/api/master/promo-codes/:code", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Sesi tidak valid." });
+    const code = normalizePromoCode(req.params.code);
+    if (!code) return res.status(400).json({ error: "Kode promo tidak valid." });
+    const list = await listPromoCodes();
+    const filtered = list.filter((item) => item.code !== code);
+    if (filtered.length === list.length) {
+      return res.status(404).json({ error: "Kode promo tidak ditemukan." });
+    }
+    const saved = await savePromoCodes(filtered);
+    return res.json({ deleted: true, promoCodes: saved });
+  } catch (error) {
+    console.error("Gagal menghapus kode promo:", error);
+    return res.status(503).json({ error: "Kode promo belum dapat dihapus." });
   }
 });
 

@@ -98,6 +98,16 @@ export async function forwardRegistrationToMaster(
                 : {}),
             }
           : {}),
+        ...(data.kodePromo
+          ? {
+              promoCode: data.kodePromo,
+              kodePromo: data.kodePromo,
+              ...(typeof data.promoDiscountAmount === "number"
+                ? { discountAmount: data.promoDiscountAmount }
+                : {}),
+              ...(data.promoNote ? { promoNote: data.promoNote } : {}),
+            }
+          : {}),
       }),
       signal: controller.signal,
     });

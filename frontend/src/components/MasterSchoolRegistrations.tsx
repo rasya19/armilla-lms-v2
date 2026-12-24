@@ -1,7 +1,20 @@
 import { useEffect, useState } from "react";
+import { Plus, Tag, Trash2 } from "lucide-react";
 import { TableSkeleton } from "./DashboardUI";
 import { getCached, invalidateCache, setCached } from "./schoolCache";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
+
+type PromoCodeEntry = {
+  code: string;
+  type: "DISCOUNT_MONTHS" | "AFFILIATE";
+  label: string;
+  partnerName: string | null;
+  discountMonths: number;
+  active: boolean;
+  maxUses: number | null;
+  usedCount: number;
+  expiresAt: string | null;
+};
 
 type Registration = {
   id: string;
@@ -40,6 +53,96 @@ export function MasterSchoolRegistrations() {
   const [error, setError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [promoCodes, setPromoCodes] = useState<PromoCodeEntry[]>([]);
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoMsg, setPromoMsg] = useState("");
+  const [newPromo, setNewPromo] = useState({
+    code: "",
+    type: "DISCOUNT_MONTHS" as "DISCOUNT_MONTHS" | "AFFILIATE",
+    label: "",
+    partnerName: "",
+    discountMonths: "1",
+    maxUses: "",
+    expiresAt: "",
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchWithTimeout("/api/master/promo-codes", { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const body = (await res.json()) as { promoCodes?: PromoCodeEntry[] };
+        if (Array.isArray(body.promoCodes)) setPromoCodes(body.promoCodes);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  async function handleCreatePromo(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setPromoBusy(true);
+    setPromoMsg("");
+    try {
+      const res = await fetchWithTimeout("/api/master/promo-codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: newPromo.code,
+          type: newPromo.type,
+          label: newPromo.label || undefined,
+          partnerName: newPromo.partnerName || undefined,
+          discountMonths: newPromo.type === "DISCOUNT_MONTHS" ? Number(newPromo.discountMonths) || 1 : 0,
+          maxUses: newPromo.maxUses.trim() ? Number(newPromo.maxUses) : null,
+          expiresAt: newPromo.expiresAt.trim() || null,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { promoCodes?: PromoCodeEntry[]; error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menambah kode promo.");
+      if (Array.isArray(body?.promoCodes)) setPromoCodes(body.promoCodes);
+      setNewPromo({ code: "", type: "DISCOUNT_MONTHS", label: "", partnerName: "", discountMonths: "1", maxUses: "", expiresAt: "" });
+      setPromoMsg("Kode promo berhasil ditambahkan.");
+    } catch (err) {
+      setPromoMsg(describeFetchError(err, "Gagal menambah kode promo."));
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  async function togglePromo(item: PromoCodeEntry) {
+    setPromoBusy(true);
+    setPromoMsg("");
+    try {
+      const res = await fetchWithTimeout(`/api/master/promo-codes/${encodeURIComponent(item.code)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !item.active }),
+      });
+      const body = (await res.json().catch(() => null)) as { promoCodes?: PromoCodeEntry[]; error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal mengubah status kode promo.");
+      if (Array.isArray(body?.promoCodes)) setPromoCodes(body.promoCodes);
+    } catch (err) {
+      setPromoMsg(describeFetchError(err, "Gagal mengubah status kode promo."));
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  async function deletePromo(code: string) {
+    if (!window.confirm(`Hapus kode promo ${code}?`)) return;
+    setPromoBusy(true);
+    setPromoMsg("");
+    try {
+      const res = await fetchWithTimeout(`/api/master/promo-codes/${encodeURIComponent(code)}`, { method: "DELETE" });
+      const body = (await res.json().catch(() => null)) as { promoCodes?: PromoCodeEntry[]; error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal menghapus kode promo.");
+      if (Array.isArray(body?.promoCodes)) setPromoCodes(body.promoCodes);
+    } catch (err) {
+      setPromoMsg(describeFetchError(err, "Gagal menghapus kode promo."));
+    } finally {
+      setPromoBusy(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,8 +190,122 @@ export function MasterSchoolRegistrations() {
   }
 
   return <section className="master-section p-6 text-slate-900">
-    <h2 className="text-lg font-bold">Pendaftaran sekolah</h2>
-    <p className="mt-2 text-sm leading-6 text-slate-600">Pendaftaran diteruskan ke Rasyatech Admin. Verifikasi dan aktivasi dilakukan di sana; status di LMS berubah setelah provisioning berhasil.</p>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 className="text-lg font-bold">Pendaftaran sekolah</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-600">Pendaftaran diteruskan ke Rasyatech Admin. Verifikasi dan aktivasi dilakukan di sana; status di LMS berubah setelah provisioning berhasil.</p>
+      </div>
+      <button
+        type="button"
+        onClick={() => setPromoOpen((v) => !v)}
+        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+      >
+        <Tag size={14} />
+        {promoOpen ? "Tutup Kode Promo" : `Kelola Kode Promo (${promoCodes.length})`}
+      </button>
+    </div>
+
+    {promoOpen && (
+      <div className="mt-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-indigo-950">Kode Promo &amp; Afiliasi Pendaftaran</h3>
+            <p className="text-xs text-slate-600">Berlaku di halaman /daftar untuk semua paket berbayar (Basic, Reguler, Pro), tidak muncul di Coba Gratis.</p>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreatePromo} className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <input
+            required
+            placeholder="Kode (mis. KUNINGAN10 / FKPKBM-LPG)"
+            value={newPromo.code}
+            onChange={(e) => setNewPromo((p) => ({ ...p, code: e.target.value.toUpperCase().replace(/\s+/g, "") }))}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold uppercase"
+          />
+          <select
+            value={newPromo.type}
+            onChange={(e) => setNewPromo((p) => ({ ...p, type: e.target.value as "DISCOUNT_MONTHS" | "AFFILIATE" }))}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+          >
+            <option value="DISCOUNT_MONTHS">Diskon 1 Bulan (Bayar 10 Bln, Aktif 12 Bln)</option>
+            <option value="AFFILIATE">Kode Afiliasi Mitra (Bayar 11 Bln, Komisi 1 Bln)</option>
+          </select>
+          <input
+            placeholder="Wilayah / Nama Mitra (opsional)"
+            value={newPromo.partnerName}
+            onChange={(e) => setNewPromo((p) => ({ ...p, partnerName: e.target.value }))}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+          />
+          <input
+            placeholder="Keterangan singkat (opsional)"
+            value={newPromo.label}
+            onChange={(e) => setNewPromo((p) => ({ ...p, label: e.target.value }))}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-2"
+          />
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={1}
+              placeholder="Kuota (opsional)"
+              value={newPromo.maxUses}
+              onChange={(e) => setNewPromo((p) => ({ ...p, maxUses: e.target.value }))}
+              className="w-28 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={promoBusy || !newPromo.code.trim()}
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-60 cursor-pointer"
+            >
+              <Plus size={13} /> Tambah
+            </button>
+          </div>
+        </form>
+
+        {promoMsg && <p className="text-xs font-semibold text-indigo-800">{promoMsg}</p>}
+
+        <div className="space-y-2">
+          {promoCodes.map((p) => (
+            <div key={p.code} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-extrabold text-indigo-900">{p.code}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${p.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>
+                    {p.active ? "Aktif" : "Nonaktif"}
+                  </span>
+                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                    {p.type === "AFFILIATE" ? "Afiliasi Mitra" : `Diskon ${p.discountMonths} Bulan`}
+                  </span>
+                  <span className="text-slate-500">
+                    Terpakai: {p.usedCount}{p.maxUses ? `/${p.maxUses}` : ""}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-slate-600">
+                  {p.label}{p.partnerName ? ` · ${p.partnerName}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={promoBusy}
+                  onClick={() => void togglePromo(p)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {p.active ? "Nonaktifkan" : "Aktifkan"}
+                </button>
+                <button
+                  type="button"
+                  disabled={promoBusy}
+                  onClick={() => void deletePromo(p.code)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                >
+                  <Trash2 size={12} /> Hapus
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
     {error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}
     {deleteError && <p role="alert" className="mt-4 text-sm text-rose-700">{deleteError}</p>}
     {!result && !error && <TableSkeleton rows={4} columns={3} />}

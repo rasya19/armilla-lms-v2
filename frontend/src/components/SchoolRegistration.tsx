@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Check, Loader2, Lock, Sparkles } from "lucide-react";
+import { Check, Loader2, Lock, Sparkles, Tag, X } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { getPlanBySlug, resolvePlanSlug, SUBSCRIPTION_PLANS, type PlanSlug } from "./subscriptionPlans";
 import { describeFetchError, fetchWithTimeout } from "./fetchWithTimeout";
@@ -13,6 +13,23 @@ import {
 } from "./RegionCascadeSelect";
 
 const inputClass = "mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-[#142137]";
+
+type AppliedPromo = {
+  code: string;
+  type: "DISCOUNT_MONTHS" | "AFFILIATE";
+  label: string;
+  partnerName: string | null;
+  discountMonths: number;
+  baseAmount: number;
+  discountAmount: number;
+  finalAmount: number;
+  affiliateAmount: number;
+  summaryNote: string;
+};
+
+function formatRupiah(amount: number): string {
+  return `Rp ${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+}
 
 export function SchoolRegistration() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -30,6 +47,10 @@ export function SchoolRegistration() {
     teleponKontak: "",
   });
   const [region, setRegion] = useState<RegionSelection>(EMPTY_REGION_SELECTION);
+  const [promoInput, setPromoInput] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState<AppliedPromo | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -42,6 +63,51 @@ export function SchoolRegistration() {
   }, [searchParams, queryPlan]);
 
   const activePlan = getPlanBySlug(selectedSlug);
+
+  async function applyPromoCode(rawCode?: string, paketValue?: string) {
+    const code = (rawCode ?? promoInput).trim().toUpperCase().replace(/\s+/g, "");
+    if (!code) {
+      setPromoError("Masukkan kode promo terlebih dahulu.");
+      return;
+    }
+    setPromoBusy(true);
+    setPromoError("");
+    try {
+      const qs = new URLSearchParams({
+        code,
+        paket: paketValue ?? activePlan.planValue,
+      });
+      const res = await fetchWithTimeout(`/api/pendaftaran-sekolah/validasi-promo?${qs.toString()}`);
+      const body = (await res.json().catch(() => null)) as
+        | (AppliedPromo & { valid?: boolean; error?: string })
+        | null;
+      if (!res.ok || !body?.valid) {
+        setAppliedPromo(null);
+        setPromoError(body?.error || "Kode promo tidak valid atau sudah tidak berlaku.");
+        return;
+      }
+      setAppliedPromo(body);
+      setPromoInput(body.code);
+    } catch (failure) {
+      setPromoError(describeFetchError(failure, "Gagal memeriksa kode promo."));
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  function clearPromoCode() {
+    setAppliedPromo(null);
+    setPromoInput("");
+    setPromoError("");
+  }
+
+  function handleSelectPlan(slug: PlanSlug) {
+    setSelectedSlug(slug);
+    if (appliedPromo) {
+      const nextPlan = getPlanBySlug(slug);
+      void applyPromoCode(appliedPromo.code, nextPlan.planValue);
+    }
+  }
 
   function openTrialModal() {
     setError("");
@@ -82,7 +148,12 @@ export function SchoolRegistration() {
           emailKontak: form.emailKontak,
           teleponKontak: form.teleponKontak,
           paket: activePlan.planValue,
-          nominalTahunan: activePlan.annualPrice,
+          nominalTahunan: appliedPromo ? appliedPromo.finalAmount : activePlan.annualPrice,
+          ...(appliedPromo?.code
+            ? { kodePromo: appliedPromo.code }
+            : promoInput.trim()
+              ? { kodePromo: promoInput.trim().toUpperCase().replace(/\s+/g, "") }
+              : {}),
         }),
       });
       if (!response.ok) {
@@ -97,7 +168,10 @@ export function SchoolRegistration() {
         }
         throw new Error(detail);
       }
-      setMessage(`Pendaftaran untuk ${activePlan.name} (${activePlan.annualPriceLabel}) terkirim ke Rasyatech Admin dan menunggu verifikasi. Akun LMS dibuat setelah disetujui.`);
+      const finalPriceLabel = appliedPromo
+        ? `${formatRupiah(appliedPromo.finalAmount)} / tahun (Kode Promo: ${appliedPromo.code})`
+        : activePlan.annualPriceLabel;
+      setMessage(`Pendaftaran untuk ${activePlan.name} (${finalPriceLabel}) terkirim ke Rasyatech Admin dan menunggu verifikasi. Akun LMS dibuat setelah disetujui.`);
       setForm({
         namaSekolah: "",
         npsn: "",
@@ -106,6 +180,7 @@ export function SchoolRegistration() {
         teleponKontak: "",
       });
       setRegion(EMPTY_REGION_SELECTION);
+      clearPromoCode();
     } catch (failure) {
       setError(describeFetchError(failure, "Pendaftaran belum dapat disimpan."));
     } finally {
@@ -163,7 +238,7 @@ export function SchoolRegistration() {
                         name="paket"
                         value={plan.planValue}
                         checked={checked}
-                        onChange={() => setSelectedSlug(plan.slug)}
+                        onChange={() => handleSelectPlan(plan.slug)}
                         className="sr-only"
                       />
                       <div>
@@ -190,8 +265,93 @@ export function SchoolRegistration() {
                 })}
               </div>
               <p className="text-xs text-slate-600">
-                Terpilih: <span className="font-semibold text-[#142137]">{activePlan.name} — {activePlan.annualPriceLabel}</span> ({activePlan.billingNote}).
+                Terpilih:{" "}
+                <span className="font-semibold text-[#142137]">
+                  {activePlan.name} —{" "}
+                  {appliedPromo && appliedPromo.discountAmount > 0 ? (
+                    <>
+                      <span className="line-through text-slate-400 mr-1.5">{activePlan.annualPriceLabel}</span>
+                      <span className="text-emerald-700 font-extrabold">
+                        {formatRupiah(appliedPromo.finalAmount)} / tahun
+                      </span>
+                    </>
+                  ) : (
+                    activePlan.annualPriceLabel
+                  )}
+                </span>{" "}
+                ({appliedPromo && appliedPromo.discountAmount > 0
+                  ? `Bayar ${Math.max(1, 11 - appliedPromo.discountMonths)} Bulan, Aktif 12 Bulan`
+                  : activePlan.billingNote}).
               </p>
+
+              {/* Form Kode Promo / Mitra (berlaku untuk semua paket berbayar, tidak muncul di Coba Gratis) */}
+              <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/50 p-3.5">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                  <Tag size={14} className="text-indigo-700" aria-hidden="true" />
+                  Kode Promo / Kode Mitra (Opsional)
+                </label>
+                <div className="mt-2 flex flex-wrap gap-2 sm:flex-nowrap">
+                  <input
+                    type="text"
+                    value={promoInput}
+                    disabled={busy || promoBusy}
+                    maxLength={40}
+                    autoCapitalize="characters"
+                    placeholder="Contoh: KUNINGAN10"
+                    onChange={(e) => {
+                      const next = e.target.value.toUpperCase().replace(/\s+/g, "");
+                      setPromoInput(next);
+                      setPromoError("");
+                      if (appliedPromo && next !== appliedPromo.code) {
+                        setAppliedPromo(null);
+                      }
+                    }}
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold tracking-wide text-[#142137] uppercase"
+                  />
+                  {appliedPromo ? (
+                    <button
+                      type="button"
+                      onClick={clearPromoCode}
+                      disabled={busy}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 cursor-pointer"
+                    >
+                      <X size={14} /> Hapus
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || promoBusy || !promoInput.trim()}
+                      onClick={() => void applyPromoCode()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                    >
+                      {promoBusy ? <Loader2 size={14} className="animate-spin" /> : null}
+                      Terapkan
+                    </button>
+                  )}
+                </div>
+                {promoError && (
+                  <p role="alert" className="mt-2 text-xs font-semibold text-rose-700">
+                    {promoError}
+                  </p>
+                )}
+                {appliedPromo && (
+                  <div className="mt-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                    <p className="font-bold">
+                      ✓ Kode {appliedPromo.code} diterapkan — {appliedPromo.label}
+                    </p>
+                    {appliedPromo.discountAmount > 0 ? (
+                      <p className="mt-0.5 text-emerald-800">
+                        Potongan {appliedPromo.discountMonths} bulan (<strong>-{formatRupiah(appliedPromo.discountAmount)}</strong>) → Total tagihan tahunan:{" "}
+                        <strong>{formatRupiah(appliedPromo.finalAmount)} / tahun</strong> (Aktif 12 Bulan).
+                      </p>
+                    ) : (
+                      <p className="mt-0.5 text-emerald-800">
+                        Kode mitra tercatat{appliedPromo.partnerName ? ` (${appliedPromo.partnerName})` : ""}. Tagihan tahunan: <strong>{formatRupiah(appliedPromo.finalAmount)} / tahun</strong> (Aktif 12 Bulan).
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </fieldset>
 
             <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50/90 p-3.5 text-xs leading-5 text-amber-950">

@@ -18,6 +18,9 @@ export type Registration = Partial<StructuredRegion> & {
   teleponKontak: string;
   paket?: RegistrationPlan;
   nominalTahunan?: number;
+  kodePromo?: string;
+  promoNote?: string;
+  promoDiscountAmount?: number;
 };
 
 function cleanOptionalField(value: unknown, maxLen: number): string | null | undefined {
@@ -87,6 +90,10 @@ export function parseRegistration(input: unknown): Registration | null {
   const record = input as Record<string, unknown>;
   const { namaSekolah, npsn, wilayah, namaKontak, emailKontak, teleponKontak, paket, plan: rawPlan } = record;
   if (typeof namaSekolah !== "string" || typeof npsn !== "string" || typeof namaKontak !== "string" || typeof emailKontak !== "string" || typeof teleponKontak !== "string" || (wilayah !== undefined && wilayah !== null && typeof wilayah !== "string")) return null;
+  const rawPromo = record.kodePromo !== undefined ? record.kodePromo : record.promoCode;
+  if (rawPromo !== undefined && rawPromo !== null && typeof rawPromo !== "string") return null;
+  const cleanedPromo = typeof rawPromo === "string" ? rawPromo.trim().toUpperCase().replace(/\s+/g, "") : "";
+  if (cleanedPromo && (cleanedPromo.length < 3 || cleanedPromo.length > 40 || !/^[A-Z0-9_-]+$/.test(cleanedPromo))) return null;
   const plan = parseRegistrationPlan(paket !== undefined ? paket : rawPlan);
   if (plan === null) return null;
   const structuredRegion = parseStructuredRegion(record);
@@ -111,5 +118,6 @@ export function parseRegistration(input: unknown): Registration | null {
     emailKontak: email,
     teleponKontak: telepon,
     ...(plan ? { paket: plan.plan, ...(typeof plan.nominalTahunan === "number" ? { nominalTahunan: plan.nominalTahunan } : {}) } : {}),
+    ...(cleanedPromo ? { kodePromo: cleanedPromo } : {}),
   };
 }

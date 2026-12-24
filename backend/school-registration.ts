@@ -56,12 +56,12 @@ export function formatStructuredRegionLabel(region: StructuredRegion): string | 
 }
 
 const planMap: Record<string, { plan: RegistrationPlan; nominalTahunan?: number }> = {
-  basic: { plan: "Basic", nominalTahunan: 1500000 },
-  "paket basic": { plan: "Basic", nominalTahunan: 1500000 },
-  reguler: { plan: "Reguler", nominalTahunan: 1750000 },
-  "paket reguler": { plan: "Reguler", nominalTahunan: 1750000 },
-  pro: { plan: "Pro", nominalTahunan: 2000000 },
-  "paket pro": { plan: "Pro", nominalTahunan: 2000000 },
+  basic: { plan: "Basic", nominalTahunan: 1650000 },
+  "paket basic": { plan: "Basic", nominalTahunan: 1650000 },
+  reguler: { plan: "Reguler", nominalTahunan: 1925000 },
+  "paket reguler": { plan: "Reguler", nominalTahunan: 1925000 },
+  pro: { plan: "Pro", nominalTahunan: 2200000 },
+  "paket pro": { plan: "Pro", nominalTahunan: 2200000 },
   standar: { plan: "Standar" },
   "paket standar": { plan: "Standar" },
   standard: { plan: "Standar" },

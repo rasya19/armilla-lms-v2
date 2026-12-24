@@ -182,7 +182,7 @@ export function SchoolRegistration() {
                           {plan.price} {plan.period}
                         </p>
                         <span className="mt-2 inline-block rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-900">
-                          {plan.popular ? "Populer • Hemat 2 Bulan" : plan.badge}
+                          {plan.popular ? "Populer • Hemat 1 Bulan" : plan.badge}
                         </span>
                       </div>
                     </label>

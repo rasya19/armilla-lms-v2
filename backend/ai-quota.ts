@@ -226,7 +226,7 @@ export function evaluateAiQuotaGate(
       code: "AI_PRO_REQUIRED",
       error:
         "Fitur AI Gemini (Generator Soal CBT AI & Asisten Belajar AI) khusus untuk Paket Pro. " +
-        "Silakan upgrade ke Paket Pro (Rp 2.000.000/tahun) untuk mendapatkan kuota 25x generate soal CBT AI & 400 pesan Asisten Belajar AI per bulan.",
+        "Silakan upgrade ke Paket Pro (Rp 2.200.000/tahun) untuk mendapatkan kuota 25x generate soal CBT AI & 400 pesan Asisten Belajar AI per bulan.",
       summary,
     };
   }

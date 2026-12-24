@@ -16,9 +16,9 @@ import { syncPaymentToMasterAdmin } from "./master-billing-sync.js";
 import { tenantSubscriptionStatusKey } from "./internal-provision.js";
 
 export const ANNUAL_PLAN_PRICES: Record<TenantPlan, { label: string; amount: number; days: number }> = {
-  basic: { label: "Paket Basic (12 Bulan)", amount: 1_500_000, days: 365 },
-  reguler: { label: "Paket Reguler (12 Bulan)", amount: 1_750_000, days: 365 },
-  pro: { label: "Paket Pro (12 Bulan)", amount: 2_000_000, days: 365 },
+  basic: { label: "Paket Basic (12 Bulan)", amount: 1_650_000, days: 365 },
+  reguler: { label: "Paket Reguler (12 Bulan)", amount: 1_925_000, days: 365 },
+  pro: { label: "Paket Pro (12 Bulan)", amount: 2_200_000, days: 365 },
 };
 
 export interface PublicBankAccount {

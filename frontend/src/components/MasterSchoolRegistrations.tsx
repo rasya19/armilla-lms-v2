@@ -101,7 +101,7 @@ export function MasterSchoolRegistrations() {
         {item.paket && (
           <p className="mt-1 text-sm font-medium text-indigo-800">
             Paket: {item.paket}
-            {item.paket === "Basic" ? " — Rp 1.500.000 / tahun" : item.paket === "Reguler" ? " — Rp 1.750.000 / tahun" : item.paket === "Pro" ? " — Rp 2.000.000 / tahun" : ""}
+            {item.paket === "Basic" ? " — Rp 1.650.000 / tahun" : item.paket === "Reguler" ? " — Rp 1.925.000 / tahun" : item.paket === "Pro" ? " — Rp 2.200.000 / tahun" : ""}
           </p>
         )}
         <p className="mt-1 break-all text-sm text-slate-600">ID pendaftaran: {item.id}</p>

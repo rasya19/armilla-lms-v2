@@ -1,4 +1,5 @@
 import { memo, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { buildKopSuratProfile, KopSurat } from "./KopSurat";
 import type { SchoolProfile } from "./schoolProfile";
 import { parseRaportDate } from "../utils/raportDate";
@@ -107,6 +108,8 @@ export type RaportPreviewSheetProps = {
   };
   /** Optional class override for embedded screen preview vs print sheet */
   sheetClassName?: string;
+  /** True when rendered inside the dedicated .print-only container */
+  isPrintSheet?: boolean;
 };
 
 export const RaportPreviewSheet = memo(function RaportPreviewSheet({
@@ -135,6 +138,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   statusKenaikanLabel,
   attendance,
   sheetClassName,
+  isPrintSheet = false,
 }: RaportPreviewSheetProps) {
   const schoolName = kopSurat?.nama || sekolah.nama || "-";
   const schoolNpsn = kopSurat?.npsn || sekolah.npsn || "-";
@@ -180,28 +184,47 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
     schoolNpsn && schoolNpsn !== "-"
       ? `${schoolName} - NPSN ${schoolNpsn}`
       : schoolName;
+  const dynamicPageFooterCss = useMemo(() => {
+    const leftText = JSON.stringify(portalHost);
+    const rightText = JSON.stringify(footerRightLabel);
+    return `@media print { @page { size: 215mm 330mm; margin: 8mm 8mm 14mm 8mm; @bottom-left { content: ${leftText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; color: #64748B; vertical-align: middle; } @bottom-right { content: ${rightText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; font-weight: 600; color: #64748B; vertical-align: middle; text-align: right; } } }`;
+  }, [portalHost, footerRightLabel]);
+
+  const printWatermarkPortal =
+    isPrintSheet && watermarkSrc && typeof document !== "undefined"
+      ? createPortal(
+          <div aria-hidden="true" className="raport-print-watermark-portal">
+            <img src={watermarkSrc} alt="" loading="eager" decoding="sync" />
+          </div>,
+          document.body,
+        )
+      : null;
 
   return (
-    <article
-      className={`relative overflow-hidden print:overflow-visible ${
-        sheetClassName ??
-        "print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
-      }`}
-    >
-      {watermarkSrc && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none print:fixed print:inset-0"
-          style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}
-        >
-          <img
-            src={watermarkSrc}
-            alt=""
-            className="h-80 w-80 max-w-[68%] object-contain opacity-[0.075] sm:h-96 sm:w-96 print:h-[340px] print:w-[340px]"
-          />
-        </div>
-      )}
-      <div className="relative z-10 print:pb-8">
+    <>
+      {printWatermarkPortal}
+      <article
+        className={`relative overflow-hidden print:overflow-visible ${
+          sheetClassName ??
+          "print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
+        }`}
+      >
+        {isPrintSheet && <style>{dynamicPageFooterCss}</style>}
+        {watermarkSrc && !isPrintSheet && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none print:hidden"
+          >
+            <img
+              src={watermarkSrc}
+              alt=""
+              loading="eager"
+              decoding="sync"
+              className="h-80 w-80 max-w-[68%] object-contain opacity-[0.075] sm:h-96 sm:w-96"
+            />
+          </div>
+        )}
+        <div className="relative z-10">
       {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
       {showKopSurat && <KopSurat profile={kopProfile} />}
 
@@ -227,7 +250,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       </div>
 
       {/* Identitas Pokok Rapor (Simetris & Presisi — Titik Dua Lurus Vertikal) */}
-      <div className="print-avoid-break mt-4 grid gap-x-8 gap-y-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-3 text-xs sm:grid-cols-2">
+      <div className="raport-identity-box print-avoid-break mt-4 grid gap-x-8 gap-y-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-3 text-xs sm:grid-cols-2">
         <div className="space-y-1.5">
           <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
             <span className="text-slate-600">Nama Peserta Didik</span>
@@ -286,7 +309,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
             </tr>
           </thead>
           <tbody>
-            <tr className="bg-slate-50 font-bold text-slate-900">
+            <tr className="raport-section-row bg-slate-50 font-bold text-slate-900">
               <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
                 A. Kelompok Mata Pelajaran Umum
               </td>
@@ -316,7 +339,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
 
             {kelompokKeterampilanScores.length > 0 && (
               <>
-                <tr className="bg-slate-50 font-bold text-slate-900">
+                <tr className="raport-section-row bg-slate-50 font-bold text-slate-900">
                   <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
                     B. Kelompok Pemberdayaan dan Keterampilan (Integrasi P5)
                   </td>
@@ -345,9 +368,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
                 ))}
               </>
             )}
-          </tbody>
-          {showSkkColumn && (
-            <tfoot>
+            {showSkkColumn && (
               <tr className="bg-slate-100 font-extrabold text-slate-900">
                 <td colSpan={2} className="border border-slate-400 px-3 py-2 text-right">
                   Total Bobot SKK Semester Ini
@@ -357,8 +378,8 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
                   1 SKK setara 1 JP Tatap Muka / 2 JP Tutorial / 3 JP Mandiri (Permendikbudristek No. 12 Tahun 2024). Deskripsi capaian kompetensi mengacu pada Permendikbudristek No. 21 Tahun 2022 &amp; Panduan Pembelajaran dan Asesmen Kemendikbudristek.
                 </td>
               </tr>
-            </tfoot>
-          )}
+            )}
+          </tbody>
         </table>
       </div>
 
@@ -566,11 +587,12 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       </div>
       </div>
 
-      {/* Footer Dokumen Rapor (berulang otomatis di setiap halaman cetak) */}
-      <footer className="relative z-10 mt-6 flex items-center justify-between gap-4 border-t border-slate-300 pt-2 text-[10px] text-slate-500 print:fixed print:inset-x-0 print:bottom-0 print:mt-0 print:bg-white print:pt-1.5">
+      {/* Footer Pratinjau Layar (saat cetak memakai @page @bottom-left & @bottom-right di tepi bawah setiap halaman) */}
+      <footer className="raport-print-footer relative z-10 mt-6 flex items-center justify-between gap-4 border-t border-slate-300 pt-2 text-[10px] text-slate-500">
         <span className="truncate font-medium">{portalHost}</span>
         <span className="truncate text-right font-semibold text-slate-600">{footerRightLabel}</span>
       </footer>
-    </article>
+      </article>
+    </>
   );
 });

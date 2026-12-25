@@ -3637,6 +3637,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       {raportSubTab === "raport" && data && printTargetSiswa && printTargetPreview && (
         <div className="print-only">
           <RaportPreviewSheet
+            isPrintSheet
             sekolah={data.sekolah}
             kopSurat={data.kopSurat}
             waliKelasNama={data.waliKelasNama}

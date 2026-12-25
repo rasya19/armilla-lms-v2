@@ -771,18 +771,75 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
 }
 
 .print-only { display: none; }
+.raport-print-watermark-portal { display: none; }
 @media print {
-  @page { size: 215mm 330mm; margin: 12mm 14mm; }
+  @page {
+    size: 215mm 330mm;
+    margin: 8mm 8mm 14mm 8mm;
+  }
   .no-print, .dashboard-hero, aside, header.dashboard-header, nav[aria-label^="Navigasi"] { display: none !important; }
   .print-only { display: block !important; }
-  .dashboard-canvas, body, main { background: #ffffff !important; background-image: none !important; color: #0f172a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body, #root, .dashboard-canvas, main {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   .dashboard-canvas::before { display: none !important; }
-  .dashboard-canvas * { box-shadow: none !important; }
-  .dashboard-glass { background: transparent !important; border: 0 !important; padding: 0 !important; }
-  .print-sheet { border: 0 !important; border-radius: 0 !important; padding: 0 !important; margin: 0 !important; width: 100% !important; }
-  .print-sheet table { page-break-inside: auto; }
+  /* Reset overflow/transform/filter/backdrop-filter/contain inside #root so print layout never clips */
+  html, body, #root, #root *, .dashboard-canvas, .dashboard-canvas *, main {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    filter: none !important;
+    transform: none !important;
+    contain: none !important;
+  }
+  .dashboard-canvas, .dashboard-glass, main, section, article, .print-only, .print-sheet {
+    overflow: visible !important;
+  }
+  .dashboard-glass { background: transparent !important; border: 0 !important; padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .print-sheet { border: 0 !important; border-radius: 0 !important; padding: 0 0 10mm 0 !important; margin: 0 !important; width: 100% !important; max-width: none !important; background: transparent !important; overflow: visible !important; }
+  .print-sheet > div, .print-sheet .raport-identity-box { background-color: transparent !important; }
+  .print-sheet table { page-break-inside: auto; background: transparent !important; }
   .print-sheet thead { display: table-header-group; }
+  .print-sheet tfoot { display: table-footer-group; }
   .print-sheet tr, .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+  /* Keep table cells & boxes transparent in print so body-portal watermark is visible on page 1, 2, 3 */
+  .print-sheet th, .print-sheet td { background-color: transparent !important; }
+  .print-sheet thead tr { background-color: rgba(241, 245, 249, 0.45) !important; }
+  .print-sheet .raport-section-row { background-color: rgba(248, 250, 252, 0.4) !important; }
+  /* Body-level portal watermark: centered on every printed page */
+  .raport-print-watermark-portal {
+    display: block !important;
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    width: 280px !important;
+    opacity: 0.06 !important;
+    pointer-events: none !important;
+    z-index: 1 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .raport-print-watermark-portal img {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    object-fit: contain !important;
+  }
+  .raport-print-footer {
+    display: none !important;
+    border-top: none !important;
+  }
   .transcript-print-sheet { font-size: 10.5px !important; line-height: 1.25 !important; }
   .transcript-print-sheet .transcript-table th,
   .transcript-print-sheet .transcript-table td { padding: 2px 6px !important; line-height: 1.2 !important; }

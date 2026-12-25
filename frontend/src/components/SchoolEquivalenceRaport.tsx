@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Award,
   BookOpen,
@@ -1623,6 +1624,40 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     updateTitiMangsa(today, true);
     setNotice(`Titi Mangsa direset ke tanggal hari ini (${formatShortIdDate(today)}) dan dikunci.`);
   }
+
+  // Kunci scroll halaman belakang + sinkronkan ulang pengaturan local-first setiap kali modal dibuka
+  useEffect(() => {
+    if (!printSettingsOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    if (effectiveTahunId && settingsScopeKey) {
+      const scoped = readScopedEraporSettings(settingsScopeKey);
+      if (scoped) {
+        setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: scoped.titiMangsa }));
+        setTitiMangsaLockedByScope((prev) => ({
+          ...prev,
+          [settingsScopeKey]: Boolean(scoped.titiMangsaLocked && scoped.titiMangsa),
+        }));
+        setWatermarkMode(scoped.watermarkMode);
+        setWatermarkOpacity(scoped.watermarkOpacity);
+        setWatermarkSize(scoped.watermarkSize);
+        setPaperSize(scoped.paperSize);
+        setShowKopSurat(scoped.showKopSurat);
+        setShowSkkColumn(scoped.showSkkColumn);
+        setPaketCTrack(scoped.jurusan);
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPrintSettingsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [printSettingsOpen, effectiveTahunId, settingsScopeKey]);
 
   const handleSelectWatermarkMode = useCallback(
     (mode: RaportWatermarkMode) => {
@@ -3877,21 +3912,23 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         </div>
       )}
 
-      {printSettingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-pengaturan-cetak-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPrintSettingsOpen(false);
-          }}
-        >
+      {printSettingsOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className={`max-h-[88vh] w-full max-w-2xl flex flex-col overflow-hidden rounded-2xl shadow-xl ${
-              isDark ? "border border-slate-700 bg-slate-900 text-slate-100" : "bg-white text-slate-900"
-            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-pengaturan-cetak-title"
+            className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPrintSettingsOpen(false);
+            }}
           >
+            <div
+              className={`relative flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-2xl ${
+                isDark ? "border border-slate-700 bg-slate-900 text-slate-100" : "bg-white text-slate-900"
+              }`}
+            >
             {/* Header (tetap / shrink-0) */}
             <div
               className={`flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5 ${
@@ -4217,8 +4254,9 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
               </div>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Floating Toast Konfirmasi Simpan Pengaturan (tampil saat modal sudah ditutup) */}
       {settingsToast && !printSettingsOpen && (

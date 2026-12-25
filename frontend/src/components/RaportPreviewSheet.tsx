@@ -272,46 +272,46 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
             * Memuat sebagian mata pelajaran hasil konversi nilai leger pindahan
           </p>
         )}
-        <p className="mt-1 text-xs font-semibold text-slate-700">
+        <p className="mt-1 text-xs font-semibold text-slate-900">
           Kurikulum Merdeka · {programDisplayLabel} · Tahun Pelajaran {tahunLabel}
         </p>
       </div>
 
       {/* Identitas Pokok Rapor (Simetris & Presisi — Titik Dua Lurus Vertikal) */}
-      <div className={`raport-identity-box print-avoid-break ${showKopSurat ? "mt-4" : "mt-2.5"} grid gap-x-8 gap-y-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-3 text-xs sm:grid-cols-2`}>
+      <div className={`raport-identity-box print-avoid-break ${showKopSurat ? "mt-4" : "mt-2.5"} grid gap-x-8 gap-y-2 rounded-xl border border-slate-800 bg-neutral-50/70 px-4 py-3 text-xs text-slate-900 sm:grid-cols-2`}>
         <div className="space-y-1.5">
           <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
-            <span className="text-slate-600">Nama Peserta Didik</span>
-            <span className="text-center font-semibold text-slate-600">:</span>
+            <span className="text-slate-900">Nama Peserta Didik</span>
+            <span className="text-center font-semibold text-slate-900">:</span>
             <span className="font-bold text-slate-950">{siswa.nama.trim()}</span>
           </div>
           <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
-            <span className="text-slate-600">NISN / No. Induk</span>
-            <span className="text-center font-semibold text-slate-600">:</span>
+            <span className="text-slate-900">NISN / No. Induk</span>
+            <span className="text-center font-semibold text-slate-900">:</span>
             <span className="font-mono font-bold text-slate-950">{(siswa.nisn || "-").trim()}</span>
           </div>
           <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
-            <span className="text-slate-600">Satuan Pendidikan</span>
-            <span className="text-center font-semibold text-slate-600">:</span>
+            <span className="text-slate-900">Satuan Pendidikan</span>
+            <span className="text-center font-semibold text-slate-900">:</span>
             <span className="font-semibold text-slate-900">{schoolName.trim()}</span>
           </div>
         </div>
         <div className="space-y-1.5">
           <div className="grid grid-cols-[108px_12px_minmax(0,1fr)] items-baseline">
-            <span className="text-slate-600">Kelas / Fase</span>
-            <span className="text-center font-semibold text-slate-600">:</span>
+            <span className="text-slate-900">Kelas / Fase</span>
+            <span className="text-center font-semibold text-slate-900">:</span>
             <span className="font-bold text-slate-950">{`${kelasName} / ${faseLabel}`.trim()}</span>
           </div>
           <div className="grid grid-cols-[108px_12px_minmax(0,1fr)] items-baseline">
-            <span className="text-slate-600">Semester / TA</span>
-            <span className="text-center font-semibold text-slate-600">:</span>
+            <span className="text-slate-900">Semester / TA</span>
+            <span className="text-center font-semibold text-slate-900">:</span>
             <span className="font-semibold text-slate-900">
               {semesterLabel && tahunNama ? `${semesterLabel} / ${tahunNama}` : "-"}
             </span>
           </div>
           <div className="grid grid-cols-[108px_12px_minmax(0,1fr)] items-baseline">
-            <span className="text-slate-600">NPSN</span>
-            <span className="text-center font-semibold text-slate-600">:</span>
+            <span className="text-slate-900">NPSN</span>
+            <span className="text-center font-semibold text-slate-900">:</span>
             <span className="font-mono font-semibold text-slate-900">{schoolNpsn.trim()}</span>
           </div>
         </div>
@@ -319,7 +319,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
 
       {/* Tabel Capaian Intrakurikuler Kurikulum Merdeka Kesetaraan */}
       <div className="mt-4 overflow-x-auto">
-        <table className="w-full min-w-[620px] table-fixed border-collapse border border-slate-400 text-left text-xs">
+        <table className="w-full min-w-[620px] table-fixed border-collapse border border-slate-800 text-left text-xs">
           <colgroup>
             <col className="w-[5%]" />
             <col className={showSkkColumn ? "w-[23%]" : "w-[25%]"} />
@@ -328,33 +328,33 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
             <col className={showSkkColumn ? "w-[55%]" : "w-[60%]"} />
           </colgroup>
           <thead>
-            <tr className="bg-slate-100 font-extrabold text-slate-900">
-              <th className="border border-slate-400 px-1.5 py-2 text-center">No</th>
-              <th className="border border-slate-400 px-2.5 py-2">Mata Pelajaran</th>
-              {showSkkColumn && <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Bobot SKK</th>}
-              <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Nilai Akhir</th>
-              <th className="border border-slate-400 px-3 py-2">Capaian Kompetensi</th>
+            <tr className="bg-neutral-100 font-extrabold text-slate-950">
+              <th className="border border-slate-800 px-1.5 py-2 text-center">No</th>
+              <th className="border border-slate-800 px-2.5 py-2">Mata Pelajaran</th>
+              {showSkkColumn && <th className="border border-slate-800 px-1.5 py-2 text-center leading-tight">Bobot SKK</th>}
+              <th className="border border-slate-800 px-1.5 py-2 text-center leading-tight">Nilai Akhir</th>
+              <th className="border border-slate-800 px-3 py-2">Capaian Kompetensi</th>
             </tr>
           </thead>
           <tbody>
-            <tr className="raport-section-row bg-slate-50 font-bold text-slate-900">
-              <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
+            <tr className="raport-section-row bg-neutral-50 font-bold text-slate-950">
+              <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-800 px-3 py-1.5 text-[11px] uppercase tracking-wide">
                 A. Kelompok Mata Pelajaran Umum
               </td>
             </tr>
             {umumRows.map((row, index) => (
               <tr key={row.mapel.id}>
-                <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{index + 1}</td>
-                <td className="break-words border border-slate-400 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">
+                <td className="border border-slate-800 px-1.5 py-2 text-center align-top tabular-nums">{index + 1}</td>
+                <td className="break-words border border-slate-800 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">
                   {row.mapel.nama}
                 </td>
                 {showSkkColumn && (
-                  <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
+                  <td className="border border-slate-800 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
                 )}
-                <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
+                <td className="border border-slate-800 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
                   {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
                 </td>
-                <td className="break-words border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
+                <td className="break-words border border-slate-800 px-3 py-1.5 align-top leading-[1.3] text-slate-900">
                   {buildRaportCompetencyNarrative({
                     mapelNama: row.mapel.nama,
                     nilaiAkhir: row.nilaiAkhir,
@@ -367,24 +367,24 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
 
             {kelompokKeterampilanScores.length > 0 && (
               <>
-                <tr className="raport-section-row bg-slate-50 font-bold text-slate-900">
-                  <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
+                <tr className="raport-section-row bg-neutral-50 font-bold text-slate-950">
+                  <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-800 px-3 py-1.5 text-[11px] uppercase tracking-wide">
                     B. Kelompok Pemberdayaan dan Keterampilan (Integrasi P5)
                   </td>
                 </tr>
                 {kelompokKeterampilanScores.map((row, index) => (
                   <tr key={row.mapel.id}>
-                    <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{index + 1}</td>
-                    <td className="break-words border border-slate-400 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">
+                    <td className="border border-slate-800 px-1.5 py-2 text-center align-top tabular-nums">{index + 1}</td>
+                    <td className="break-words border border-slate-800 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">
                       {row.mapel.nama}
                     </td>
                     {showSkkColumn && (
-                      <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
+                      <td className="border border-slate-800 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
                     )}
-                    <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
+                    <td className="border border-slate-800 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
                       {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
                     </td>
-                    <td className="break-words border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
+                    <td className="break-words border border-slate-800 px-3 py-1.5 align-top leading-[1.3] text-slate-900">
                       {buildRaportCompetencyNarrative({
                         mapelNama: row.mapel.nama,
                         nilaiAkhir: row.nilaiAkhir,
@@ -397,12 +397,12 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
               </>
             )}
             {showSkkColumn && (
-              <tr className="bg-slate-100 font-extrabold text-slate-900">
-                <td colSpan={2} className="border border-slate-400 px-3 py-2 text-right">
+              <tr className="bg-neutral-100 font-extrabold text-slate-950">
+                <td colSpan={2} className="border border-slate-800 px-3 py-2 text-right">
                   Total Bobot SKK Semester Ini
                 </td>
-                <td className="border border-slate-400 px-2 py-2 text-center tabular-nums">{totalSkk} SKK</td>
-                <td colSpan={2} className="border border-slate-400 px-3 py-2 text-[11px] font-medium text-slate-600">
+                <td className="border border-slate-800 px-2 py-2 text-center tabular-nums">{totalSkk} SKK</td>
+                <td colSpan={2} className="border border-slate-800 px-3 py-2 text-[11px] font-medium text-slate-900">
                   1 SKK setara 1 JP Tatap Muka / 2 JP Tutorial / 3 JP Mandiri (Permendikbudristek No. 12 Tahun 2024). Deskripsi capaian kompetensi mengacu pada Permendikbudristek No. 21 Tahun 2022 &amp; Panduan Pembelajaran dan Asesmen Kemendikbudristek.
                 </td>
               </tr>
@@ -418,24 +418,24 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
             C. Capaian Projek / Karakter (P5 / Pemberdayaan &amp; Keterampilan)
           </h4>
           {raportExtra.p5.judulTemaUtama.trim() && (
-            <span className="text-[11px] font-semibold text-slate-700">
+            <span className="text-[11px] font-semibold text-slate-900">
               Tema / Judul Projek: <strong className="text-slate-950">{raportExtra.p5.judulTemaUtama.trim()}</strong>
             </span>
           )}
         </div>
-        <table className="w-full border-collapse border border-slate-400 text-left text-xs">
+        <table className="w-full border-collapse border border-slate-800 text-left text-xs">
           <thead>
-            <tr className="bg-slate-100 font-extrabold text-slate-900">
-              <th className="w-10 border border-slate-400 px-2 py-1.5 text-center">No</th>
-              <th className="w-56 border border-slate-400 px-3 py-1.5">Dimensi / Elemen &amp; Projek</th>
-              <th className="w-36 border border-slate-400 px-2.5 py-1.5 text-center">Tingkat Capaian</th>
-              <th className="border border-slate-400 px-3 py-1.5">Deskripsi Capaian</th>
+            <tr className="bg-neutral-100 font-extrabold text-slate-950">
+              <th className="w-10 border border-slate-800 px-2 py-1.5 text-center">No</th>
+              <th className="w-56 border border-slate-800 px-3 py-1.5">Dimensi / Elemen &amp; Projek</th>
+              <th className="w-36 border border-slate-800 px-2.5 py-1.5 text-center">Tingkat Capaian</th>
+              <th className="border border-slate-800 px-3 py-1.5">Deskripsi Capaian</th>
             </tr>
           </thead>
           <tbody>
             {raportExtra.p5.items.length === 0 ? (
               <tr>
-                <td colSpan={4} className="border border-slate-400 px-3 py-2 text-center italic text-slate-500">
+                <td colSpan={4} className="border border-slate-800 px-3 py-2 text-center italic text-slate-500">
                   Belum ada catatan capaian projek P5 / pemberdayaan &amp; keterampilan pada semester berjalan.
                 </td>
               </tr>
@@ -451,15 +451,15 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
                 });
                 return (
                   <tr key={item.id}>
-                    <td className="border border-slate-400 px-2 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
-                    <td className="border border-slate-400 px-3 py-1.5 align-top">
+                    <td className="border border-slate-800 px-2 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
+                    <td className="border border-slate-800 px-3 py-1.5 align-top">
                       <p className="font-semibold text-slate-900">{dimMeta.label}</p>
-                      {projekTitle && <p className="mt-0.5 text-[11px] text-slate-600">Projek: {projekTitle}</p>}
+                      {projekTitle && <p className="mt-0.5 text-[11px] text-slate-900">Projek: {projekTitle}</p>}
                     </td>
-                    <td className="border border-slate-400 px-2 py-1.5 text-center align-top font-bold text-slate-900">
+                    <td className="border border-slate-800 px-2 py-1.5 text-center align-top font-bold text-slate-900">
                       {getP5LevelLabel(item.tingkatCapaian)}
                     </td>
-                    <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
+                    <td className="border border-slate-800 px-3 py-1.5 align-top leading-[1.3] text-slate-900">
                       {narrative}
                     </td>
                   </tr>
@@ -469,9 +469,9 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
           </tbody>
         </table>
         {p5ProcessText && (
-          <div className="rounded-lg border border-slate-400 bg-slate-50/70 px-3 py-2 text-xs">
+          <div className="rounded-lg border border-slate-800 bg-slate-50/70 px-3 py-2 text-xs">
             <span className="font-extrabold text-slate-900">Catatan Proses Projek: </span>
-            <span className="leading-[1.3] text-slate-700">{p5ProcessText}</span>
+            <span className="leading-[1.3] text-slate-900">{p5ProcessText}</span>
           </div>
         )}
       </div>
@@ -481,33 +481,33 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
         <h4 className="mb-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-900">
           D. Ekstrakurikuler / Pengembangan Diri
         </h4>
-        <table className="w-full border-collapse border border-slate-400 text-left text-xs">
+        <table className="w-full border-collapse border border-slate-800 text-left text-xs">
           <thead>
-            <tr className="bg-slate-100 font-extrabold text-slate-900">
-              <th className="w-10 border border-slate-400 px-2.5 py-1.5 text-center">No</th>
-              <th className="w-52 border border-slate-400 px-3 py-1.5">Kegiatan</th>
-              <th className="w-28 border border-slate-400 px-2.5 py-1.5 text-center">Predikat</th>
-              <th className="border border-slate-400 px-3 py-1.5">Keterangan</th>
+            <tr className="bg-neutral-100 font-extrabold text-slate-950">
+              <th className="w-10 border border-slate-800 px-2.5 py-1.5 text-center">No</th>
+              <th className="w-52 border border-slate-800 px-3 py-1.5">Kegiatan</th>
+              <th className="w-28 border border-slate-800 px-2.5 py-1.5 text-center">Predikat</th>
+              <th className="border border-slate-800 px-3 py-1.5">Keterangan</th>
             </tr>
           </thead>
           <tbody>
             {raportExtra.ekstrakurikuler.length === 0 ? (
               <tr>
-                <td colSpan={4} className="border border-slate-400 px-3 py-2 text-center italic text-slate-500">
+                <td colSpan={4} className="border border-slate-800 px-3 py-2 text-center italic text-slate-500">
                   Belum ada kegiatan ekstrakurikuler pada semester berjalan.
                 </td>
               </tr>
             ) : (
               raportExtra.ekstrakurikuler.map((item, idx) => (
                 <tr key={item.id}>
-                  <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
-                  <td className="border border-slate-400 px-3 py-1.5 align-top font-semibold text-slate-900">
+                  <td className="border border-slate-800 px-2.5 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
+                  <td className="border border-slate-800 px-3 py-1.5 align-top font-semibold text-slate-900">
                     {item.kegiatan || "-"}
                   </td>
-                  <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top font-bold text-slate-900">
+                  <td className="border border-slate-800 px-2.5 py-1.5 text-center align-top font-bold text-slate-900">
                     {item.predikat || "Baik"}
                   </td>
-                  <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
+                  <td className="border border-slate-800 px-3 py-1.5 align-top leading-[1.3] text-slate-900">
                     {buildEkskulDescription({
                       kegiatan: item.kegiatan,
                       predikat: item.predikat,
@@ -524,29 +524,29 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       {/* E. Prestasi (Full-Width, di bawah Ekstrakurikuler) */}
       <div className="raport-section-block print-avoid-break mt-4">
         <h4 className="mb-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-900">E. Prestasi</h4>
-        <table className="w-full border-collapse border border-slate-400 text-left text-xs">
+        <table className="w-full border-collapse border border-slate-800 text-left text-xs">
           <thead>
-            <tr className="bg-slate-100 font-extrabold text-slate-900">
-              <th className="w-10 border border-slate-400 px-2.5 py-1.5 text-center">No</th>
-              <th className="w-60 border border-slate-400 px-3 py-1.5">Jenis Prestasi</th>
-              <th className="border border-slate-400 px-3 py-1.5">Keterangan</th>
+            <tr className="bg-neutral-100 font-extrabold text-slate-950">
+              <th className="w-10 border border-slate-800 px-2.5 py-1.5 text-center">No</th>
+              <th className="w-60 border border-slate-800 px-3 py-1.5">Jenis Prestasi</th>
+              <th className="border border-slate-800 px-3 py-1.5">Keterangan</th>
             </tr>
           </thead>
           <tbody>
             {raportExtra.prestasi.length === 0 ? (
               <tr>
-                <td colSpan={3} className="border border-slate-400 px-3 py-2 text-center italic text-slate-500">
+                <td colSpan={3} className="border border-slate-800 px-3 py-2 text-center italic text-slate-500">
                   Belum ada catatan prestasi pada semester berjalan.
                 </td>
               </tr>
             ) : (
               raportExtra.prestasi.map((item, idx) => (
                 <tr key={item.id}>
-                  <td className="border border-slate-400 px-2.5 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
-                  <td className="border border-slate-400 px-3 py-1.5 align-top font-semibold text-slate-900">
+                  <td className="border border-slate-800 px-2.5 py-1.5 text-center align-top tabular-nums">{idx + 1}</td>
+                  <td className="border border-slate-800 px-3 py-1.5 align-top font-semibold text-slate-900">
                     {item.jenis || "-"}
                   </td>
-                  <td className="border border-slate-400 px-3 py-1.5 align-top leading-[1.3] text-slate-700">
+                  <td className="border border-slate-800 px-3 py-1.5 align-top leading-[1.3] text-slate-900">
                     {item.keterangan || "-"}
                   </td>
                 </tr>
@@ -560,28 +560,28 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       <div className="raport-closing-group print-avoid-break">
         {/* Catatan Wali Kelas, Ketidakhadiran & Keputusan */}
         <div className="raport-section-block print-avoid-break mt-4 grid gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-400 p-3 text-xs sm:col-span-2">
+          <div className="rounded-xl border border-slate-800 p-3 text-xs sm:col-span-2">
             <p className="font-extrabold text-slate-900">Catatan Wali Kelas / Tutor Pembimbing</p>
-            <p className="mt-1 leading-[1.3] text-slate-700">{catatanWali}</p>
+            <p className="mt-1 leading-[1.3] text-slate-900">{catatanWali}</p>
             <p className="mt-3 border-t border-slate-200 pt-2 text-xs">
-              <span className="font-bold text-slate-700">Keputusan Semester:</span>{" "}
+              <span className="font-bold text-slate-900">Keputusan Semester:</span>{" "}
               <strong className="text-slate-950">{statusKenaikanLabel}</strong>
             </p>
           </div>
-          <div className="rounded-xl border border-slate-400 p-3 text-xs">
+          <div className="rounded-xl border border-slate-800 p-3 text-xs">
             <p className="font-extrabold text-slate-900">Ketidakhadiran</p>
             <table className="mt-2 w-full text-xs">
               <tbody>
                 <tr className="border-b border-slate-200">
-                  <td className="py-1 text-slate-600">Sakit</td>
+                  <td className="py-1 text-slate-900">Sakit</td>
                   <td className="py-1 text-right font-semibold tabular-nums">: {attendance.sakit} hari</td>
                 </tr>
                 <tr className="border-b border-slate-200">
-                  <td className="py-1 text-slate-600">Izin</td>
+                  <td className="py-1 text-slate-900">Izin</td>
                   <td className="py-1 text-right font-semibold tabular-nums">: {attendance.izin} hari</td>
                 </tr>
                 <tr>
-                  <td className="py-1 text-slate-600">Tanpa Keterangan</td>
+                  <td className="py-1 text-slate-900">Tanpa Keterangan</td>
                   <td className="py-1 text-right font-semibold tabular-nums">: {attendance.alpa} hari</td>
                 </tr>
               </tbody>
@@ -592,19 +592,19 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
         {/* Blok Pengesahan Tanda Tangan Siap Cetak */}
         <div className="raport-signature-block print-avoid-break mt-8 grid grid-cols-3 items-end gap-4 text-center text-xs">
           <div>
-            <p className="text-slate-600">Mengetahui,</p>
+            <p className="text-slate-900">Mengetahui,</p>
             <p className="font-bold text-slate-900">Orang Tua / Wali</p>
             <div className="h-16 print:h-12" />
-            <p className="mx-auto w-40 border-b border-slate-800 pb-0.5 font-semibold text-slate-700">&nbsp;</p>
+            <p className="mx-auto w-40 border-b border-slate-800 pb-0.5 font-semibold text-slate-900">&nbsp;</p>
           </div>
           <div className="flex flex-col items-center justify-end">
-            <p className="text-slate-600">Mengetahui,</p>
+            <p className="text-slate-900">Mengetahui,</p>
             <p className="font-bold text-slate-900">Kepala {schoolName}</p>
             <div className="h-16 print:h-12" />
             <p className="font-bold underline">{sekolah.kepalaSekolah || "Kepala PKBM"}</p>
           </div>
           <div>
-            <p className="text-slate-600">
+            <p className="text-slate-900">
               {(sekolah.kabupatenKota || "Setempat")
                 .replace(/^(?:Kabupaten|Kab\.?|Kota\s+(?:Adm\.?|Administrasi)|Kota)\s+/i, "")
                 .trim() || "Setempat"}
@@ -621,7 +621,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       {/* Footer Pratinjau Layar (saat cetak memakai @page @bottom-left & @bottom-right di tepi bawah setiap halaman) */}
       <footer className="raport-print-footer relative z-10 mt-6 flex items-center justify-between gap-4 border-t border-slate-300 pt-2 text-[10px] text-slate-500">
         <span className="truncate font-medium">{portalHost}</span>
-        <span className="truncate text-right font-semibold text-slate-600">{footerRightLabel}</span>
+        <span className="truncate text-right font-semibold text-slate-900">{footerRightLabel}</span>
       </footer>
       </article>
     </>

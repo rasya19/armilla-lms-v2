@@ -814,8 +814,25 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
   .print-sheet tr, .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
   /* Keep table cells & boxes transparent in print so body-portal watermark is visible on page 1, 2, 3 */
   .print-sheet th, .print-sheet td { background-color: transparent !important; }
-  .print-sheet thead tr { background-color: rgba(241, 245, 249, 0.45) !important; }
-  .print-sheet .raport-section-row { background-color: rgba(248, 250, 252, 0.4) !important; }
+  .print-sheet thead tr { background-color: rgba(0, 0, 0, 0.04) !important; }
+  .print-sheet .raport-section-row { background-color: rgba(0, 0, 0, 0.025) !important; }
+  /* Paksa warna teks & border rapor hitam pekat (#000000) saat print agar tidak kebiruan */
+  .raport-print-sheet,
+  .raport-print-sheet p,
+  .raport-print-sheet span,
+  .raport-print-sheet h3,
+  .raport-print-sheet h4,
+  .raport-print-sheet th,
+  .raport-print-sheet td {
+    color: #000000 !important;
+  }
+  .raport-print-sheet table,
+  .raport-print-sheet th,
+  .raport-print-sheet td,
+  .raport-print-sheet .raport-identity-box,
+  .raport-print-sheet .raport-closing-group > div > div {
+    border-color: #000000 !important;
+  }
   /* Body-level portal watermark: centered on every printed page */
   .raport-print-watermark-portal {
     display: block !important;

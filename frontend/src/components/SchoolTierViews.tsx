@@ -912,8 +912,10 @@ export function SchoolThemeIdentityView({
       }
       invalidateCache(["/api/sekolah/identitas", "/api/sekolah/pengaturan"]);
       setMessage("Identitas portal lembaga berhasil disimpan.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (failure: unknown) {
       setError(describeFetchError(failure, "Identitas portal lembaga gagal disimpan."));
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setFormBusy(false);
     }
@@ -980,13 +982,15 @@ export function SchoolThemeIdentityView({
           });
         }
       }
-      invalidateCache(["/api/sekolah/identitas", "/api/sekolah/pengaturan"]);
+      invalidateCache(["/api/sekolah/identitas", "/api/sekolah/pengaturan", "/api/sekolah/kop-surat", "/api/sekolah/raport"]);
       setMessage(
         body?.message ||
           "Konfigurasi kop surat dan logo PKBM berhasil disimpan untuk portal serta seluruh dokumen cetak resmi.",
       );
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (failure) {
       setError(describeFetchError(failure, "Konfigurasi kop surat gagal disimpan."));
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setKopBusy(false);
     }
@@ -1591,6 +1595,17 @@ export function SchoolThemeIdentityView({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {(message || error) && (
+        <div
+          role={error ? "alert" : "status"}
+          className={`no-print fixed right-4 bottom-20 z-[60] flex max-w-sm items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-extrabold text-white shadow-lg md:bottom-6 ${
+            error ? "border-rose-300 bg-rose-600" : "border-emerald-300 bg-emerald-600"
+          }`}
+        >
+          <span>{error || message}</span>
         </div>
       )}
     </section>

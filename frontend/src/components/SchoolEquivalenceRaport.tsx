@@ -1227,6 +1227,25 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
   const [titiMangsaLockedByScope, setTitiMangsaLockedByScope] = useState<Record<string, boolean>>({});
   const [titiMangsaErrors, setTitiMangsaErrors] = useState<Record<string, string>>({});
   const [printSettingsOpen, setPrintSettingsOpen] = useState(false);
+  const [settingsToast, setSettingsToast] = useState("");
+  const settingsToastTimerRef = useRef<number | null>(null);
+  const showSettingsToast = useCallback((msg: string) => {
+    setSettingsToast(msg);
+    if (settingsToastTimerRef.current !== null) {
+      window.clearTimeout(settingsToastTimerRef.current);
+    }
+    settingsToastTimerRef.current = window.setTimeout(() => {
+      setSettingsToast("");
+      settingsToastTimerRef.current = null;
+    }, 3500);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (settingsToastTimerRef.current !== null) {
+        window.clearTimeout(settingsToastTimerRef.current);
+      }
+    };
+  }, []);
   const [watermarkMode, setWatermarkMode] = useState<RaportWatermarkMode>(() => {
     try {
       const saved = window.localStorage.getItem("siput_raport_watermark_mode");
@@ -1541,6 +1560,11 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       setTitiMangsaLockedByScope((prev) => ({ ...prev, [settingsScopeKey]: nextLocked }));
     }
     persistScopedSettings({ titiMangsa: value, titiMangsaLocked: nextLocked });
+    showSettingsToast(
+      value
+        ? `Titi Mangsa (${formatShortIdDate(value)}) berhasil disimpan & dikunci.`
+        : "Titi Mangsa dikosongkan (otomatis tanggal hari ini).",
+    );
   }
 
   function handleResetTitiMangsaToday() {
@@ -1553,24 +1577,28 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     (mode: RaportWatermarkMode) => {
       setWatermarkMode(mode);
       persistScopedSettings({ watermarkMode: mode });
+      const label = mode === "logo_lembaga" ? "Logo Lembaga" : mode === "tut_wuri" ? "Tut Wuri Handayani" : "Tanpa Watermark";
+      showSettingsToast(`Pengaturan Watermark (${label}) berhasil disimpan.`);
     },
-    [persistScopedSettings],
+    [persistScopedSettings, showSettingsToast],
   );
 
   const handleToggleKopSurat = useCallback(
     (next: boolean) => {
       setShowKopSurat(next);
       persistScopedSettings({ showKopSurat: next });
+      showSettingsToast(`Pengaturan Kop Surat (${next ? "Tampilkan" : "Tanpa Kop"}) berhasil disimpan.`);
     },
-    [persistScopedSettings],
+    [persistScopedSettings, showSettingsToast],
   );
 
   const handleToggleSkkColumn = useCallback(
     (next: boolean) => {
       setShowSkkColumn(next);
       persistScopedSettings({ showSkkColumn: next });
+      showSettingsToast(`Pengaturan Kolom Bobot SKK (${next ? "Tampil" : "Disembunyikan"}) berhasil disimpan.`);
     },
-    [persistScopedSettings],
+    [persistScopedSettings, showSettingsToast],
   );
 
   const uniqueYearNames = useMemo(() => {
@@ -2101,6 +2129,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
   function handleSelectPaketCTrack(next: PaketCTrack) {
     setPaketCTrack(next);
     persistScopedSettings({ jurusan: next });
+    showSettingsToast(`Pengaturan Jurusan Paket C (${next}) berhasil disimpan.`);
   }
 
   async function seedStandardSubjects() {
@@ -3984,34 +4013,57 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
             {/* Footer (tetap / shrink-0, wajib terlihat penuh) */}
             <div
-              className={`flex shrink-0 justify-end gap-2 border-t px-5 py-3 ${
+              className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-5 py-3 ${
                 isDark ? "border-slate-700/80 bg-slate-900" : "border-slate-200 bg-slate-50/70"
               }`}
             >
-              <button
-                type="button"
-                onClick={() => setPrintSettingsOpen(false)}
-                className={`rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
-                  isDark
-                    ? "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  persistScopedSettings({ titiMangsaLocked: Boolean(titiMangsa) });
-                  setPrintSettingsOpen(false);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-sky-800 cursor-pointer"
-              >
-                <CheckCircle2 size={14} />
-                Simpan &amp; Tutup
-              </button>
+              <div className="min-w-0 flex-1">
+                {settingsToast && (
+                  <p role="status" className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                    <CheckCircle2 size={13} className="shrink-0" />
+                    <span className="truncate">{settingsToast}</span>
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPrintSettingsOpen(false)}
+                  className={`rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                    isDark
+                      ? "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    persistScopedSettings({ titiMangsaLocked: Boolean(titiMangsa) });
+                    setPrintSettingsOpen(false);
+                    setNotice("Pengaturan Cetak & E-Rapor berhasil disimpan.");
+                    showSettingsToast("Pengaturan Cetak & E-Rapor berhasil disimpan.");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-sky-800 cursor-pointer"
+                >
+                  <CheckCircle2 size={14} />
+                  Simpan &amp; Tutup
+                </button>
+              </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Floating Toast Konfirmasi Simpan Pengaturan (tampil saat modal sudah ditutup) */}
+      {settingsToast && !printSettingsOpen && (
+        <div
+          role="status"
+          className="no-print fixed right-4 bottom-20 z-[60] flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-lg md:bottom-6"
+        >
+          <CheckCircle2 size={15} className="shrink-0" />
+          <span>{settingsToast}</span>
         </div>
       )}
 

@@ -23,6 +23,7 @@ import {
   Trash2,
   Unlock,
   UserCheck,
+  X,
 } from "lucide-react";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
 import { useGlassConfirm } from "./GlassConfirm";
@@ -3760,62 +3761,92 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       )}
 
       {printSettingsOpen && (
-        <SchoolModal
-          title="Pengaturan Cetak & E-Rapor"
-          titleIcon={<SlidersHorizontal size={18} className="text-sky-700" />}
-          onClose={() => setPrintSettingsOpen(false)}
-          wide
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-pengaturan-cetak-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPrintSettingsOpen(false);
+          }}
         >
-          <div className="space-y-4 text-xs">
-            {/* 1. Titi Mangsa Rapor + Lock + Reset Hari Ini */}
-            <div className={`rounded-2xl border p-3.5 ${isDark ? "border-slate-700 bg-slate-900/70" : "border-slate-200 bg-slate-50/70"}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="modal-titi-mangsa" className="font-extrabold text-sm">
-                  Titi Mangsa Rapor
-                </label>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    titiMangsaLocked
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-amber-100 text-amber-900"
-                  }`}
-                >
-                  {titiMangsaLocked ? <Lock size={11} /> : <Unlock size={11} />}
-                  {titiMangsaLocked ? "Terkunci (Lokal)" : "Belum Dikunci"}
-                </span>
+          <div
+            className={`max-h-[88vh] w-full max-w-2xl flex flex-col overflow-hidden rounded-2xl shadow-xl ${
+              isDark ? "border border-slate-700 bg-slate-900 text-slate-100" : "bg-white text-slate-900"
+            }`}
+          >
+            {/* Header (tetap / shrink-0) */}
+            <div
+              className={`flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5 ${
+                isDark ? "border-slate-700/80" : "border-slate-200"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal size={18} className="text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                <h2 id="modal-pengaturan-cetak-title" className="text-base font-extrabold">
+                  Pengaturan Cetak &amp; E-Rapor
+                </h2>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <input
-                  id="modal-titi-mangsa"
-                  type="date"
-                  value={titiMangsa}
-                  disabled={loading || !effectiveTahunId}
-                  onChange={(e) => updateTitiMangsa(e.target.value, true)}
-                  className={`flex-1 min-w-[170px] ${inputClass(isDark)}`}
-                />
-                <button
-                  type="button"
-                  disabled={loading || !effectiveTahunId}
-                  onClick={handleResetTitiMangsaToday}
-                  className={`mt-1 inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
-                    isDark
-                      ? "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <RotateCcw size={13} />
-                  Reset ke Tanggal Hari Ini
-                </button>
-              </div>
-              <p className={`mt-2 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                Tersimpan otomatis per semester ({activeYearName || "-"} · {activeSemesterValue}) di browser ini dan <strong>terkunci</strong> agar tidak tertimpa saat reload, ganti tab, atau ganti kelas.
-              </p>
+              <button
+                type="button"
+                aria-label="Tutup pengaturan cetak"
+                onClick={() => setPrintSettingsOpen(false)}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition cursor-pointer ${
+                  isDark ? "text-slate-400 hover:bg-slate-800 hover:text-white" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            {/* 2. Watermark Lembar Rapor */}
-            <div className="space-y-2">
-              <p className="font-extrabold">Watermark Lembar Rapor</p>
-              <div className="flex flex-wrap gap-2">
+            {/* Body (scrollable) */}
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-xs">
+              {/* 1. Titi Mangsa Rapor + Badge Terkunci + Reset Hari Ini dalam 1 baris flex-wrap */}
+              <div className={`rounded-xl border p-3 ${isDark ? "border-slate-700 bg-slate-950/50" : "border-slate-200 bg-slate-50/70"}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="modal-titi-mangsa" className="font-extrabold">
+                    Titi Mangsa Rapor
+                  </label>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      titiMangsaLocked ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"
+                    }`}
+                  >
+                    {titiMangsaLocked ? <Lock size={10} /> : <Unlock size={10} />}
+                    {titiMangsaLocked ? "Terkunci (Lokal)" : "Otomatis"}
+                  </span>
+                  <input
+                    id="modal-titi-mangsa"
+                    type="date"
+                    value={titiMangsa}
+                    disabled={loading || !effectiveTahunId}
+                    onChange={(e) => updateTitiMangsa(e.target.value, true)}
+                    className={`min-w-[150px] flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                      isDark ? "border-slate-700 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-900"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    disabled={loading || !effectiveTahunId}
+                    onClick={handleResetTitiMangsaToday}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                      isDark
+                        ? "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <RotateCcw size={12} />
+                    Reset ke Tanggal Hari Ini
+                  </button>
+                </div>
+                <p className={`mt-1.5 text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                  Tersimpan lokal untuk {activeYearName || "-"} ({activeSemesterValue}); terkunci saat reload, ganti tab, atau ganti kelas.
+                </p>
+              </div>
+
+              {/* 2. Watermark Lembar Rapor */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-extrabold mr-1">Watermark:</span>
                 {(
                   [
                     { id: "logo_lembaga", label: "Logo Lembaga" },
@@ -3828,7 +3859,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                     type="button"
                     aria-pressed={watermarkMode === opt.id}
                     onClick={() => handleSelectWatermarkMode(opt.id)}
-                    className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                    className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
                       watermarkMode === opt.id
                         ? "bg-sky-700 text-white shadow-xs"
                         : isDark
@@ -3839,77 +3870,81 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                     {opt.label}
                   </button>
                 ))}
+                {watermarkMode === "logo_lembaga" && !(data?.kopSurat?.logoUrl || data?.sekolah?.logoUrl) && (
+                  <span className="w-full text-[11px] font-semibold text-amber-700">
+                    Logo lembaga belum diunggah — unggah di Pengaturan Lembaga atau pilih Tut Wuri Handayani.
+                  </span>
+                )}
               </div>
-              {watermarkMode === "logo_lembaga" && !(data?.kopSurat?.logoUrl || data?.sekolah?.logoUrl) && (
-                <p className="text-[11px] font-semibold text-amber-700">
-                  Logo lembaga belum diunggah — unggah di Pengaturan Lembaga / Kop Surat atau pilih Tut Wuri Handayani.
-                </p>
-              )}
-            </div>
 
-            {/* 3. Toggle Kop Surat & Kolom Bobot SKK */}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${isDark ? "border-slate-700 bg-slate-900/60" : "border-slate-200 bg-white"}`}>
-                <div>
-                  <p className="font-extrabold">Kop Surat Rapor</p>
-                  <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                    {showKopSurat ? "Ditampilkan di atas rapor" : "Disembunyikan (tanpa kop)"}
-                  </p>
-                </div>
+              {/* 3. Chip/Toggle Ringkas Sejajar: Kop Surat Rapor & Kolom Bobot SKK */}
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   role="switch"
                   aria-checked={showKopSurat}
                   onClick={() => handleToggleKopSurat(!showKopSurat)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                    showKopSurat ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    showKopSurat
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+                      : isDark
+                        ? "border-slate-700 bg-slate-800 text-slate-300"
+                        : "border-slate-200 bg-slate-50 text-slate-600"
                   }`}
                 >
                   <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                      showKopSurat ? "translate-x-6" : "translate-x-1"
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                      showKopSurat ? "bg-emerald-600" : "bg-slate-400"
                     }`}
-                  />
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                        showKopSurat ? "translate-x-3.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                  <span>Kop Surat Rapor: {showKopSurat ? "Tampil" : "Tanpa Kop"}</span>
                 </button>
-              </div>
 
-              <div className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${isDark ? "border-slate-700 bg-slate-900/60" : "border-slate-200 bg-white"}`}>
-                <div>
-                  <p className="font-extrabold">Kolom Bobot SKK</p>
-                  <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                    {showSkkColumn ? "Kolom & total SKK tampil" : "Kolom SKK disembunyikan"}
-                  </p>
-                </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={showSkkColumn}
                   onClick={() => handleToggleSkkColumn(!showSkkColumn)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                    showSkkColumn ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    showSkkColumn
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200"
+                      : isDark
+                        ? "border-slate-700 bg-slate-800 text-slate-300"
+                        : "border-slate-200 bg-slate-50 text-slate-600"
                   }`}
                 >
                   <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                      showSkkColumn ? "translate-x-6" : "translate-x-1"
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                      showSkkColumn ? "bg-emerald-600" : "bg-slate-400"
                     }`}
-                  />
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                        showSkkColumn ? "translate-x-3.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                  <span>Kolom Bobot SKK: {showSkkColumn ? "Tampil" : "Sembunyi"}</span>
                 </button>
               </div>
-            </div>
 
-            {/* 4. Jurusan Paket C */}
-            {activeProgram === "PAKET_C" && (
-              <div className="space-y-2 border-t border-slate-200/70 pt-3">
-                <p className="font-extrabold">Jurusan Paket C (Filter Mapel)</p>
-                <div className="flex flex-wrap items-center gap-2">
+              {/* 4. Jurusan Paket C (jika Paket C) */}
+              {activeProgram === "PAKET_C" && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-2.5">
+                  <span className="font-extrabold mr-1">Jurusan Paket C:</span>
                   {(["IPA", "IPS"] as const).map((tr) => (
                     <button
                       key={tr}
                       type="button"
                       aria-pressed={paketCTrack === tr}
                       onClick={() => handleSelectPaketCTrack(tr)}
-                      className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                      className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
                         paketCTrack === tr
                           ? "bg-indigo-600 text-white shadow-xs"
                           : isDark
@@ -3920,27 +3955,26 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                       Paket C — {tr}
                     </button>
                   ))}
-                  <span className={isDark ? "text-slate-400" : "text-slate-500"}>
+                  <span className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                     {paketCTrack === "IPA" ? "(Mapel IPS disembunyikan)" : "(Mapel IPA disembunyikan)"}
                   </span>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* 5. Aksi Terpisah: Muat Mapel Standar (dengan konfirmasi) */}
-            <div className={`rounded-xl border border-dashed p-3 ${isDark ? "border-slate-700 bg-slate-900/40" : "border-sky-200 bg-sky-50/50"}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-bold">Sinkronisasi Mapel Standar Kurikulum</p>
-                  <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                    Menambahkan mapel standar yang belum ada (memerlukan konfirmasi).
-                  </p>
-                </div>
+              {/* 5. Aksi Terpisah 1 Baris: Sinkronisasi Mapel Standar Kurikulum (dengan konfirmasi) */}
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-2.5 ${
+                  isDark ? "border-slate-700 bg-slate-950/40" : "border-sky-200 bg-sky-50/50"
+                }`}
+              >
+                <span className={`text-[11px] font-medium ${isDark ? "text-slate-300" : "text-slate-700"}`}>
+                  <strong>Sinkronisasi Mapel Standar:</strong> tambahkan mapel standar yang belum ada (konfirmasi dulu).
+                </span>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void seedStandardSubjects()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-2 text-xs font-bold text-sky-900 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
                 >
                   <Sparkles size={13} />
                   Muat Mapel Standar {activeProgram === "PAKET_C" ? `Paket C ${paketCTrack}` : activeProgram === "PAKET_B" ? "Paket B" : activeProgram === "PAKET_A" ? "Paket A" : "Kesetaraan"}
@@ -3948,7 +3982,23 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-slate-200/70 pt-3">
+            {/* Footer (tetap / shrink-0, wajib terlihat penuh) */}
+            <div
+              className={`flex shrink-0 justify-end gap-2 border-t px-5 py-3 ${
+                isDark ? "border-slate-700/80 bg-slate-900" : "border-slate-200 bg-slate-50/70"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setPrintSettingsOpen(false)}
+                className={`rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                  isDark
+                    ? "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                Batal
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -3962,7 +4012,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
               </button>
             </div>
           </div>
-        </SchoolModal>
+        </div>
       )}
 
       {addYearOpen && (

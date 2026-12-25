@@ -1176,6 +1176,44 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
   }, []);
 
+  const [showKopSurat, setShowKopSurat] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("siput_raport_show_kop_surat");
+      if (saved === "false") return false;
+      if (saved === "true") return true;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+  const handleToggleKopSurat = useCallback((next: boolean) => {
+    setShowKopSurat(next);
+    try {
+      window.localStorage.setItem("siput_raport_show_kop_surat", String(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const [showSkkColumn, setShowSkkColumn] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("siput_raport_show_skk_column");
+      if (saved === "false") return false;
+      if (saved === "true") return true;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+  const handleToggleSkkColumn = useCallback((next: boolean) => {
+    setShowSkkColumn(next);
+    try {
+      window.localStorage.setItem("siput_raport_show_skk_column", String(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   // Add Tahun Ajaran modal state
   const [addYearOpen, setAddYearOpen] = useState(false);
   const [newYearName, setNewYearName] = useState(() => {
@@ -2432,6 +2470,51 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
               </span>
             )}
           </div>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-slate-200/60 pt-3 text-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="font-bold">Kop Surat Rapor:</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showKopSurat}
+                onClick={() => handleToggleKopSurat(!showKopSurat)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  showKopSurat ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    showKopSurat ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+              <span className={`font-semibold ${showKopSurat ? "text-emerald-700 dark:text-emerald-400" : isDark ? "text-slate-400" : "text-slate-600"}`}>
+                {showKopSurat ? "Tampilkan" : "Tanpa Kop"}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="font-bold">Kolom Bobot SKK:</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showSkkColumn}
+                onClick={() => handleToggleSkkColumn(!showSkkColumn)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  showSkkColumn ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    showSkkColumn ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+              <span className={`font-semibold ${showSkkColumn ? "text-emerald-700 dark:text-emerald-400" : isDark ? "text-slate-400" : "text-slate-600"}`}>
+                {showSkkColumn ? "Tampilkan" : "Sembunyikan"}
+              </span>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/60 pt-3 text-xs">
             {activeProgram === "PAKET_C" ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -3476,6 +3559,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                                           raportExtra={preview.draft.raportExtra}
                                           titiMangsa={titiMangsa}
                                           watermarkMode={watermarkMode}
+                                          showKopSurat={showKopSurat}
+                                          showSkkColumn={showSkkColumn}
                                           catatanWali={preview.draft.catatanWali}
                                           statusKenaikanLabel={
                                             STATUS_KENAIKAN_LABELS[preview.draft.statusKenaikan] ??
@@ -3571,6 +3656,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             raportExtra={printTargetPreview.draft.raportExtra}
             titiMangsa={titiMangsa}
             watermarkMode={watermarkMode}
+            showKopSurat={showKopSurat}
+            showSkkColumn={showSkkColumn}
             catatanWali={printTargetPreview.draft.catatanWali}
             statusKenaikanLabel={
               STATUS_KENAIKAN_LABELS[printTargetPreview.draft.statusKenaikan] ??

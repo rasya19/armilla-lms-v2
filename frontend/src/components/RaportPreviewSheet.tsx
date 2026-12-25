@@ -96,6 +96,8 @@ export type RaportPreviewSheetProps = {
   raportExtra: RaportPreviewExtra;
   titiMangsa?: string;
   watermarkMode?: RaportWatermarkMode;
+  showKopSurat?: boolean;
+  showSkkColumn?: boolean;
   catatanWali: string;
   statusKenaikanLabel: string;
   attendance: {
@@ -127,6 +129,8 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   raportExtra,
   titiMangsa,
   watermarkMode = "logo_lembaga",
+  showKopSurat = true,
+  showSkkColumn = true,
   catatanWali,
   statusKenaikanLabel,
   attendance,
@@ -185,9 +189,9 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       )}
       <div className="relative z-10">
       {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
-      <KopSurat profile={kopProfile} />
+      {showKopSurat && <KopSurat profile={kopProfile} />}
 
-      <div className="mt-6 space-y-1.5 text-center">
+      <div className={`${showKopSurat ? "mt-6" : "mt-1"} space-y-1.5 text-center`}>
         <h3 className="text-sm font-black uppercase tracking-wide leading-snug text-slate-950 sm:text-base">
           {isAllTransferSemester
             ? "Rekap Konversi Nilai Leger Pindahan Pendidikan Kesetaraan"
@@ -253,23 +257,23 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
         <table className="w-full min-w-[620px] table-fixed border-collapse border border-slate-400 text-left text-xs">
           <colgroup>
             <col className="w-[5%]" />
-            <col className="w-[23%]" />
-            <col className="w-[8%]" />
-            <col className="w-[9%]" />
-            <col className="w-[55%]" />
+            <col className={showSkkColumn ? "w-[23%]" : "w-[25%]"} />
+            {showSkkColumn && <col className="w-[8%]" />}
+            <col className={showSkkColumn ? "w-[9%]" : "w-[10%]"} />
+            <col className={showSkkColumn ? "w-[55%]" : "w-[60%]"} />
           </colgroup>
           <thead>
             <tr className="bg-slate-100 font-extrabold text-slate-900">
               <th className="border border-slate-400 px-1.5 py-2 text-center">No</th>
               <th className="border border-slate-400 px-2.5 py-2">Mata Pelajaran</th>
-              <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Bobot SKK</th>
+              {showSkkColumn && <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Bobot SKK</th>}
               <th className="border border-slate-400 px-1.5 py-2 text-center leading-tight">Nilai Akhir</th>
               <th className="border border-slate-400 px-3 py-2">Capaian Kompetensi</th>
             </tr>
           </thead>
           <tbody>
             <tr className="bg-slate-50 font-bold text-slate-900">
-              <td colSpan={5} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
+              <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
                 A. Kelompok Mata Pelajaran Umum
               </td>
             </tr>
@@ -279,7 +283,9 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
                 <td className="break-words border border-slate-400 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">
                   {row.mapel.nama}
                 </td>
-                <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
+                {showSkkColumn && (
+                  <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
+                )}
                 <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
                   {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
                 </td>
@@ -297,7 +303,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
             {kelompokKeterampilanScores.length > 0 && (
               <>
                 <tr className="bg-slate-50 font-bold text-slate-900">
-                  <td colSpan={5} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
+                  <td colSpan={showSkkColumn ? 5 : 4} className="border border-slate-400 px-3 py-1.5 text-[11px] uppercase tracking-wide">
                     B. Kelompok Pemberdayaan dan Keterampilan (Integrasi P5)
                   </td>
                 </tr>
@@ -307,7 +313,9 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
                     <td className="break-words border border-slate-400 px-2.5 py-2 align-top font-semibold leading-snug text-slate-900">
                       {row.mapel.nama}
                     </td>
-                    <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
+                    {showSkkColumn && (
+                      <td className="border border-slate-400 px-1.5 py-2 text-center align-top tabular-nums">{row.mapel.skk}</td>
+                    )}
                     <td className="border border-slate-400 px-1.5 py-2 text-center align-top text-sm font-extrabold tabular-nums text-slate-950">
                       {row.nilaiAkhir !== null ? row.nilaiAkhir : "-"}
                     </td>
@@ -324,17 +332,19 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
               </>
             )}
           </tbody>
-          <tfoot>
-            <tr className="bg-slate-100 font-extrabold text-slate-900">
-              <td colSpan={2} className="border border-slate-400 px-3 py-2 text-right">
-                Total Bobot SKK Semester Ini
-              </td>
-              <td className="border border-slate-400 px-2 py-2 text-center tabular-nums">{totalSkk} SKK</td>
-              <td colSpan={2} className="border border-slate-400 px-3 py-2 text-[11px] font-medium text-slate-600">
-                1 SKK setara 1 JP Tatap Muka / 2 JP Tutorial / 3 JP Mandiri (Permendikbudristek No. 12 Tahun 2024). Deskripsi capaian kompetensi mengacu pada Permendikbudristek No. 21 Tahun 2022 &amp; Panduan Pembelajaran dan Asesmen Kemendikbudristek.
-              </td>
-            </tr>
-          </tfoot>
+          {showSkkColumn && (
+            <tfoot>
+              <tr className="bg-slate-100 font-extrabold text-slate-900">
+                <td colSpan={2} className="border border-slate-400 px-3 py-2 text-right">
+                  Total Bobot SKK Semester Ini
+                </td>
+                <td className="border border-slate-400 px-2 py-2 text-center tabular-nums">{totalSkk} SKK</td>
+                <td colSpan={2} className="border border-slate-400 px-3 py-2 text-[11px] font-medium text-slate-600">
+                  1 SKK setara 1 JP Tatap Muka / 2 JP Tutorial / 3 JP Mandiri (Permendikbudristek No. 12 Tahun 2024). Deskripsi capaian kompetensi mengacu pada Permendikbudristek No. 21 Tahun 2022 &amp; Panduan Pembelajaran dan Asesmen Kemendikbudristek.
+                </td>
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
 
@@ -529,9 +539,11 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
           <p className="font-bold underline">{sekolah.kepalaSekolah || "Kepala PKBM"}</p>
         </div>
         <div>
-          <p className="text-slate-600">Titi Mangsa Rapor: {formattedTitiMangsa}</p>
           <p className="text-slate-600">
-            {sekolah.kabupatenKota || "Setempat"}, {formattedToday}
+            {(sekolah.kabupatenKota || "Setempat")
+              .replace(/^(?:Kabupaten|Kab\.?|Kota\s+(?:Adm\.?|Administrasi)|Kota)\s+/i, "")
+              .trim() || "Setempat"}
+            , {formattedTitiMangsa}
           </p>
           <p className="font-bold text-slate-900">Wali Kelas / Tutor</p>
           <div className="h-16" />

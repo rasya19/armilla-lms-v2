@@ -31,6 +31,7 @@ import {
   RaportPreviewSheet,
   type RaportAttendanceCounts,
   type RaportAttendanceOverride,
+  type RaportPaperSize,
   type RaportPreviewMapelRow,
   type RaportWatermarkMode,
   type RaportWorkflowStatus,
@@ -917,6 +918,7 @@ type EraporScopedSettings = {
   titiMangsa: string;
   titiMangsaLocked: boolean;
   watermarkMode: RaportWatermarkMode;
+  paperSize: RaportPaperSize;
   showKopSurat: boolean;
   showSkkColumn: boolean;
   jurusan: PaketCTrack;
@@ -955,11 +957,13 @@ function readScopedEraporSettings(scopeKey: string): EraporScopedSettings | null
       parsed.watermarkMode === "logo_lembaga" || parsed.watermarkMode === "tut_wuri" || parsed.watermarkMode === "none"
         ? parsed.watermarkMode
         : "logo_lembaga";
+    const paperSize: RaportPaperSize = parsed.paperSize === "f4" ? "f4" : "a4";
     const jurusan: PaketCTrack = parsed.jurusan === "IPA" ? "IPA" : "IPS";
     return {
       titiMangsa: typeof parsed.titiMangsa === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.titiMangsa) ? parsed.titiMangsa : "",
       titiMangsaLocked: Boolean(parsed.titiMangsaLocked),
       watermarkMode: wm,
+      paperSize,
       showKopSurat: parsed.showKopSurat !== false,
       showSkkColumn: parsed.showSkkColumn !== false,
       jurusan,
@@ -1257,6 +1261,15 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
     return "logo_lembaga";
   });
+  const [paperSize, setPaperSize] = useState<RaportPaperSize>(() => {
+    try {
+      const saved = window.localStorage.getItem("siput_raport_paper_size");
+      if (saved === "f4" || saved === "a4") return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return "a4";
+  });
   const [showKopSurat, setShowKopSurat] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem("siput_raport_show_kop_surat");
@@ -1469,12 +1482,14 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       const nextTitiMangsa = overrides?.titiMangsa !== undefined ? overrides.titiMangsa : titiMangsa;
       const nextLocked = overrides?.titiMangsaLocked !== undefined ? overrides.titiMangsaLocked : titiMangsaLocked;
       const nextWatermark = overrides?.watermarkMode !== undefined ? overrides.watermarkMode : watermarkMode;
+      const nextPaperSize = overrides?.paperSize !== undefined ? overrides.paperSize : paperSize;
       const nextKop = overrides?.showKopSurat !== undefined ? overrides.showKopSurat : showKopSurat;
       const nextSkk = overrides?.showSkkColumn !== undefined ? overrides.showSkkColumn : showSkkColumn;
       const nextJurusan = overrides?.jurusan !== undefined ? overrides.jurusan : paketCTrack;
 
       try {
         window.localStorage.setItem("siput_raport_watermark_mode", nextWatermark);
+        window.localStorage.setItem("siput_raport_paper_size", nextPaperSize);
         window.localStorage.setItem("siput_raport_show_kop_surat", String(nextKop));
         window.localStorage.setItem("siput_raport_show_skk_column", String(nextSkk));
         savePaketCTrackPreference(nextJurusan);
@@ -1486,6 +1501,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             titiMangsa: nextTitiMangsa,
             titiMangsaLocked: Boolean(nextLocked && nextTitiMangsa),
             watermarkMode: nextWatermark,
+            paperSize: nextPaperSize,
             showKopSurat: nextKop,
             showSkkColumn: nextSkk,
             jurusan: nextJurusan,
@@ -1505,7 +1521,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         }
       }
     },
-    [effectiveTahunId, paketCTrack, settingsScopeKey, showKopSurat, showSkkColumn, titiMangsa, titiMangsaLocked, watermarkMode],
+    [effectiveTahunId, paketCTrack, paperSize, settingsScopeKey, showKopSurat, showSkkColumn, titiMangsa, titiMangsaLocked, watermarkMode],
   );
 
   // Hydrate pengaturan lokal berdasarkan scope key: erapor_settings:${npsn}:${tahunAjaran}:${semester}
@@ -1525,6 +1541,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           [settingsScopeKey]: Boolean(scoped.titiMangsaLocked && scoped.titiMangsa),
         }));
         setWatermarkMode(scoped.watermarkMode);
+        setPaperSize(scoped.paperSize);
         setShowKopSurat(scoped.showKopSurat);
         setShowSkkColumn(scoped.showSkkColumn);
         setPaketCTrack(scoped.jurusan);
@@ -1579,6 +1596,15 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       persistScopedSettings({ watermarkMode: mode });
       const label = mode === "logo_lembaga" ? "Logo Lembaga" : mode === "tut_wuri" ? "Tut Wuri Handayani" : "Tanpa Watermark";
       showSettingsToast(`Pengaturan Watermark (${label}) berhasil disimpan.`);
+    },
+    [persistScopedSettings, showSettingsToast],
+  );
+
+  const handleSelectPaperSize = useCallback(
+    (size: RaportPaperSize) => {
+      setPaperSize(size);
+      persistScopedSettings({ paperSize: size });
+      showSettingsToast(`Ukuran kertas (${size === "f4" ? "F4 / Folio" : "A4"}) berhasil disimpan.`);
     },
     [persistScopedSettings, showSettingsToast],
   );
@@ -2642,6 +2668,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             >
               <span>{titiMangsa ? formatShortIdDate(titiMangsa) : "Tgl Hari Ini"}</span>
               <span className="text-slate-400">·</span>
+              <span>{paperSize === "f4" ? "F4" : "A4"}</span>
+              <span className="text-slate-400">·</span>
               <span>
                 {watermarkMode === "logo_lembaga" ? "Logo" : watermarkMode === "tut_wuri" ? "Tut Wuri" : "Tanpa WM"}
               </span>
@@ -3679,6 +3707,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                                           raportExtra={preview.draft.raportExtra}
                                           titiMangsa={titiMangsa}
                                           watermarkMode={watermarkMode}
+                                          paperSize={paperSize}
                                           showKopSurat={showKopSurat}
                                           showSkkColumn={showSkkColumn}
                                           catatanWali={preview.draft.catatanWali}
@@ -3777,6 +3806,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             raportExtra={printTargetPreview.draft.raportExtra}
             titiMangsa={titiMangsa}
             watermarkMode={watermarkMode}
+            paperSize={paperSize}
             showKopSurat={showKopSurat}
             showSkkColumn={showSkkColumn}
             catatanWali={printTargetPreview.draft.catatanWali}
@@ -3873,7 +3903,39 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                 </p>
               </div>
 
-              {/* 2. Watermark Lembar Rapor */}
+              {/* 2. Ukuran Kertas (A4 / F4 Folio) */}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-extrabold mr-1">Ukuran Kertas:</span>
+                  {(
+                    [
+                      { id: "a4", label: "A4 (210×297mm)" },
+                      { id: "f4", label: "F4 / Folio (215×330mm)" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={paperSize === opt.id}
+                      onClick={() => handleSelectPaperSize(opt.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                        paperSize === opt.id
+                          ? "bg-sky-700 text-white shadow-xs"
+                          : isDark
+                            ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                  Jika driver printer/browser mengunci ukuran kertas, pilih ukuran yang sama di dialog Print.
+                </p>
+              </div>
+
+              {/* 3. Watermark Lembar Rapor */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-extrabold mr-1">Watermark:</span>
                 {(

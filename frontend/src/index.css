@@ -774,7 +774,7 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
 .raport-print-watermark-portal { display: none; }
 @media print {
   @page {
-    size: 215mm 330mm;
+    size: A4 portrait;
     margin: 8mm 8mm 14mm 8mm;
   }
   .no-print, .dashboard-hero, aside, header.dashboard-header, nav[aria-label^="Navigasi"] { display: none !important; }

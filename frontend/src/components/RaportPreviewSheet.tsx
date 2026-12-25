@@ -17,6 +17,7 @@ import {
 
 export type RaportWorkflowStatus = "DRAFT" | "SIAP_CETAK";
 export type RaportWatermarkMode = "logo_lembaga" | "tut_wuri" | "none";
+export type RaportPaperSize = "a4" | "f4";
 export const TUT_WURI_WATERMARK_URL = "/icons/tut-wuri-handayani.svg";
 
 export type RaportAttendanceCounts = {
@@ -97,6 +98,7 @@ export type RaportPreviewSheetProps = {
   raportExtra: RaportPreviewExtra;
   titiMangsa?: string;
   watermarkMode?: RaportWatermarkMode;
+  paperSize?: RaportPaperSize;
   showKopSurat?: boolean;
   showSkkColumn?: boolean;
   catatanWali: string;
@@ -132,6 +134,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   raportExtra,
   titiMangsa,
   watermarkMode = "logo_lembaga",
+  paperSize = "a4",
   showKopSurat = true,
   showSkkColumn = true,
   catatanWali,
@@ -187,13 +190,14 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   const dynamicPageFooterCss = useMemo(() => {
     const leftText = JSON.stringify(portalHost);
     const rightText = JSON.stringify(footerRightLabel);
-    return `@media print { @page { size: 215mm 330mm; margin: 8mm 8mm 14mm 8mm; @bottom-left { content: ${leftText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; color: #64748B; vertical-align: middle; } @bottom-right { content: ${rightText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; font-weight: 600; color: #64748B; vertical-align: middle; text-align: right; } } }`;
-  }, [portalHost, footerRightLabel]);
+    const pageSizeCss = paperSize === "f4" ? "215mm 330mm portrait" : "A4 portrait";
+    return `@media print { @page { size: ${pageSizeCss}; margin: 8mm 8mm 14mm 8mm; @bottom-left { content: ${leftText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; color: #64748B; vertical-align: middle; } @bottom-right { content: ${rightText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; font-weight: 600; color: #64748B; vertical-align: middle; text-align: right; } } }`;
+  }, [portalHost, footerRightLabel, paperSize]);
 
   const printWatermarkPortal =
     isPrintSheet && watermarkSrc && typeof document !== "undefined"
       ? createPortal(
-          <div aria-hidden="true" className="raport-print-watermark-portal">
+          <div aria-hidden="true" data-paper-size={paperSize} className="raport-print-watermark-portal">
             <img src={watermarkSrc} alt="" loading="eager" decoding="sync" />
           </div>,
           document.body,
@@ -204,12 +208,13 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
     <>
       {printWatermarkPortal}
       <article
+        data-paper-size={paperSize}
         className={`relative overflow-hidden print:overflow-visible ${
           sheetClassName ??
           "print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
         }`}
       >
-        {isPrintSheet && <style>{dynamicPageFooterCss}</style>}
+        {isPrintSheet && <style data-print-paper={paperSize}>{dynamicPageFooterCss}</style>}
         {watermarkSrc && !isPrintSheet && (
           <div
             aria-hidden="true"

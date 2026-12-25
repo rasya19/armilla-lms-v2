@@ -1844,7 +1844,7 @@ function SchoolPortalHeader({
     <>
       {/* Mobile Compact Single-Row Header (< 768px, disembunyikan di Beranda karena pakai Curved App Header) */}
       <header
-        className={`sticky top-0 z-30 items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl md:hidden ${
+        className={`sticky top-0 z-30 items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl print:hidden md:hidden ${
           isDashboard ? "hidden" : "flex"
         } ${
           isDark
@@ -2024,7 +2024,7 @@ function SchoolMobileNav({
   return (
     <nav
       aria-label="Navigasi bawah sekolah"
-      className={`${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.12)] backdrop-blur-xl md:hidden ${
+      className={`${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.12)] backdrop-blur-xl print:hidden md:hidden ${
         isDark
           ? "border-slate-800 bg-slate-900/95"
           : "border-slate-200/90 bg-white/98"

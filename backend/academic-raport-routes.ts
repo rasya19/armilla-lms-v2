@@ -724,7 +724,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         }),
         prisma.tahunAjaran.findMany({
           where: { sekolahId },
-          select: { id: true, nama: true, semester: true },
+          select: { id: true, nama: true, semester: true, mulai: true, selesai: true },
           orderBy: { mulai: "desc" },
           take: 100,
         }),
@@ -745,8 +745,10 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         readSchoolKopSurat(sekolahId),
       ]);
 
+      const nowDate = new Date();
+      const currentRunningTahun = tahunList.find((t) => t.mulai <= nowDate && t.selesai >= nowDate) ?? null;
       const activeKelas = kelasList.find((k) => k.id === requestedKelasId) ?? kelasList[0] ?? null;
-      const activeTahun = tahunList.find((t) => t.id === requestedTahunId) ?? tahunList[0] ?? null;
+      const activeTahun = tahunList.find((t) => t.id === requestedTahunId) ?? currentRunningTahun ?? tahunList[0] ?? null;
 
       const [waliRow, siswaList] = await Promise.all([
         activeKelas?.waliGuruId

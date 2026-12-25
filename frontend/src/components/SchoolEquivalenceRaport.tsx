@@ -1211,12 +1211,37 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         const next = { ...prev };
         for (const [entryKey, stored] of Object.entries(restoredDrafts)) {
           if (!next[entryKey]) {
-            next[entryKey] = stored;
+            const siswaId = entryKey.split("::")[2] ?? "";
+            const serverStatus = body.raportExtras?.[siswaId]?.workflowStatus;
+            next[entryKey] =
+              serverStatus === "SIAP_CETAK"
+                ? { ...stored, workflowStatus: "SIAP_CETAK", raportExtra: { ...stored.raportExtra, workflowStatus: "SIAP_CETAK" } }
+                : stored;
           }
         }
         return next;
       });
     }
+    // Also sync server SIAP_CETAK status into any existing in-memory draft so teacher updates aren't masked
+    setStudentDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      const prefix = `${body.selectedKelasId}::${body.selectedTahunId}::`;
+      for (const [entryKey, existing] of Object.entries(prev)) {
+        if (!entryKey.startsWith(prefix)) continue;
+        const siswaId = entryKey.slice(prefix.length);
+        const serverStatus = body.raportExtras?.[siswaId]?.workflowStatus;
+        if (serverStatus === "SIAP_CETAK" && existing.workflowStatus !== "SIAP_CETAK") {
+          next[entryKey] = {
+            ...existing,
+            workflowStatus: "SIAP_CETAK",
+            raportExtra: { ...existing.raportExtra, workflowStatus: "SIAP_CETAK" },
+          };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
     setError("");
   }, []);
 
@@ -1234,7 +1259,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           return;
         }
         const cached = raportCacheRef.current.get(requestKey);
-        if (cached && Date.now() - cached.ts < 120_000) {
+        if (cached && Date.now() - cached.ts < 15_000) {
           applyRaportPayload(cached.payload, kId, tId);
           setLoading(false);
           return;

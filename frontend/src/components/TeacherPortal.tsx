@@ -529,7 +529,7 @@ export function TeacherPortal({
         <div className="min-w-0 flex-1 transition-all duration-300">
           {/* Mobile Compact Single-Row Header (< 768px, disembunyikan di Beranda karena pakai Curved App Header) */}
           <header
-            className={`sticky top-0 z-30 items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl md:hidden ${
+            className={`sticky top-0 z-30 items-center justify-between gap-2.5 border-b px-4 py-3 backdrop-blur-xl print:hidden md:hidden ${
               view === "beranda" ? "hidden" : "flex"
             } ${
               isDark
@@ -794,7 +794,7 @@ export function TeacherPortal({
       {/* Navigasi Bawah Mobile — Curved White App Bar with Center Floating Action Button */}
       <nav
         aria-label="Navigasi bawah guru"
-        className={`${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t border-slate-200/90 bg-white/98 px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl md:hidden`}
+        className={`${menuOpen ? "hidden" : ""} fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t border-slate-200/90 bg-white/98 px-3 pt-2 shadow-[0_-10px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl print:hidden md:hidden`}
         style={{ paddingBottom: "max(0.6rem, env(safe-area-inset-bottom))" }}
       >
         <div className="mx-auto grid max-w-md grid-cols-5 items-end gap-1">

@@ -166,10 +166,24 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   const formattedTitiMangsa = parsedTitiMangsa
     ? parsedTitiMangsa.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
     : formattedToday;
+  const portalHost = useMemo(() => {
+    const rawWeb = kopProfile.websiteSekolah?.trim();
+    if (rawWeb) {
+      return rawWeb.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    }
+    if (typeof window !== "undefined" && window.location?.host) {
+      return window.location.host;
+    }
+    return "pkbm.siput.id";
+  }, [kopProfile.websiteSekolah]);
+  const footerRightLabel =
+    schoolNpsn && schoolNpsn !== "-"
+      ? `${schoolName} - NPSN ${schoolNpsn}`
+      : schoolName;
 
   return (
     <article
-      className={`relative overflow-hidden ${
+      className={`relative overflow-hidden print:overflow-visible ${
         sheetClassName ??
         "print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
       }`}
@@ -177,17 +191,17 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       {watermarkSrc && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none"
+          className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none print:fixed print:inset-0"
           style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}
         >
           <img
             src={watermarkSrc}
             alt=""
-            className="h-80 w-80 max-w-[68%] object-contain opacity-[0.075] sm:h-96 sm:w-96"
+            className="h-80 w-80 max-w-[68%] object-contain opacity-[0.075] sm:h-96 sm:w-96 print:h-[340px] print:w-[340px]"
           />
         </div>
       )}
-      <div className="relative z-10">
+      <div className="relative z-10 print:pb-8">
       {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
       {showKopSurat && <KopSurat profile={kopProfile} />}
 
@@ -551,6 +565,12 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
         </div>
       </div>
       </div>
+
+      {/* Footer Dokumen Rapor (berulang otomatis di setiap halaman cetak) */}
+      <footer className="relative z-10 mt-6 flex items-center justify-between gap-4 border-t border-slate-300 pt-2 text-[10px] text-slate-500 print:fixed print:inset-x-0 print:bottom-0 print:mt-0 print:bg-white print:pt-1.5">
+        <span className="truncate font-medium">{portalHost}</span>
+        <span className="truncate text-right font-semibold text-slate-600">{footerRightLabel}</span>
+      </footer>
     </article>
   );
 });

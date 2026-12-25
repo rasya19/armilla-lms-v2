@@ -98,6 +98,8 @@ export type RaportPreviewSheetProps = {
   raportExtra: RaportPreviewExtra;
   titiMangsa?: string;
   watermarkMode?: RaportWatermarkMode;
+  watermarkOpacity?: number;
+  watermarkSize?: number;
   paperSize?: RaportPaperSize;
   showKopSurat?: boolean;
   showSkkColumn?: boolean;
@@ -134,6 +136,8 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
   raportExtra,
   titiMangsa,
   watermarkMode = "logo_lembaga",
+  watermarkOpacity = 7,
+  watermarkSize = 280,
   paperSize = "a4",
   showKopSurat = true,
   showSkkColumn = true,
@@ -194,10 +198,23 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
     return `@media print { @page { size: ${pageSizeCss}; margin: 8mm 8mm 14mm 8mm; @bottom-left { content: ${leftText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; color: #64748B; vertical-align: middle; } @bottom-right { content: ${rightText}; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 8pt; font-weight: 600; color: #64748B; vertical-align: middle; text-align: right; } } }`;
   }, [portalHost, footerRightLabel, paperSize]);
 
+  const safeWmOpacity = Math.min(15, Math.max(5, Math.round(watermarkOpacity))) / 100;
+  const safeWmSize = Math.min(420, Math.max(180, Math.round(watermarkSize)));
+
   const printWatermarkPortal =
     isPrintSheet && watermarkSrc && typeof document !== "undefined"
       ? createPortal(
-          <div aria-hidden="true" data-paper-size={paperSize} className="raport-print-watermark-portal">
+          <div
+            aria-hidden="true"
+            data-paper-size={paperSize}
+            className="raport-print-watermark-portal"
+            style={
+              {
+                "--wm-opacity": String(safeWmOpacity),
+                "--wm-size": `${safeWmSize}px`,
+              } as React.CSSProperties
+            }
+          >
             <img src={watermarkSrc} alt="" loading="eager" decoding="sync" />
           </div>,
           document.body,
@@ -209,7 +226,8 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       {printWatermarkPortal}
       <article
         data-paper-size={paperSize}
-        className={`relative overflow-hidden print:overflow-visible ${
+        data-no-kop={showKopSurat ? undefined : "true"}
+        className={`raport-print-sheet relative overflow-hidden print:overflow-visible ${
           sheetClassName ??
           "print-sheet rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-sm sm:p-8"
         }`}
@@ -225,7 +243,12 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
               alt=""
               loading="eager"
               decoding="sync"
-              className="h-80 w-80 max-w-[68%] object-contain opacity-[0.075] sm:h-96 sm:w-96"
+              style={{
+                width: `${safeWmSize}px`,
+                maxWidth: "78%",
+                opacity: safeWmOpacity,
+              }}
+              className="h-auto object-contain"
             />
           </div>
         )}
@@ -233,7 +256,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       {/* Kop Surat Resmi Lembaga (Konfigurasi di Profil & Identitas Sekolah) */}
       {showKopSurat && <KopSurat profile={kopProfile} />}
 
-      <div className={`${showKopSurat ? "mt-6" : "mt-1"} space-y-1.5 text-center`}>
+      <div className={`raport-title-block ${showKopSurat ? "mt-6" : "mt-0 pt-0"} space-y-1.5 text-center`}>
         <h3 className="text-sm font-black uppercase tracking-wide leading-snug text-slate-950 sm:text-base">
           {isAllTransferSemester
             ? "Rekap Konversi Nilai Leger Pindahan Pendidikan Kesetaraan"
@@ -255,7 +278,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       </div>
 
       {/* Identitas Pokok Rapor (Simetris & Presisi — Titik Dua Lurus Vertikal) */}
-      <div className="raport-identity-box print-avoid-break mt-4 grid gap-x-8 gap-y-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-3 text-xs sm:grid-cols-2">
+      <div className={`raport-identity-box print-avoid-break ${showKopSurat ? "mt-4" : "mt-2.5"} grid gap-x-8 gap-y-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-3 text-xs sm:grid-cols-2`}>
         <div className="space-y-1.5">
           <div className="grid grid-cols-[132px_12px_minmax(0,1fr)] items-baseline">
             <span className="text-slate-600">Nama Peserta Didik</span>
@@ -389,7 +412,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       </div>
 
       {/* C. Capaian Projek / Karakter (P5 / Pemberdayaan & Keterampilan) */}
-      <div className="print-avoid-break mt-4 space-y-2">
+      <div className="raport-section-block print-avoid-break mt-4 space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h4 className="text-xs font-extrabold uppercase tracking-wide text-slate-900">
             C. Capaian Projek / Karakter (P5 / Pemberdayaan &amp; Keterampilan)
@@ -499,7 +522,7 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
       </div>
 
       {/* E. Prestasi (Full-Width, di bawah Ekstrakurikuler) */}
-      <div className="print-avoid-break mt-4">
+      <div className="raport-section-block print-avoid-break mt-4">
         <h4 className="mb-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-900">E. Prestasi</h4>
         <table className="w-full border-collapse border border-slate-400 text-left text-xs">
           <thead>
@@ -533,61 +556,64 @@ export const RaportPreviewSheet = memo(function RaportPreviewSheet({
         </table>
       </div>
 
-      {/* Catatan Wali Kelas, Ketidakhadiran & Keputusan */}
-      <div className="print-avoid-break mt-4 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-400 p-3 text-xs sm:col-span-2">
-          <p className="font-extrabold text-slate-900">Catatan Wali Kelas / Tutor Pembimbing</p>
-          <p className="mt-1 leading-[1.3] text-slate-700">{catatanWali}</p>
-          <p className="mt-3 border-t border-slate-200 pt-2 text-xs">
-            <span className="font-bold text-slate-700">Keputusan Semester:</span>{" "}
-            <strong className="text-slate-950">{statusKenaikanLabel}</strong>
-          </p>
+      {/* Grup Penutup: Catatan Wali, Ketidakhadiran & Blok Pengesahan TTD (dijaga bersama agar TTD tidak yatim di halaman sendiri) */}
+      <div className="raport-closing-group print-avoid-break">
+        {/* Catatan Wali Kelas, Ketidakhadiran & Keputusan */}
+        <div className="raport-section-block print-avoid-break mt-4 grid gap-4 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-400 p-3 text-xs sm:col-span-2">
+            <p className="font-extrabold text-slate-900">Catatan Wali Kelas / Tutor Pembimbing</p>
+            <p className="mt-1 leading-[1.3] text-slate-700">{catatanWali}</p>
+            <p className="mt-3 border-t border-slate-200 pt-2 text-xs">
+              <span className="font-bold text-slate-700">Keputusan Semester:</span>{" "}
+              <strong className="text-slate-950">{statusKenaikanLabel}</strong>
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-400 p-3 text-xs">
+            <p className="font-extrabold text-slate-900">Ketidakhadiran</p>
+            <table className="mt-2 w-full text-xs">
+              <tbody>
+                <tr className="border-b border-slate-200">
+                  <td className="py-1 text-slate-600">Sakit</td>
+                  <td className="py-1 text-right font-semibold tabular-nums">: {attendance.sakit} hari</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="py-1 text-slate-600">Izin</td>
+                  <td className="py-1 text-right font-semibold tabular-nums">: {attendance.izin} hari</td>
+                </tr>
+                <tr>
+                  <td className="py-1 text-slate-600">Tanpa Keterangan</td>
+                  <td className="py-1 text-right font-semibold tabular-nums">: {attendance.alpa} hari</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div className="rounded-xl border border-slate-400 p-3 text-xs">
-          <p className="font-extrabold text-slate-900">Ketidakhadiran</p>
-          <table className="mt-2 w-full text-xs">
-            <tbody>
-              <tr className="border-b border-slate-200">
-                <td className="py-1 text-slate-600">Sakit</td>
-                <td className="py-1 text-right font-semibold tabular-nums">: {attendance.sakit} hari</td>
-              </tr>
-              <tr className="border-b border-slate-200">
-                <td className="py-1 text-slate-600">Izin</td>
-                <td className="py-1 text-right font-semibold tabular-nums">: {attendance.izin} hari</td>
-              </tr>
-              <tr>
-                <td className="py-1 text-slate-600">Tanpa Keterangan</td>
-                <td className="py-1 text-right font-semibold tabular-nums">: {attendance.alpa} hari</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
 
-      {/* Blok Pengesahan Tanda Tangan Siap Cetak */}
-      <div className="print-avoid-break mt-8 grid grid-cols-3 items-end gap-4 text-center text-xs">
-        <div>
-          <p className="text-slate-600">Mengetahui,</p>
-          <p className="font-bold text-slate-900">Orang Tua / Wali</p>
-          <div className="h-16" />
-          <p className="mx-auto w-40 border-b border-slate-800 pb-0.5 font-semibold text-slate-700">&nbsp;</p>
-        </div>
-        <div className="flex flex-col items-center justify-end">
-          <p className="text-slate-600">Mengetahui,</p>
-          <p className="font-bold text-slate-900">Kepala {schoolName}</p>
-          <div className="h-16" />
-          <p className="font-bold underline">{sekolah.kepalaSekolah || "Kepala PKBM"}</p>
-        </div>
-        <div>
-          <p className="text-slate-600">
-            {(sekolah.kabupatenKota || "Setempat")
-              .replace(/^(?:Kabupaten|Kab\.?|Kota\s+(?:Adm\.?|Administrasi)|Kota)\s+/i, "")
-              .trim() || "Setempat"}
-            , {formattedTitiMangsa}
-          </p>
-          <p className="font-bold text-slate-900">Wali Kelas / Tutor</p>
-          <div className="h-16" />
-          <p className="font-bold underline">{waliKelasNama || "Wali Kelas"}</p>
+        {/* Blok Pengesahan Tanda Tangan Siap Cetak */}
+        <div className="raport-signature-block print-avoid-break mt-8 grid grid-cols-3 items-end gap-4 text-center text-xs">
+          <div>
+            <p className="text-slate-600">Mengetahui,</p>
+            <p className="font-bold text-slate-900">Orang Tua / Wali</p>
+            <div className="h-16 print:h-12" />
+            <p className="mx-auto w-40 border-b border-slate-800 pb-0.5 font-semibold text-slate-700">&nbsp;</p>
+          </div>
+          <div className="flex flex-col items-center justify-end">
+            <p className="text-slate-600">Mengetahui,</p>
+            <p className="font-bold text-slate-900">Kepala {schoolName}</p>
+            <div className="h-16 print:h-12" />
+            <p className="font-bold underline">{sekolah.kepalaSekolah || "Kepala PKBM"}</p>
+          </div>
+          <div>
+            <p className="text-slate-600">
+              {(sekolah.kabupatenKota || "Setempat")
+                .replace(/^(?:Kabupaten|Kab\.?|Kota\s+(?:Adm\.?|Administrasi)|Kota)\s+/i, "")
+                .trim() || "Setempat"}
+              , {formattedTitiMangsa}
+            </p>
+            <p className="font-bold text-slate-900">Wali Kelas / Tutor</p>
+            <div className="h-16 print:h-12" />
+            <p className="font-bold underline">{waliKelasNama || "Wali Kelas"}</p>
+          </div>
         </div>
       </div>
       </div>

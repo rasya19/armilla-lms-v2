@@ -918,6 +918,8 @@ type EraporScopedSettings = {
   titiMangsa: string;
   titiMangsaLocked: boolean;
   watermarkMode: RaportWatermarkMode;
+  watermarkOpacity: number;
+  watermarkSize: number;
   paperSize: RaportPaperSize;
   showKopSurat: boolean;
   showSkkColumn: boolean;
@@ -958,11 +960,17 @@ function readScopedEraporSettings(scopeKey: string): EraporScopedSettings | null
         ? parsed.watermarkMode
         : "logo_lembaga";
     const paperSize: RaportPaperSize = parsed.paperSize === "f4" ? "f4" : "a4";
+    const rawOpacity = Number(parsed.watermarkOpacity);
+    const watermarkOpacity = Number.isFinite(rawOpacity) ? Math.min(15, Math.max(5, Math.round(rawOpacity))) : 7;
+    const rawSize = Number(parsed.watermarkSize);
+    const watermarkSize = Number.isFinite(rawSize) ? Math.min(420, Math.max(180, Math.round(rawSize))) : 280;
     const jurusan: PaketCTrack = parsed.jurusan === "IPA" ? "IPA" : "IPS";
     return {
       titiMangsa: typeof parsed.titiMangsa === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.titiMangsa) ? parsed.titiMangsa : "",
       titiMangsaLocked: Boolean(parsed.titiMangsaLocked),
       watermarkMode: wm,
+      watermarkOpacity,
+      watermarkSize,
       paperSize,
       showKopSurat: parsed.showKopSurat !== false,
       showSkkColumn: parsed.showSkkColumn !== false,
@@ -1270,6 +1278,24 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
     return "a4";
   });
+  const [watermarkOpacity, setWatermarkOpacity] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("siput_raport_watermark_opacity"));
+      if (Number.isFinite(saved) && saved >= 5 && saved <= 15) return Math.round(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return 7;
+  });
+  const [watermarkSize, setWatermarkSize] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("siput_raport_watermark_size"));
+      if (Number.isFinite(saved) && saved >= 180 && saved <= 420) return Math.round(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return 280;
+  });
   const [showKopSurat, setShowKopSurat] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem("siput_raport_show_kop_surat");
@@ -1482,6 +1508,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       const nextTitiMangsa = overrides?.titiMangsa !== undefined ? overrides.titiMangsa : titiMangsa;
       const nextLocked = overrides?.titiMangsaLocked !== undefined ? overrides.titiMangsaLocked : titiMangsaLocked;
       const nextWatermark = overrides?.watermarkMode !== undefined ? overrides.watermarkMode : watermarkMode;
+      const nextWmOpacity = overrides?.watermarkOpacity !== undefined ? overrides.watermarkOpacity : watermarkOpacity;
+      const nextWmSize = overrides?.watermarkSize !== undefined ? overrides.watermarkSize : watermarkSize;
       const nextPaperSize = overrides?.paperSize !== undefined ? overrides.paperSize : paperSize;
       const nextKop = overrides?.showKopSurat !== undefined ? overrides.showKopSurat : showKopSurat;
       const nextSkk = overrides?.showSkkColumn !== undefined ? overrides.showSkkColumn : showSkkColumn;
@@ -1489,6 +1517,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
       try {
         window.localStorage.setItem("siput_raport_watermark_mode", nextWatermark);
+        window.localStorage.setItem("siput_raport_watermark_opacity", String(nextWmOpacity));
+        window.localStorage.setItem("siput_raport_watermark_size", String(nextWmSize));
         window.localStorage.setItem("siput_raport_paper_size", nextPaperSize);
         window.localStorage.setItem("siput_raport_show_kop_surat", String(nextKop));
         window.localStorage.setItem("siput_raport_show_skk_column", String(nextSkk));
@@ -1501,6 +1531,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             titiMangsa: nextTitiMangsa,
             titiMangsaLocked: Boolean(nextLocked && nextTitiMangsa),
             watermarkMode: nextWatermark,
+            watermarkOpacity: nextWmOpacity,
+            watermarkSize: nextWmSize,
             paperSize: nextPaperSize,
             showKopSurat: nextKop,
             showSkkColumn: nextSkk,
@@ -1521,7 +1553,7 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         }
       }
     },
-    [effectiveTahunId, paketCTrack, paperSize, settingsScopeKey, showKopSurat, showSkkColumn, titiMangsa, titiMangsaLocked, watermarkMode],
+    [effectiveTahunId, paketCTrack, paperSize, settingsScopeKey, showKopSurat, showSkkColumn, titiMangsa, titiMangsaLocked, watermarkMode, watermarkOpacity, watermarkSize],
   );
 
   // Hydrate pengaturan lokal berdasarkan scope key: erapor_settings:${npsn}:${tahunAjaran}:${semester}
@@ -1541,6 +1573,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
           [settingsScopeKey]: Boolean(scoped.titiMangsaLocked && scoped.titiMangsa),
         }));
         setWatermarkMode(scoped.watermarkMode);
+        setWatermarkOpacity(scoped.watermarkOpacity);
+        setWatermarkSize(scoped.watermarkSize);
         setPaperSize(scoped.paperSize);
         setShowKopSurat(scoped.showKopSurat);
         setShowSkkColumn(scoped.showSkkColumn);
@@ -1605,6 +1639,26 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       setPaperSize(size);
       persistScopedSettings({ paperSize: size });
       showSettingsToast(`Ukuran kertas (${size === "f4" ? "F4 / Folio" : "A4"}) berhasil disimpan.`);
+    },
+    [persistScopedSettings, showSettingsToast],
+  );
+
+  const handleChangeWatermarkOpacity = useCallback(
+    (val: number) => {
+      const clamped = Math.min(15, Math.max(5, Math.round(val)));
+      setWatermarkOpacity(clamped);
+      persistScopedSettings({ watermarkOpacity: clamped });
+      showSettingsToast(`Kontras watermark (${clamped}%) disimpan.`);
+    },
+    [persistScopedSettings, showSettingsToast],
+  );
+
+  const handleChangeWatermarkSize = useCallback(
+    (val: number) => {
+      const clamped = Math.min(420, Math.max(180, Math.round(val)));
+      setWatermarkSize(clamped);
+      persistScopedSettings({ watermarkSize: clamped });
+      showSettingsToast(`Ukuran watermark (${clamped}px) disimpan.`);
     },
     [persistScopedSettings, showSettingsToast],
   );
@@ -3707,6 +3761,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                                           raportExtra={preview.draft.raportExtra}
                                           titiMangsa={titiMangsa}
                                           watermarkMode={watermarkMode}
+                                          watermarkOpacity={watermarkOpacity}
+                                          watermarkSize={watermarkSize}
                                           paperSize={paperSize}
                                           showKopSurat={showKopSurat}
                                           showSkkColumn={showSkkColumn}
@@ -3806,6 +3862,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             raportExtra={printTargetPreview.draft.raportExtra}
             titiMangsa={titiMangsa}
             watermarkMode={watermarkMode}
+            watermarkOpacity={watermarkOpacity}
+            watermarkSize={watermarkSize}
             paperSize={paperSize}
             showKopSurat={showKopSurat}
             showSkkColumn={showSkkColumn}
@@ -3967,6 +4025,50 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                   </span>
                 )}
               </div>
+
+              {watermarkMode !== "none" && (
+                <div className={`grid gap-3 rounded-xl border px-3 py-2.5 sm:grid-cols-2 ${isDark ? "border-slate-700 bg-slate-950/40" : "border-slate-200 bg-slate-50/70"}`}>
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span>Kontras Watermark</span>
+                      <span className="tabular-nums text-sky-700 dark:text-sky-400">{watermarkOpacity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={15}
+                      step={1}
+                      value={watermarkOpacity}
+                      onChange={(e) => handleChangeWatermarkOpacity(Number(e.target.value))}
+                      className="h-1.5 w-full cursor-pointer accent-sky-700"
+                    />
+                    <div className="flex justify-between text-[10px] text-slate-400">
+                      <span>5% (Samar)</span>
+                      <span>15% (Jelas)</span>
+                    </div>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span>Ukuran Watermark</span>
+                      <span className="tabular-nums text-sky-700 dark:text-sky-400">{watermarkSize} px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={180}
+                      max={420}
+                      step={10}
+                      value={watermarkSize}
+                      onChange={(e) => handleChangeWatermarkSize(Number(e.target.value))}
+                      className="h-1.5 w-full cursor-pointer accent-sky-700"
+                    />
+                    <div className="flex justify-between text-[10px] text-slate-400">
+                      <span>Kecil (180px)</span>
+                      <span>Besar (420px)</span>
+                    </div>
+                  </label>
+                </div>
+              )}
 
               {/* 3. Chip/Toggle Ringkas Sejajar: Kop Surat Rapor & Kolom Bobot SKK */}
               <div className="flex flex-wrap items-center gap-2.5">

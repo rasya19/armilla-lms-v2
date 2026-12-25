@@ -823,8 +823,8 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
     top: 50% !important;
     left: 50% !important;
     transform: translate(-50%, -50%) !important;
-    width: 280px !important;
-    opacity: 0.06 !important;
+    width: var(--wm-size, 280px) !important;
+    opacity: var(--wm-opacity, 0.07) !important;
     pointer-events: none !important;
     z-index: 1 !important;
     -webkit-print-color-adjust: exact !important;
@@ -839,6 +839,42 @@ html[data-tenant-theme="dark"] .glass-dialog input[type="radio"] {
   .raport-print-footer {
     display: none !important;
     border-top: none !important;
+  }
+  /* Tanpa Kop: naikkan judul & identitas langsung ke atas tanpa ruang kosong bekas kop */
+  .raport-print-sheet[data-no-kop="true"],
+  .raport-print-sheet[data-no-kop="true"] > div,
+  .raport-print-sheet[data-no-kop="true"] .raport-title-block {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+  .raport-print-sheet[data-no-kop="true"] .raport-identity-box {
+    margin-top: 6px !important;
+  }
+  /* Rapatkan padding vertikal tabel & jarak antar bagian saat cetak agar tidak terjadi halaman yatim hanya berisi TTD */
+  .raport-print-sheet .raport-identity-box {
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
+  }
+  .raport-print-sheet table th,
+  .raport-print-sheet table td {
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
+    line-height: 1.24 !important;
+  }
+  .raport-print-sheet .raport-section-block {
+    margin-top: 8px !important;
+  }
+  .raport-print-sheet h4 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  .raport-print-sheet .raport-closing-group,
+  .raport-print-sheet .raport-signature-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .raport-print-sheet .raport-signature-block {
+    margin-top: 14px !important;
   }
   .transcript-print-sheet { font-size: 10.5px !important; line-height: 1.25 !important; }
   .transcript-print-sheet .transcript-table th,

@@ -10,17 +10,22 @@ import {
   Eye,
   FileText,
   Layers,
+  Lock,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlock,
   UserCheck,
 } from "lucide-react";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
+import { useGlassConfirm } from "./GlassConfirm";
 import {
   RaportPreviewSheet,
   type RaportAttendanceCounts,
@@ -907,6 +912,68 @@ type RaportPayload = {
 const DEFAULT_CATATAN_WALI = "Terus tingkatkan ketekunan dalam pembelajaran mandiri dan tatap muka.";
 const RAPORT_DRAFT_STORAGE_PREFIX = "siput_raport_drafts_v1";
 
+type EraporScopedSettings = {
+  titiMangsa: string;
+  titiMangsaLocked: boolean;
+  watermarkMode: RaportWatermarkMode;
+  showKopSurat: boolean;
+  showSkkColumn: boolean;
+  jurusan: PaketCTrack;
+  updatedAt: number;
+};
+
+function buildEraporSettingsKey(npsn: string | null | undefined, tahunAjaran: string, semester: string): string {
+  const cleanNpsn = (npsn ?? "").trim() || "default";
+  const cleanTahun = tahunAjaran.trim() || "default";
+  const cleanSem = semester.trim() || "default";
+  return `erapor_settings:${cleanNpsn}:${cleanTahun}:${cleanSem}`;
+}
+
+function getTodayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatShortIdDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return "";
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+function readScopedEraporSettings(scopeKey: string): EraporScopedSettings | null {
+  if (!scopeKey || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(scopeKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<EraporScopedSettings> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    const wm =
+      parsed.watermarkMode === "logo_lembaga" || parsed.watermarkMode === "tut_wuri" || parsed.watermarkMode === "none"
+        ? parsed.watermarkMode
+        : "logo_lembaga";
+    const jurusan: PaketCTrack = parsed.jurusan === "IPA" ? "IPA" : "IPS";
+    return {
+      titiMangsa: typeof parsed.titiMangsa === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.titiMangsa) ? parsed.titiMangsa : "",
+      titiMangsaLocked: Boolean(parsed.titiMangsaLocked),
+      watermarkMode: wm,
+      showKopSurat: parsed.showKopSurat !== false,
+      showSkkColumn: parsed.showSkkColumn !== false,
+      jurusan,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeScopedEraporSettings(scopeKey: string, settings: EraporScopedSettings) {
+  if (!scopeKey || typeof window === "undefined") return;
+  window.localStorage.setItem(scopeKey, JSON.stringify(settings));
+}
+
 function raportDraftStorageKey(kId: string, tId: string): string {
   return `${RAPORT_DRAFT_STORAGE_PREFIX}:${kId}:${tId}`;
 }
@@ -1135,6 +1202,7 @@ function computeLiveFinalScore(cell?: InlineGradeCell): {
 
 export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" } = {}) {
   const isDark = useTenantTheme() === "dark";
+  const confirm = useGlassConfirm();
   const [data, setData] = useState<RaportPayload | null>(null);
   const [raportSubTab, setRaportSubTab] = useState<"input" | "raport" | "leger">("input");
   const [kelasId, setKelasId] = useState("");
@@ -1155,7 +1223,9 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
   // Per-student unsaved draft cache keyed by `${kelasId}::${tahunId}::${siswaId}`
   const [studentDrafts, setStudentDrafts] = useState<Record<string, StudentRaportDraft>>({});
   const [titiMangsaByYear, setTitiMangsaByYear] = useState<Record<string, string>>({});
+  const [titiMangsaLockedByScope, setTitiMangsaLockedByScope] = useState<Record<string, boolean>>({});
   const [titiMangsaErrors, setTitiMangsaErrors] = useState<Record<string, string>>({});
+  const [printSettingsOpen, setPrintSettingsOpen] = useState(false);
   const [watermarkMode, setWatermarkMode] = useState<RaportWatermarkMode>(() => {
     try {
       const saved = window.localStorage.getItem("siput_raport_watermark_mode");
@@ -1167,15 +1237,6 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
     return "logo_lembaga";
   });
-  const handleSelectWatermarkMode = useCallback((mode: RaportWatermarkMode) => {
-    setWatermarkMode(mode);
-    try {
-      window.localStorage.setItem("siput_raport_watermark_mode", mode);
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
   const [showKopSurat, setShowKopSurat] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem("siput_raport_show_kop_surat");
@@ -1186,15 +1247,6 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
     return true;
   });
-  const handleToggleKopSurat = useCallback((next: boolean) => {
-    setShowKopSurat(next);
-    try {
-      window.localStorage.setItem("siput_raport_show_kop_surat", String(next));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
   const [showSkkColumn, setShowSkkColumn] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem("siput_raport_show_skk_column");
@@ -1205,14 +1257,6 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
     }
     return true;
   });
-  const handleToggleSkkColumn = useCallback((next: boolean) => {
-    setShowSkkColumn(next);
-    try {
-      window.localStorage.setItem("siput_raport_show_skk_column", String(next));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
 
   // Add Tahun Ajaran modal state
   const [addYearOpen, setAddYearOpen] = useState(false);
@@ -1388,41 +1432,146 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
   const effectiveKelasId = data?.selectedKelasId || kelasId;
   const effectiveTahunId = data?.selectedTahunId || tahunId;
-  const titiMangsa = titiMangsaByYear[effectiveTahunId] ?? "";
-  const titiMangsaError = titiMangsaErrors[effectiveTahunId] ?? "";
-
-  useEffect(() => {
-    if (!effectiveTahunId || Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)) return;
-    try {
-      const value = readRaportDate(window.localStorage, effectiveTahunId);
-      setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: value }));
-    } catch (failure) {
-      console.error("Gagal membaca Titi Mangsa Rapor dari browser:", failure);
-      setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: "" }));
-      setTitiMangsaErrors((prev) => ({
-        ...prev,
-        [effectiveTahunId]: "Titi Mangsa Rapor tidak dapat dibaca dari browser. Isi ulang dan pastikan penyimpanan browser tersedia.",
-      }));
-    }
-  }, [effectiveTahunId, titiMangsaByYear]);
-
-  function updateTitiMangsa(value: string) {
-    if (!effectiveTahunId) return;
-    setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: value }));
-    try {
-      writeRaportDate(window.localStorage, effectiveTahunId, value);
-      setTitiMangsaErrors((prev) => ({ ...prev, [effectiveTahunId]: "" }));
-    } catch (failure) {
-      console.error("Gagal menyimpan Titi Mangsa Rapor di browser:", failure);
-      setTitiMangsaErrors((prev) => ({
-        ...prev,
-        [effectiveTahunId]: "Titi Mangsa Rapor hanya berlaku selama halaman ini terbuka karena gagal disimpan di browser.",
-      }));
-    }
-  }
-
   const activeKelasName = data?.kelasList.find((k) => k.id === effectiveKelasId)?.nama ?? "-";
   const activeTahunObj = data?.tahunList.find((t) => t.id === effectiveTahunId) ?? data?.tahunList[0];
+  const schoolNpsnKey = data?.kopSurat?.npsn || data?.sekolah?.npsn || "";
+  const settingsScopeKey = useMemo(() => {
+    if (!activeTahunObj) return "";
+    return buildEraporSettingsKey(schoolNpsnKey, activeTahunObj.nama, activeTahunObj.semester);
+  }, [schoolNpsnKey, activeTahunObj]);
+
+  const titiMangsa = titiMangsaByYear[effectiveTahunId] ?? "";
+  const titiMangsaLocked = Boolean(settingsScopeKey && titiMangsaLockedByScope[settingsScopeKey] && titiMangsa);
+  const titiMangsaError = titiMangsaErrors[effectiveTahunId] ?? "";
+
+  const persistScopedSettings = useCallback(
+    (overrides?: Partial<EraporScopedSettings>) => {
+      const nextTitiMangsa = overrides?.titiMangsa !== undefined ? overrides.titiMangsa : titiMangsa;
+      const nextLocked = overrides?.titiMangsaLocked !== undefined ? overrides.titiMangsaLocked : titiMangsaLocked;
+      const nextWatermark = overrides?.watermarkMode !== undefined ? overrides.watermarkMode : watermarkMode;
+      const nextKop = overrides?.showKopSurat !== undefined ? overrides.showKopSurat : showKopSurat;
+      const nextSkk = overrides?.showSkkColumn !== undefined ? overrides.showSkkColumn : showSkkColumn;
+      const nextJurusan = overrides?.jurusan !== undefined ? overrides.jurusan : paketCTrack;
+
+      try {
+        window.localStorage.setItem("siput_raport_watermark_mode", nextWatermark);
+        window.localStorage.setItem("siput_raport_show_kop_surat", String(nextKop));
+        window.localStorage.setItem("siput_raport_show_skk_column", String(nextSkk));
+        savePaketCTrackPreference(nextJurusan);
+        if (effectiveTahunId) {
+          writeRaportDate(window.localStorage, effectiveTahunId, nextTitiMangsa);
+        }
+        if (settingsScopeKey) {
+          writeScopedEraporSettings(settingsScopeKey, {
+            titiMangsa: nextTitiMangsa,
+            titiMangsaLocked: Boolean(nextLocked && nextTitiMangsa),
+            watermarkMode: nextWatermark,
+            showKopSurat: nextKop,
+            showSkkColumn: nextSkk,
+            jurusan: nextJurusan,
+            updatedAt: Date.now(),
+          });
+        }
+        if (effectiveTahunId) {
+          setTitiMangsaErrors((prev) => ({ ...prev, [effectiveTahunId]: "" }));
+        }
+      } catch (failure) {
+        console.error("Gagal menyimpan Pengaturan E-Rapor di browser:", failure);
+        if (effectiveTahunId) {
+          setTitiMangsaErrors((prev) => ({
+            ...prev,
+            [effectiveTahunId]: "Pengaturan hanya berlaku selama halaman ini terbuka karena penyimpanan browser gagal.",
+          }));
+        }
+      }
+    },
+    [effectiveTahunId, paketCTrack, settingsScopeKey, showKopSurat, showSkkColumn, titiMangsa, titiMangsaLocked, watermarkMode],
+  );
+
+  // Hydrate pengaturan lokal berdasarkan scope key: erapor_settings:${npsn}:${tahunAjaran}:${semester}
+  // Tidak pernah menimpa Titi Mangsa yang sudah terkunci saat reload / ganti tab / ganti kelas.
+  useEffect(() => {
+    if (!effectiveTahunId || !settingsScopeKey) return;
+    try {
+      const scoped = readScopedEraporSettings(settingsScopeKey);
+      if (scoped) {
+        setTitiMangsaByYear((prev) => {
+          const existing = prev[effectiveTahunId];
+          if (existing && titiMangsaLockedByScope[settingsScopeKey]) return prev;
+          return { ...prev, [effectiveTahunId]: scoped.titiMangsa };
+        });
+        setTitiMangsaLockedByScope((prev) => ({
+          ...prev,
+          [settingsScopeKey]: Boolean(scoped.titiMangsaLocked && scoped.titiMangsa),
+        }));
+        setWatermarkMode(scoped.watermarkMode);
+        setShowKopSurat(scoped.showKopSurat);
+        setShowSkkColumn(scoped.showSkkColumn);
+        setPaketCTrack(scoped.jurusan);
+        return;
+      }
+
+      if (!Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)) {
+        const legacyDate = readRaportDate(window.localStorage, effectiveTahunId);
+        setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: legacyDate }));
+        if (legacyDate) {
+          setTitiMangsaLockedByScope((prev) => ({ ...prev, [settingsScopeKey]: true }));
+        }
+      }
+    } catch (failure) {
+      console.error("Gagal membaca Pengaturan E-Rapor dari browser:", failure);
+      if (!Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)) {
+        setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: "" }));
+      }
+      setTitiMangsaErrors((prev) => ({
+        ...prev,
+        [effectiveTahunId]: "Pengaturan E-Rapor tidak dapat dibaca dari browser. Pastikan penyimpanan browser tersedia.",
+      }));
+    }
+    // Intentionally keyed on scope/year changes so locked values stay immutable across class/tab switches
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveTahunId, settingsScopeKey]);
+
+  function updateTitiMangsa(value: string, lockOverride?: boolean) {
+    if (!effectiveTahunId) return;
+    const nextLocked = lockOverride !== undefined ? Boolean(lockOverride && value) : Boolean(value);
+    setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: value }));
+    if (settingsScopeKey) {
+      setTitiMangsaLockedByScope((prev) => ({ ...prev, [settingsScopeKey]: nextLocked }));
+    }
+    persistScopedSettings({ titiMangsa: value, titiMangsaLocked: nextLocked });
+  }
+
+  function handleResetTitiMangsaToday() {
+    const today = getTodayIsoLocal();
+    updateTitiMangsa(today, true);
+    setNotice(`Titi Mangsa direset ke tanggal hari ini (${formatShortIdDate(today)}) dan dikunci.`);
+  }
+
+  const handleSelectWatermarkMode = useCallback(
+    (mode: RaportWatermarkMode) => {
+      setWatermarkMode(mode);
+      persistScopedSettings({ watermarkMode: mode });
+    },
+    [persistScopedSettings],
+  );
+
+  const handleToggleKopSurat = useCallback(
+    (next: boolean) => {
+      setShowKopSurat(next);
+      persistScopedSettings({ showKopSurat: next });
+    },
+    [persistScopedSettings],
+  );
+
+  const handleToggleSkkColumn = useCallback(
+    (next: boolean) => {
+      setShowSkkColumn(next);
+      persistScopedSettings({ showSkkColumn: next });
+    },
+    [persistScopedSettings],
+  );
+
   const uniqueYearNames = useMemo(() => {
     const names = new Set<string>();
     for (const t of data?.tahunList ?? []) names.add(t.nama);
@@ -1950,11 +2099,23 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
 
   function handleSelectPaketCTrack(next: PaketCTrack) {
     setPaketCTrack(next);
-    savePaketCTrackPreference(next);
+    persistScopedSettings({ jurusan: next });
   }
 
   async function seedStandardSubjects() {
     if (busy) return;
+    const programLabel =
+      activeProgram === "PAKET_C"
+        ? `Paket C ${paketCTrack}`
+        : activeProgram === "PAKET_B"
+          ? "Paket B"
+          : activeProgram === "PAKET_A"
+            ? "Paket A"
+            : "Kesetaraan";
+    const ok = await confirm(
+      `Muat daftar mata pelajaran standar ${programLabel} ke kurikulum lembaga? Mapel yang sudah ada tidak akan dihapus, hanya menambahkan mapel standar yang belum tersedia.`,
+    );
+    if (!ok) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -2344,8 +2505,8 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">{error}</p>}
         {notice && <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{notice}</p>}
 
-        <div className={`space-y-3 rounded-2xl p-4 ${panelClass(isDark)}`}>
-          <div className={`grid gap-4 ${raportSubTab === "input" || raportSubTab === "raport" ? "sm:grid-cols-2 lg:grid-cols-5" : "sm:grid-cols-2 lg:grid-cols-4"}`}>
+        <div className={`space-y-2.5 rounded-2xl p-3.5 sm:p-4 ${panelClass(isDark)}`}>
+          <div className={`grid items-end gap-3 ${raportSubTab === "input" || raportSubTab === "raport" ? "sm:grid-cols-2 lg:grid-cols-[1fr_0.8fr_1.1fr_1.1fr_auto]" : "sm:grid-cols-2 lg:grid-cols-[1fr_0.8fr_1.2fr_auto]"}`}>
             <div className="block text-xs font-bold">
               <div className="flex items-center justify-between gap-2">
                 <span>Tahun Ajaran</span>
@@ -2402,17 +2563,6 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                 {data?.kelasList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
               </select>
             </label>
-            <label className="block text-xs font-bold">
-              Titi Mangsa Rapor
-              <input
-                type="date"
-                value={titiMangsa}
-                disabled={loading || !effectiveTahunId || !Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)}
-                onChange={(e) => updateTitiMangsa(e.target.value)}
-                aria-describedby="titi-mangsa-info"
-                className={inputClass(isDark)}
-              />
-            </label>
             {(raportSubTab === "input" || raportSubTab === "raport") && (
               <label className="block text-xs font-bold">
                 Cari Warga Belajar
@@ -2432,128 +2582,68 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
                 </div>
               </label>
             )}
-          </div>
-          <p id="titi-mangsa-info" className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-            Berlaku untuk semua kelas pada tahun ajaran dan semester ini, tersimpan hanya di browser ini. Jika kosong, tanggal hari ini digunakan.
-          </p>
-          {titiMangsaError && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">{titiMangsaError}</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 pt-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-bold">Watermark Lembar Rapor:</span>
-              {(
-                [
-                  { id: "logo_lembaga", label: "Logo Lembaga" },
-                  { id: "tut_wuri", label: "Tut Wuri Handayani" },
-                  { id: "none", label: "Tanpa Watermark" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={watermarkMode === opt.id}
-                  onClick={() => handleSelectWatermarkMode(opt.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
-                    watermarkMode === opt.id
-                      ? "bg-sky-700 text-white shadow-xs"
-                      : isDark
-                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            {watermarkMode === "logo_lembaga" && !(data?.kopSurat?.logoUrl || data?.sekolah?.logoUrl) && (
-              <span className="text-[11px] font-semibold text-amber-700">
-                Logo lembaga belum diunggah — unggah di Pengaturan Lembaga / Kop Surat atau pilih Tut Wuri Handayani.
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-slate-200/60 pt-3 text-xs">
-            <div className="flex items-center gap-2.5">
-              <span className="font-bold">Kop Surat Rapor:</span>
+            <div className="flex flex-col items-stretch justify-end gap-1.5">
               <button
                 type="button"
-                role="switch"
-                aria-checked={showKopSurat}
-                onClick={() => handleToggleKopSurat(!showKopSurat)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                  showKopSurat ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                onClick={() => setPrintSettingsOpen(true)}
+                className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold shadow-xs transition cursor-pointer whitespace-nowrap ${
+                  isDark
+                    ? "border-amber-400/50 bg-slate-800 text-amber-200 hover:bg-slate-700"
+                    : "border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
                 }`}
               >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                    showKopSurat ? "translate-x-6" : "translate-x-1"
-                  }`}
-                />
+                <SlidersHorizontal size={14} />
+                Pengaturan Cetak
               </button>
-              <span className={`font-semibold ${showKopSurat ? "text-emerald-700 dark:text-emerald-400" : isDark ? "text-slate-400" : "text-slate-600"}`}>
-                {showKopSurat ? "Tampilkan" : "Tanpa Kop"}
-              </span>
             </div>
+          </div>
 
-            <div className="flex items-center gap-2.5">
-              <span className="font-bold">Kolom Bobot SKK:</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={showSkkColumn}
-                onClick={() => handleToggleSkkColumn(!showSkkColumn)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                  showSkkColumn ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                    showSkkColumn ? "translate-x-6" : "translate-x-1"
-                  }`}
-                />
-              </button>
-              <span className={`font-semibold ${showSkkColumn ? "text-emerald-700 dark:text-emerald-400" : isDark ? "text-slate-400" : "text-slate-600"}`}>
-                {showSkkColumn ? "Tampilkan" : "Sembunyikan"}
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/60 pt-3 text-xs">
-            {activeProgram === "PAKET_C" ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold">Jurusan Paket C (Filter Mapel):</span>
-                {(["IPA", "IPS"] as const).map((tr) => (
-                  <button
-                    key={tr}
-                    type="button"
-                    aria-pressed={paketCTrack === tr}
-                    onClick={() => handleSelectPaketCTrack(tr)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
-                      paketCTrack === tr
-                        ? "bg-indigo-600 text-white shadow-xs"
-                        : isDark
-                          ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                    }`}
-                  >
-                    Paket C — {tr}
-                  </button>
-                ))}
-                <span className={isDark ? "text-slate-400" : "text-slate-500"}>
-                  {paketCTrack === "IPA" ? "(Mapel IPS disembunyikan)" : "(Mapel IPA disembunyikan)"}
-                </span>
-              </div>
-            ) : (
-              <span className={isDark ? "text-slate-400" : "text-slate-600"}>
-                Filter mapel otomatis menyesuaikan program <strong>{phaseInfo.program}</strong>.
-              </span>
-            )}
+          {/* Badge Ringkas Status Pengaturan Aktif */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void seedStandardSubjects()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+              onClick={() => setPrintSettingsOpen(true)}
+              className={`inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold transition cursor-pointer ${
+                isDark
+                  ? "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:border-sky-300"
+              }`}
+              title="Klik untuk membuka Pengaturan Cetak"
             >
-              <Sparkles size={13} />
-              Muat Mapel Standar {activeProgram === "PAKET_C" ? `Paket C ${paketCTrack}` : activeProgram === "PAKET_B" ? "Paket B" : activeProgram === "PAKET_A" ? "Paket A" : "Kesetaraan"}
+              <span>{titiMangsa ? formatShortIdDate(titiMangsa) : "Tgl Hari Ini"}</span>
+              <span className="text-slate-400">·</span>
+              <span>
+                {watermarkMode === "logo_lembaga" ? "Logo" : watermarkMode === "tut_wuri" ? "Tut Wuri" : "Tanpa WM"}
+              </span>
+              {!showKopSurat && (
+                <>
+                  <span className="text-slate-400">·</span>
+                  <span>Tanpa Kop</span>
+                </>
+              )}
+              {!showSkkColumn && (
+                <>
+                  <span className="text-slate-400">·</span>
+                  <span>Tanpa SKK</span>
+                </>
+              )}
+              {activeProgram === "PAKET_C" && (
+                <>
+                  <span className="text-slate-400">·</span>
+                  <span>{paketCTrack}</span>
+                </>
+              )}
+              <span className="text-slate-400">·</span>
+              <span className={`inline-flex items-center gap-1 font-bold ${titiMangsaLocked ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`}>
+                {titiMangsaLocked ? <Lock size={11} /> : <Unlock size={11} />}
+                {titiMangsaLocked ? "Terkunci" : "Otomatis"}
+              </span>
             </button>
+            {titiMangsaError && (
+              <span role="alert" className="font-semibold text-rose-700">
+                {titiMangsaError}
+              </span>
+            )}
           </div>
         </div>
 
@@ -3667,6 +3757,212 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
             attendance={printTargetPreview.attendance}
           />
         </div>
+      )}
+
+      {printSettingsOpen && (
+        <SchoolModal
+          title="Pengaturan Cetak & E-Rapor"
+          titleIcon={<SlidersHorizontal size={18} className="text-sky-700" />}
+          onClose={() => setPrintSettingsOpen(false)}
+          wide
+        >
+          <div className="space-y-4 text-xs">
+            {/* 1. Titi Mangsa Rapor + Lock + Reset Hari Ini */}
+            <div className={`rounded-2xl border p-3.5 ${isDark ? "border-slate-700 bg-slate-900/70" : "border-slate-200 bg-slate-50/70"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="modal-titi-mangsa" className="font-extrabold text-sm">
+                  Titi Mangsa Rapor
+                </label>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    titiMangsaLocked
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {titiMangsaLocked ? <Lock size={11} /> : <Unlock size={11} />}
+                  {titiMangsaLocked ? "Terkunci (Lokal)" : "Belum Dikunci"}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  id="modal-titi-mangsa"
+                  type="date"
+                  value={titiMangsa}
+                  disabled={loading || !effectiveTahunId}
+                  onChange={(e) => updateTitiMangsa(e.target.value, true)}
+                  className={`flex-1 min-w-[170px] ${inputClass(isDark)}`}
+                />
+                <button
+                  type="button"
+                  disabled={loading || !effectiveTahunId}
+                  onClick={handleResetTitiMangsaToday}
+                  className={`mt-1 inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                    isDark
+                      ? "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <RotateCcw size={13} />
+                  Reset ke Tanggal Hari Ini
+                </button>
+              </div>
+              <p className={`mt-2 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                Tersimpan otomatis per semester ({activeYearName || "-"} · {activeSemesterValue}) di browser ini dan <strong>terkunci</strong> agar tidak tertimpa saat reload, ganti tab, atau ganti kelas.
+              </p>
+            </div>
+
+            {/* 2. Watermark Lembar Rapor */}
+            <div className="space-y-2">
+              <p className="font-extrabold">Watermark Lembar Rapor</p>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: "logo_lembaga", label: "Logo Lembaga" },
+                    { id: "tut_wuri", label: "Tut Wuri Handayani" },
+                    { id: "none", label: "Tanpa Watermark" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={watermarkMode === opt.id}
+                    onClick={() => handleSelectWatermarkMode(opt.id)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                      watermarkMode === opt.id
+                        ? "bg-sky-700 text-white shadow-xs"
+                        : isDark
+                          ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {watermarkMode === "logo_lembaga" && !(data?.kopSurat?.logoUrl || data?.sekolah?.logoUrl) && (
+                <p className="text-[11px] font-semibold text-amber-700">
+                  Logo lembaga belum diunggah — unggah di Pengaturan Lembaga / Kop Surat atau pilih Tut Wuri Handayani.
+                </p>
+              )}
+            </div>
+
+            {/* 3. Toggle Kop Surat & Kolom Bobot SKK */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${isDark ? "border-slate-700 bg-slate-900/60" : "border-slate-200 bg-white"}`}>
+                <div>
+                  <p className="font-extrabold">Kop Surat Rapor</p>
+                  <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                    {showKopSurat ? "Ditampilkan di atas rapor" : "Disembunyikan (tanpa kop)"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showKopSurat}
+                  onClick={() => handleToggleKopSurat(!showKopSurat)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                    showKopSurat ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      showKopSurat ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${isDark ? "border-slate-700 bg-slate-900/60" : "border-slate-200 bg-white"}`}>
+                <div>
+                  <p className="font-extrabold">Kolom Bobot SKK</p>
+                  <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                    {showSkkColumn ? "Kolom & total SKK tampil" : "Kolom SKK disembunyikan"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showSkkColumn}
+                  onClick={() => handleToggleSkkColumn(!showSkkColumn)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                    showSkkColumn ? "bg-emerald-600" : isDark ? "bg-slate-700" : "bg-slate-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      showSkkColumn ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* 4. Jurusan Paket C */}
+            {activeProgram === "PAKET_C" && (
+              <div className="space-y-2 border-t border-slate-200/70 pt-3">
+                <p className="font-extrabold">Jurusan Paket C (Filter Mapel)</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(["IPA", "IPS"] as const).map((tr) => (
+                    <button
+                      key={tr}
+                      type="button"
+                      aria-pressed={paketCTrack === tr}
+                      onClick={() => handleSelectPaketCTrack(tr)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                        paketCTrack === tr
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : isDark
+                            ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      Paket C — {tr}
+                    </button>
+                  ))}
+                  <span className={isDark ? "text-slate-400" : "text-slate-500"}>
+                    {paketCTrack === "IPA" ? "(Mapel IPS disembunyikan)" : "(Mapel IPA disembunyikan)"}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* 5. Aksi Terpisah: Muat Mapel Standar (dengan konfirmasi) */}
+            <div className={`rounded-xl border border-dashed p-3 ${isDark ? "border-slate-700 bg-slate-900/40" : "border-sky-200 bg-sky-50/50"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold">Sinkronisasi Mapel Standar Kurikulum</p>
+                  <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                    Menambahkan mapel standar yang belum ada (memerlukan konfirmasi).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void seedStandardSubjects()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 py-2 text-xs font-bold text-sky-900 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <Sparkles size={13} />
+                  Muat Mapel Standar {activeProgram === "PAKET_C" ? `Paket C ${paketCTrack}` : activeProgram === "PAKET_B" ? "Paket B" : activeProgram === "PAKET_A" ? "Paket A" : "Kesetaraan"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200/70 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  persistScopedSettings({ titiMangsaLocked: Boolean(titiMangsa) });
+                  setPrintSettingsOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-sky-800 cursor-pointer"
+              >
+                <CheckCircle2 size={14} />
+                Simpan &amp; Tutup
+              </button>
+            </div>
+          </div>
+        </SchoolModal>
       )}
 
       {addYearOpen && (

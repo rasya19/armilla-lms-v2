@@ -3103,6 +3103,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
 
       const nilaiByYear = new Map<string, typeof nilaiRows>();
       for (const n of nilaiRows) {
+        if (!n.tahunAjaranId) continue;
         const list = nilaiByYear.get(n.tahunAjaranId) ?? [];
         list.push(n);
         nilaiByYear.set(n.tahunAjaranId, list);

@@ -884,6 +884,7 @@ type RaportSiswaItem = {
 type RaportPayload = {
   sekolah: { nama: string; npsn: string | null; alamat: string | null; kabupatenKota: string | null; kepalaSekolah: string | null; logoUrl: string | null };
   kopSurat?: SchoolProfile;
+  defaultPaketCTrack?: PaketCTrack | null;
   kelasList: KelasOpt[];
   tahunList: TahunOpt[];
   selectedKelasId: string;
@@ -1583,6 +1584,10 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
         return;
       }
 
+      if (data?.defaultPaketCTrack === "IPA" || data?.defaultPaketCTrack === "IPS") {
+        setPaketCTrack(data.defaultPaketCTrack);
+      }
+
       if (!Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)) {
         const legacyDate = readRaportDate(window.localStorage, effectiveTahunId);
         setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: legacyDate }));
@@ -1592,6 +1597,10 @@ export function CekRaportView({ sandboxRole }: { sandboxRole?: "GURU" | "SISWA" 
       }
     } catch (failure) {
       console.error("Gagal membaca Pengaturan E-Rapor dari browser:", failure);
+      if (data?.defaultPaketCTrack === "IPA" || data?.defaultPaketCTrack === "IPS") {
+        setPaketCTrack(data.defaultPaketCTrack);
+      }
+
       if (!Object.prototype.hasOwnProperty.call(titiMangsaByYear, effectiveTahunId)) {
         setTitiMangsaByYear((prev) => ({ ...prev, [effectiveTahunId]: "" }));
       }

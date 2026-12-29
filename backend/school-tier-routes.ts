@@ -5,6 +5,14 @@ import { prisma } from "./db.js";
 import { hasPlanAccess, normalizeTenantPlan, type TenantPlan } from "./plan-utils.js";
 import { getGlobalTheme } from "./global-theme.js";
 import { readSchoolKopSurat, saveSchoolKopSurat } from "./kop-surat-helper.js";
+import {
+  computePresetDisabledMapelIds,
+  detectOutOfScopeCurriculumData,
+  readSchoolCurriculumConfig,
+  resolveOutOfScopeCurriculumData,
+  saveSchoolCurriculumConfig,
+  sanitizeSchoolCurriculumConfig,
+} from "./curriculum-config.js";
 import { getSchoolAiQuotaSummary, saveSchoolFallbackGeminiKey } from "./ai-quota.js";
 import { detectLockedSchoolIdentityTampering } from "./school-identity-lock.js";
 import {
@@ -290,6 +298,131 @@ export function schoolTierRoutes(schoolForRequest: (req: Request) => Promise<str
     } catch (error) {
       console.error("Gagal menyimpan kop surat lembaga:", error);
       return res.status(503).json({ error: "Kop surat lembaga belum dapat disimpan." });
+    }
+  });
+
+  // =========================================================================
+  // PENGATURAN KURIKULUM & PEMINATAN MAPEL TERPUSAT (MULTI-TENANT PER LEMBAGA)
+  // =========================================================================
+  router.get("/kurikulum-config", async (req, res) => {
+    try {
+      const gate = await requireSchoolSession(req);
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
+      const [config, mapelList, kelasList] = await Promise.all([
+        readSchoolCurriculumConfig(gate.sekolahId),
+        prisma.mapel.findMany({
+          where: { sekolahId: gate.sekolahId },
+          select: { id: true, nama: true, kkm: true },
+          orderBy: [{ nama: "asc" }, { id: "asc" }],
+          take: 500,
+        }),
+        prisma.kelas.findMany({
+          where: { sekolahId: gate.sekolahId },
+          select: { id: true, nama: true },
+          orderBy: [{ nama: "asc" }, { id: "asc" }],
+          take: 500,
+        }),
+      ]);
+      const outOfScopeSummary = await detectOutOfScopeCurriculumData(gate.sekolahId, config);
+      return res.json({ config, mapelList, kelasList, outOfScopeSummary });
+    } catch (error) {
+      console.error("Gagal memuat konfigurasi kurikulum lembaga:", error);
+      return res.status(503).json({ error: "Konfigurasi kurikulum lembaga belum dapat dimuat." });
+    }
+  });
+
+  router.put("/kurikulum-config", async (req, res) => {
+    try {
+      const gate = await requireSchoolSession(req);
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
+      const config = await saveSchoolCurriculumConfig(gate.sekolahId, req.body);
+      const outOfScopeSummary = await detectOutOfScopeCurriculumData(gate.sekolahId, config);
+      return res.json({
+        config,
+        outOfScopeSummary,
+        message: "Pengaturan kurikulum & peminatan mapel lembaga berhasil disimpan dan diterapkan ke seluruh modul.",
+      });
+    } catch (error) {
+      console.error("Gagal menyimpan konfigurasi kurikulum lembaga:", error);
+      return res.status(503).json({ error: "Konfigurasi kurikulum lembaga belum dapat disimpan." });
+    }
+  });
+
+  router.post("/kurikulum-config/apply-preset", async (req, res) => {
+    try {
+      const gate = await requireSchoolSession(req);
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
+      const current = await readSchoolCurriculumConfig(gate.sekolahId);
+      const parsed = sanitizeSchoolCurriculumConfig({
+        ...current,
+        enabledPrograms: req.body?.enabledPrograms ?? current.enabledPrograms,
+      });
+      const mapelList = await prisma.mapel.findMany({
+        where: { sekolahId: gate.sekolahId },
+        select: { id: true, nama: true },
+        take: 500,
+      });
+      const disabledMapelIds = computePresetDisabledMapelIds(mapelList, parsed.enabledPrograms);
+      const saved = await saveSchoolCurriculumConfig(gate.sekolahId, {
+        ...parsed,
+        disabledMapelIds,
+        hideOutOfScopeData: true,
+      });
+      const outOfScopeSummary = await detectOutOfScopeCurriculumData(gate.sekolahId, saved);
+      return res.json({
+        config: saved,
+        outOfScopeSummary,
+        message: `Preset layanan diterapkan (${mapelList.length - disabledMapelIds.length} mapel aktif, ${disabledMapelIds.length} mapel di luar layanan dinonaktifkan).`,
+      });
+    } catch (error) {
+      console.error("Gagal menerapkan preset kurikulum lembaga:", error);
+      return res.status(503).json({ error: "Preset kurikulum belum dapat diterapkan." });
+    }
+  });
+
+  router.post("/kurikulum-config/detect-out-of-scope", async (req, res) => {
+    try {
+      const gate = await requireSchoolSession(req);
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
+      const config = await readSchoolCurriculumConfig(gate.sekolahId);
+      const outOfScopeSummary = await detectOutOfScopeCurriculumData(gate.sekolahId, config);
+      return res.json({ config, outOfScopeSummary });
+    } catch (error) {
+      console.error("Gagal mendeteksi mapel di luar layanan:", error);
+      return res.status(503).json({ error: "Deteksi mapel di luar layanan gagal dijalankan." });
+    }
+  });
+
+  router.post("/kurikulum-config/resolve-out-of-scope", async (req, res) => {
+    try {
+      const gate = await requireSchoolSession(req);
+      if ("body" in gate) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(gate.status).json(gate.body);
+      }
+      const action = req.body?.action === "archive" ? "archive" : "hide";
+      const result = await resolveOutOfScopeCurriculumData(gate.sekolahId, action);
+      return res.json({
+        config: result.config,
+        outOfScopeSummary: result.summary,
+        archivedJadwalCount: result.archivedJadwalCount,
+        message: result.message,
+      });
+    } catch (error) {
+      console.error("Gagal menangani mapel di luar layanan:", error);
+      return res.status(503).json({ error: "Penanganan mapel di luar layanan belum dapat diproses." });
     }
   });
 

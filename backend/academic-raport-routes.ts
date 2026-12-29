@@ -3,6 +3,11 @@ import { randomBytes } from "crypto";
 import { prisma } from "./db.js";
 import { resolvePermen12Skk } from "./default-subjects.js";
 import { readSchoolKopSurat } from "./kop-surat-helper.js";
+import {
+  filterActiveMapelsByCurriculum,
+  readSchoolCurriculumConfig,
+  resolveActivePaketCTrack,
+} from "./curriculum-config.js";
 
 const TRANSFER_LEGER_MARKER = "__LEGER_PINDAHAN__";
 const TRANSFER_LEGER_TOKEN_REGEX = /_{2,}LEGER_PINDAHAN_{2,}|\[LEGER_PINDAHAN\]/i;
@@ -934,6 +939,11 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         }
       }
 
+      const curriculumConfig = await readSchoolCurriculumConfig(sekolahId);
+      const activeMapelList = curriculumConfig.configured
+        ? filterActiveMapelsByCurriculum(curriculumConfig, mapelList, activeKelas ?? null)
+        : mapelList;
+
       res.setHeader("Cache-Control", "no-store");
       return res.json({
         sekolah: {
@@ -945,12 +955,13 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
           logoUrl: settings?.logo_url ?? null,
         },
         kopSurat,
+        defaultPaketCTrack: resolveActivePaketCTrack(curriculumConfig),
         kelasList,
         tahunList,
         selectedKelasId: activeKelas?.id ?? "",
         selectedTahunId: activeTahun?.id ?? "",
         waliKelasNama: waliNama,
-        mapel: mapelList.map((m) => ({
+        mapel: activeMapelList.map((m) => ({
           ...m,
           skk: skkByMapel.get(m.id) ?? resolvePermen12Skk(m.nama, activeKelas?.nama),
         })),
@@ -2115,7 +2126,11 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         }
       }
 
-      const mapelPayload = mapelList.map((m) => ({
+      const curriculumConfig = await readSchoolCurriculumConfig(sekolahId);
+      const filteredTranskripMapel = curriculumConfig.configured
+        ? filterActiveMapelsByCurriculum(curriculumConfig, mapelList, activeKelas ?? null)
+        : mapelList;
+      const mapelPayload = filteredTranskripMapel.map((m) => ({
         ...m,
         skk: skkByMapel.get(m.id) ?? resolvePermen12Skk(m.nama, activeKelas?.nama),
       }));
@@ -3115,10 +3130,25 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
         ...catatanMap.keys(),
       ]);
 
+      const curriculumConfig = await readSchoolCurriculumConfig(sekolahId);
+      const activeBukuIndukMapelIds =
+        curriculumConfig.configured && curriculumConfig.hideOutOfScopeData
+          ? new Set(
+              filterActiveMapelsByCurriculum(
+                curriculumConfig,
+                mapelList,
+                siswa.kelasId ? { id: siswa.kelasId, nama: siswa.jenjang ?? "" } : null,
+              ).map((m) => m.id),
+            )
+          : null;
+
       const semesters = tahunList
         .filter((t) => relevantYearIds.has(t.id))
         .map((t) => {
+          const catatan = catatanMap.get(t.id);
+          const isPublishedSemester = Boolean(catatan?.raportDiterbitkan);
           const rows = (nilaiByYear.get(t.id) ?? [])
+            .filter((n) => isPublishedSemester || !activeBukuIndukMapelIds || activeBukuIndukMapelIds.has(n.mapelId))
             .map((n) => {
               const mapel = mapelMap.get(n.mapelId);
               const { cleanNote } = sanitizeCompetencyNote(n.catatanKompetensi);
@@ -3140,7 +3170,6 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
               ? round2(validScores.reduce((acc, r) => acc + r.nilaiAkhir, 0) / validScores.length)
               : null;
 
-          const catatan = catatanMap.get(t.id);
           return {
             tahunAjaranId: t.id,
             tahunNama: t.nama,

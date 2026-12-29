@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { parseGrade, parseLearningContent, parseLearningContentUpdate, parseSubmission } from "./learning-input.js";
 import { offloadDataUrlToSupabaseStorage } from "./storage-upload.js";
+import { filterActiveMapelsByCurriculum, isSubjectActiveInCurriculum, readSchoolCurriculumConfig } from "./curriculum-config.js";
 
 type LearningSession = { sekolahId: string; peran: "ADMIN" | "SISWA" | "GURU"; siswaId: string | null; kelasId: string | null; guruId: string | null; wajibGantiPassword: boolean };
 type GetSession = (req: Request) => Promise<LearningSession | null>;
@@ -55,7 +56,15 @@ export function learningRoutes(getSession: GetSession, today: () => Date) {
         }),
       ]);
       if (rows.length > 2000) return res.status(409).json({ error: "Terlalu banyak jadwal; hubungi admin sekolah." });
-      return res.json({ rows, kelas, mapel });
+      const curriculumConfig = await readSchoolCurriculumConfig(s.sekolahId);
+      const activeMapel = curriculumConfig.configured
+        ? filterActiveMapelsByCurriculum(curriculumConfig, mapel, null)
+        : mapel;
+      const filteredRows =
+        curriculumConfig.configured && curriculumConfig.hideOutOfScopeData
+          ? rows.filter((r) => isSubjectActiveInCurriculum(curriculumConfig, r.mapel, r.kelas))
+          : rows;
+      return res.json({ rows: filteredRows, kelas, mapel: activeMapel });
     } catch (error) {
       console.error("Gagal memuat penugasan guru:", error);
       return res.status(503).json({ error: "Penugasan guru belum dapat dimuat." });
@@ -73,9 +82,21 @@ export function learningRoutes(getSession: GetSession, today: () => Date) {
     if (s.peran === "SISWA" && kelasId && kelasId !== s.kelasId) return res.status(404).json({ error: "Kelas tidak ditemukan." });
     try {
       const base = scope(s);
+      const effectiveKelasId = typeof kelasId === "string" ? kelasId : s.peran === "SISWA" ? s.kelasId : null;
+      const [curriculumConfig, targetKelasObj, allSchoolMapel] = await Promise.all([
+        readSchoolCurriculumConfig(s.sekolahId),
+        effectiveKelasId
+          ? prisma.kelas.findFirst({ where: { id: effectiveKelasId, sekolahId: s.sekolahId }, select: { id: true, nama: true } })
+          : Promise.resolve(null),
+        prisma.mapel.findMany({ where: { sekolahId: s.sekolahId }, select: { id: true, nama: true } }),
+      ]);
+      const allowedMapelIds =
+        curriculumConfig.configured && curriculumConfig.hideOutOfScopeData
+          ? filterActiveMapelsByCurriculum(curriculumConfig, allSchoolMapel, targetKelasObj).map((m) => m.id)
+          : null;
       const where = typeof kelasId === "string"
-        ? { sekolahId: base.sekolahId, kelasId, kelas: base.kelas, guru: base.guru, mapel: base.mapel, tahunAjaran: base.tahunAjaran, ...(typeof mapelId === "string" ? { mapelId } : {}) }
-        : base;
+        ? { sekolahId: base.sekolahId, kelasId, kelas: base.kelas, guru: base.guru, mapel: base.mapel, tahunAjaran: base.tahunAjaran, ...(typeof mapelId === "string" ? { mapelId: allowedMapelIds && !allowedMapelIds.includes(mapelId) ? "__EXCLUDED__" : mapelId } : allowedMapelIds ? { mapelId: { in: allowedMapelIds } } : {}) }
+        : { ...base, ...(allowedMapelIds ? { mapelId: { in: allowedMapelIds } } : {}) };
       const common = { where, orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }], skip: (p - 1) * 25, take: 26 };
       const checkClass = typeof kelasId === "string"
         ? prisma.kelas.findFirst({ where: { id: kelasId, sekolahId: s.sekolahId }, select: { id: true } })

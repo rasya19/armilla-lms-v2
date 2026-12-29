@@ -33,6 +33,7 @@ import {
 } from "./KopSurat";
 import type { SchoolProfile } from "./schoolProfile";
 import { SchoolModal } from "./SchoolModal";
+import { SchoolCurriculumSettingsCard } from "./SchoolCurriculumSettingsCard";
 import { SchoolAttendance } from "./SchoolAttendance";
 import { StudentImport, type StudentImportResult } from "./StudentImport";
 import { useTenantTheme } from "./TenantThemeProvider";
@@ -1595,6 +1596,18 @@ export function SchoolThemeIdentityView({
               </button>
             </div>
           </form>
+
+          <SchoolCurriculumSettingsCard
+            isDark={isDark}
+            onSuccess={(msg) => {
+              setError("");
+              setMessage(msg);
+            }}
+            onError={(err) => {
+              setMessage("");
+              setError(err);
+            }}
+          />
         </div>
       )}
 

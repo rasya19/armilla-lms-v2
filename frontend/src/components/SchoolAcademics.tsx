@@ -18,7 +18,7 @@ type Named = { id: string; nama: string };
 type Year = Named & { semester: string; mulai: string; selesai: string };
 type Subject = Named & { kkm: number };
 type Schedule = { id: string; tahunAjaranId: string; kelasId: string; mapelId: string; guruId: string; hari: number; jamMulai: string; jamSelesai: string };
-type Data = { tahun: Year[]; mapel: Subject[]; kelas: Named[]; guru: Named[]; jadwal: Schedule[] };
+type Data = { tahun: Year[]; mapel: Subject[]; activeMapelIds?: string[]; kelas: Named[]; guru: Named[]; jadwal: Schedule[] };
 const days = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
@@ -928,7 +928,7 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
           document.body,
         )}
         {academicModal === "jadwal" && <SchoolModal title={scheduleId ? "Ubah jadwal mengajar" : "Tambah jadwal mengajar"} busy={busy} onClose={() => { setAcademicModal(null); setError(""); }}><form onSubmit={saveSchedule}>
-        {([["tahunAjaranId", "Tahun ajaran", data.tahun], ["kelasId", "Kelas", data.kelas], ["guruId", "Guru aktif", data.guru], ["mapelId", "Mata pelajaran", data.mapel]] as const).map(([key, label, options]) => <label key={key} className="mt-3 block text-sm font-semibold">{label}<select className={field} required value={schedule[key]} onChange={(e) => setSchedule({ ...schedule, [key]: e.target.value })}><option value="">Pilih {label.toLowerCase()}</option>{options.map((item) => <option key={item.id} value={item.id}>{item.nama}{"semester" in item ? ` · ${item.semester}` : ""}</option>)}</select></label>)}
+        {([["tahunAjaranId", "Tahun ajaran", data.tahun], ["kelasId", "Kelas", data.kelas], ["guruId", "Guru aktif", data.guru], ["mapelId", "Mata pelajaran", Array.isArray(data.activeMapelIds) ? data.mapel.filter((m) => data.activeMapelIds!.includes(m.id)) : data.mapel]] as const).map(([key, label, options]) => <label key={key} className="mt-3 block text-sm font-semibold">{label}<select className={field} required value={schedule[key]} onChange={(e) => setSchedule({ ...schedule, [key]: e.target.value })}><option value="">Pilih {label.toLowerCase()}</option>{options.map((item) => <option key={item.id} value={item.id}>{item.nama}{"semester" in item ? ` · ${item.semester}` : ""}</option>)}</select></label>)}
         <label className="mt-3 block text-sm font-semibold">Hari<select className={field} value={schedule.hari} onChange={(e) => setSchedule({ ...schedule, hari: e.target.value })}>{days.slice(1).map((day, i) => <option key={day} value={String(i + 1)}>{day}</option>)}</select></label>
         <label className="mt-3 block text-sm font-semibold">Jam mulai<input className={field} type="time" required value={schedule.jamMulai} onChange={(e) => setSchedule({ ...schedule, jamMulai: e.target.value })} /></label>
         <label className="mt-3 block text-sm font-semibold">Jam selesai<input className={field} type="time" required value={schedule.jamSelesai} onChange={(e) => setSchedule({ ...schedule, jamSelesai: e.target.value })} /></label>

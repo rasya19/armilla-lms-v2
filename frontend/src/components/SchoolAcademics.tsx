@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, CalendarDays, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useGlassConfirm } from "./GlassConfirm";
 import { SchoolModal } from "./SchoolModal";
 import { CardGridSkeleton, EmptyState, TableSkeleton } from "./DashboardUI";
@@ -55,7 +55,18 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
   const [subjectOpen, setSubjectOpen] = useState(false);
   const [seedJenjang, setSeedJenjang] = useState<SubjectJenjangFilter>("ALL");
   const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
-  const [academicModal, setAcademicModal] = useState<"tahun" | "jadwal" | null>(null);
+  const [academicModal, setAcademicModal] = useState<"tahun" | "jadwal" | "auto-jadwal" | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [autoGen, setAutoGen] = useState({
+    tahunAjaranId: "",
+    kelasIds: [] as string[],
+    hariList: [6, 7] as number[], // Default fleksibel PKBM: Sabtu & Minggu
+    jamMulaiAwal: "08:00",
+    durasiMenit: "60",
+    jedaMenit: "15",
+    maksSesiPerHari: "4",
+    replaceExisting: false,
+  });
   const [subjectSearch, setSubjectSearch] = useState("");
   const [scheduleId, setScheduleId] = useState<string | null>(null);
   const [schedule, setSchedule] = useState({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" });
@@ -119,6 +130,79 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
     event.preventDefault();
     if (!await confirm("Perubahan jadwal dapat mengubah izin guru untuk reset password siswa di kelas terkait. Lanjutkan?")) return;
     if (await mutate(scheduleId ? `/jadwal/${encodeURIComponent(scheduleId)}` : "/jadwal", scheduleId ? "PATCH" : "POST", { ...schedule, hari: Number(schedule.hari) }, "Jadwal disimpan.")) { setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setScheduleId(null); setAcademicModal(null); }
+  }
+
+  function openAutoGenerateModal() {
+    setError("");
+    setAutoGen((prev) => ({
+      ...prev,
+      tahunAjaranId: prev.tahunAjaranId || data?.tahun[0]?.id || "",
+      hariList: prev.hariList.length > 0 ? prev.hariList : [6, 7],
+    }));
+    setAcademicModal("auto-jadwal");
+  }
+
+  function toggleAutoDay(dayNum: number) {
+    setAutoGen((prev) => ({
+      ...prev,
+      hariList: prev.hariList.includes(dayNum)
+        ? prev.hariList.filter((d) => d !== dayNum)
+        : [...prev.hariList, dayNum].sort((a, b) => a - b),
+    }));
+  }
+
+  function toggleAutoClass(kelasId: string) {
+    setAutoGen((prev) => ({
+      ...prev,
+      kelasIds: prev.kelasIds.includes(kelasId)
+        ? prev.kelasIds.filter((id) => id !== kelasId)
+        : [...prev.kelasIds, kelasId],
+    }));
+  }
+
+  async function runAutoGenerateSchedule(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (autoGen.hariList.length === 0) {
+      setError("Centang minimal 1 hari KBM terlebih dahulu (mis. Sabtu & Minggu).");
+      return;
+    }
+    const dayLabels = autoGen.hariList.map((d) => days[d]).join(", ");
+    const targetDesc =
+      autoGen.kelasIds.length > 0
+        ? `${autoGen.kelasIds.length} kelas terpilih`
+        : `seluruh ${data?.kelas.length ?? 0} kelas aktif`;
+    const confirmMsg = autoGen.replaceExisting
+      ? `Hapus jadwal lama lalu generate otomatis jadwal baru untuk ${targetDesc} pada hari: ${dayLabels}?`
+      : `Generate otomatis jadwal pelajaran untuk ${targetDesc} pada hari: ${dayLabels}? (Mapel yang sudah terjadwal tidak akan diduplikasi.)`;
+    if (!(await confirm(confirmMsg))) return;
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await request("/jadwal/auto-generate", "POST", {
+        tahunAjaranId: autoGen.tahunAjaranId,
+        kelasIds: autoGen.kelasIds,
+        hariList: autoGen.hariList,
+        jamMulaiAwal: autoGen.jamMulaiAwal,
+        durasiMenit: Number(autoGen.durasiMenit) || 60,
+        jedaMenit: Number(autoGen.jedaMenit) || 15,
+        maksSesiPerHari: Number(autoGen.maksSesiPerHari) || 4,
+        replaceExisting: autoGen.replaceExisting,
+      });
+      invalidateCache(["/api/sekolah/akademik", "/api/sekolah/kelas", "/api/sekolah/ringkasan"]);
+      const serverMsg =
+        isObject(result) && typeof result.message === "string"
+          ? result.message
+          : "Jadwal pelajaran berhasil dibuat otomatis.";
+      setMessage(serverMsg);
+      setAcademicModal(null);
+      setVersion((v) => v + 1);
+    } catch (failure) {
+      setError(describeFetchError(failure, "Jadwal otomatis belum dapat dibuat."));
+    } finally {
+      setBusy(false);
+    }
   }
   async function deleteItem(kind: "tahun" | "mapel", item: Named) {
     if (!await confirm(`Hapus ${kind === "tahun" ? "tahun ajaran" : "mata pelajaran"} ${item.nama}? Data yang masih digunakan tidak dapat dihapus.`)) return;
@@ -404,7 +488,260 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
           </form>
         </SchoolModal>}
       </section>}
-      {mode === "akademik" && <><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-bold">Daftar jadwal</h3><button type="button" className="master-primary" onClick={() => { setError(""); setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>+ Tambah jadwal</button></div>
+      {mode === "akademik" && <><div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-bold">Daftar jadwal</h3>
+          <button
+            type="button"
+            onClick={() => setGuideOpen((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800 hover:bg-sky-100 cursor-pointer"
+          >
+            <BookOpen size={13} aria-hidden="true" />
+            {guideOpen ? "Tutup Panduan" : "Panduan Generate Otomatis"}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || !data.tahun.length || !data.kelas.length || !data.guru.length || !data.mapel.length}
+            onClick={openAutoGenerateModal}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-extrabold text-indigo-800 shadow-xs transition hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            Generate Otomatis
+          </button>
+          <button type="button" className="master-primary" onClick={() => { setError(""); setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>+ Tambah jadwal</button>
+        </div>
+      </div>
+
+      {guideOpen && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 text-xs leading-relaxed text-slate-800">
+          <p className="flex items-center gap-1.5 font-extrabold text-sky-950">
+            <CalendarDays size={14} aria-hidden="true" />
+            Panduan Fitur Generate Otomatis Jadwal PKBM (Fleksibel Hari KBM)
+          </p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Pastikan <strong>Tahun Ajaran</strong>, <strong>Kelas/Rombel</strong>, <strong>Tutor Aktif</strong>, dan <strong>Mata Pelajaran</strong> sudah tersedia.</li>
+            <li>Klik <strong>Generate Otomatis</strong>, lalu <strong>centang hari KBM aktif</strong> sesuai pola lembaga Anda — misalnya hanya <strong>Sabtu &amp; Minggu</strong>, <strong>Jumat–Minggu</strong>, <strong>Senin–Jumat</strong>, atau kombinasi hari lainnya.</li>
+            <li>Atur <strong>Jam Mulai</strong>, <strong>Durasi per Sesi</strong>, <strong>Jeda</strong>, dan <strong>Maks. Sesi/Hari</strong>. Sistem otomatis membagi jadwal per jenjang kelas tanpa bentrok jam kelas maupun bentrok tutor, serta memprioritaskan tutor sesuai mapel utamanya.</li>
+            <li>Setelah ter-generate, Anda tetap bebas mengubah jam/tutor per kartu jadwal kapan saja melalui tombol <strong>Ubah</strong>.</li>
+          </ol>
+        </div>
+      )}
+
+      {academicModal === "auto-jadwal" && (
+        <SchoolModal
+          title="Generate Jadwal Otomatis (Fleksibel PKBM)"
+          titleIcon={<Sparkles size={18} className="text-indigo-700" />}
+          busy={busy}
+          wide
+          onClose={() => { setAcademicModal(null); setError(""); }}
+        >
+          <form onSubmit={runAutoGenerateSchedule} className="space-y-4 text-sm">
+            <p className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-950">
+              Centang hari belajar aktif PKBM Anda terlebih dahulu (mis. <strong>Sabtu–Minggu</strong> atau <strong>Jumat–Minggu</strong>). Sistem akan mendistribusikan mata pelajaran ke seluruh kelas secara otomatis tanpa bentrok jam kelas maupun bentrok tutor.
+            </p>
+
+            <label className="block text-xs font-bold text-slate-800">
+              Tahun Ajaran &amp; Semester *
+              <select
+                className={field}
+                required
+                value={autoGen.tahunAjaranId}
+                onChange={(e) => setAutoGen((p) => ({ ...p, tahunAjaranId: e.target.value }))}
+              >
+                <option value="">Pilih tahun ajaran</option>
+                {data.tahun.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.nama} · {item.semester}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Centang Hari KBM Aktif + Preset Cepat PKBM */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  Pilih Hari KBM Aktif ({autoGen.hariList.length} hari dipilih) *
+                </span>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setAutoGen((p) => ({ ...p, hariList: [6, 7] }))}
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    Sabtu–Minggu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoGen((p) => ({ ...p, hariList: [5, 6, 7] }))}
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    Jumat–Minggu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoGen((p) => ({ ...p, hariList: [1, 2, 3, 4, 5] }))}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Senin–Jumat
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {days.slice(1).map((dayLabel, idx) => {
+                  const dayNum = idx + 1;
+                  const checked = autoGen.hariList.includes(dayNum);
+                  return (
+                    <label
+                      key={dayLabel}
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                        checked
+                          ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                          : "border-slate-300 bg-white text-slate-700 hover:border-indigo-300"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleAutoDay(dayNum)}
+                        className="h-3.5 w-3.5 accent-white"
+                      />
+                      <span>{dayLabel}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Target Kelas */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                <span>
+                  Target Kelas / Rombel{" "}
+                  <span className="font-normal text-slate-500">
+                    ({autoGen.kelasIds.length === 0 ? `Semua ${data.kelas.length} kelas` : `${autoGen.kelasIds.length} kelas dipilih`})
+                  </span>
+                </span>
+                {autoGen.kelasIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoGen((p) => ({ ...p, kelasIds: [] }))}
+                    className="text-[11px] font-bold text-indigo-700 underline cursor-pointer"
+                  >
+                    Pilih Semua Kelas
+                  </button>
+                )}
+              </div>
+              <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2">
+                {data.kelas.map((k) => {
+                  const selected = autoGen.kelasIds.includes(k.id);
+                  return (
+                    <button
+                      key={k.id}
+                      type="button"
+                      onClick={() => toggleAutoClass(k.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                        selected
+                          ? "border-indigo-600 bg-indigo-600 text-white"
+                          : "border-slate-300 bg-white text-slate-700 hover:border-indigo-300"
+                      }`}
+                    >
+                      {selected ? "✓ " : ""}{k.nama}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Pengaturan Jam & Durasi Sesi */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <label className="block text-xs font-bold text-slate-800">
+                Jam Mulai
+                <input
+                  type="time"
+                  required
+                  value={autoGen.jamMulaiAwal}
+                  onChange={(e) => setAutoGen((p) => ({ ...p, jamMulaiAwal: e.target.value }))}
+                  className={field}
+                />
+              </label>
+              <label className="block text-xs font-bold text-slate-800">
+                Durasi (Menit)
+                <input
+                  type="number"
+                  min={30}
+                  max={180}
+                  step={5}
+                  required
+                  value={autoGen.durasiMenit}
+                  onChange={(e) => setAutoGen((p) => ({ ...p, durasiMenit: e.target.value }))}
+                  className={field}
+                />
+              </label>
+              <label className="block text-xs font-bold text-slate-800">
+                Jeda (Menit)
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  step={5}
+                  required
+                  value={autoGen.jedaMenit}
+                  onChange={(e) => setAutoGen((p) => ({ ...p, jedaMenit: e.target.value }))}
+                  className={field}
+                />
+              </label>
+              <label className="block text-xs font-bold text-slate-800">
+                Maks. Sesi/Hari
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  required
+                  value={autoGen.maksSesiPerHari}
+                  onChange={(e) => setAutoGen((p) => ({ ...p, maksSesiPerHari: e.target.value }))}
+                  className={field}
+                />
+              </label>
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
+              <input
+                type="checkbox"
+                checked={autoGen.replaceExisting}
+                onChange={(e) => setAutoGen((p) => ({ ...p, replaceExisting: e.target.checked }))}
+                className="mt-0.5 h-4 w-4 accent-amber-600"
+              />
+              <span>
+                <strong>Ganti jadwal lama</strong> pada tahun ajaran &amp; kelas terpilih (jika tidak dicentang, hanya melengkapi mapel yang belum terjadwal).
+              </span>
+            </label>
+
+            {error && <p role="alert" className="text-xs font-semibold text-rose-700">{error}</p>}
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => { setAcademicModal(null); setError(""); }}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={busy || !autoGen.tahunAjaranId || autoGen.hariList.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-50 cursor-pointer"
+              >
+                <Sparkles size={14} />
+                {busy ? "Menyusun Jadwal..." : "Generate Jadwal Sekarang"}
+              </button>
+            </div>
+          </form>
+        </SchoolModal>
+      )}
         {academicModal === "jadwal" && <SchoolModal title={scheduleId ? "Ubah jadwal mengajar" : "Tambah jadwal mengajar"} busy={busy} onClose={() => { setAcademicModal(null); setError(""); }}><form onSubmit={saveSchedule}>
         {([["tahunAjaranId", "Tahun ajaran", data.tahun], ["kelasId", "Kelas", data.kelas], ["guruId", "Guru aktif", data.guru], ["mapelId", "Mata pelajaran", data.mapel]] as const).map(([key, label, options]) => <label key={key} className="mt-3 block text-sm font-semibold">{label}<select className={field} required value={schedule[key]} onChange={(e) => setSchedule({ ...schedule, [key]: e.target.value })}><option value="">Pilih {label.toLowerCase()}</option>{options.map((item) => <option key={item.id} value={item.id}>{item.nama}{"semester" in item ? ` · ${item.semester}` : ""} ({item.id.slice(0, 8)})</option>)}</select></label>)}
         <label className="mt-3 block text-sm font-semibold">Hari<select className={field} value={schedule.hari} onChange={(e) => setSchedule({ ...schedule, hari: e.target.value })}>{days.slice(1).map((day, i) => <option key={day} value={String(i + 1)}>{day}</option>)}</select></label>
@@ -414,7 +751,7 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
         <p className="mt-2 text-sm">Tambahkan tahun ajaran, kelas, guru aktif, dan mata pelajaran terlebih dahulu.</p>
         {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
       </form></SchoolModal>}
-      <section>{!data.jadwal.length ? <EmptyState title="Belum ada jadwal" description="Buat jadwal setelah tahun ajaran, kelas, guru, dan mata pelajaran tersedia." action={<button type="button" className="master-primary" onClick={() => { setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>Tambah jadwal</button>} /> : <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{data.jadwal.map((item) => <li key={item.id} className="dashboard-glass flex flex-col justify-between gap-3 rounded-2xl p-4 text-sm">
+      <section>{!data.jadwal.length ? <EmptyState title="Belum ada jadwal" description="Buat jadwal manual atau gunakan Generate Otomatis (centang hari KBM aktif seperti Sabtu–Minggu / Jumat–Minggu)." action={<div className="flex flex-wrap justify-center gap-2"><button type="button" disabled={busy || !data.tahun.length || !data.kelas.length || !data.guru.length || !data.mapel.length} className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-extrabold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer" onClick={openAutoGenerateModal}><Sparkles size={15} /> Generate Otomatis</button><button type="button" className="master-primary" onClick={() => { setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>Tambah jadwal</button></div>} /> : <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{data.jadwal.map((item) => <li key={item.id} className="dashboard-glass flex flex-col justify-between gap-3 rounded-2xl p-4 text-sm">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">{days[item.hari] ?? `Hari ${item.hari}`}</span>

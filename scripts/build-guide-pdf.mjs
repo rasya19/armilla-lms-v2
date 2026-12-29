@@ -116,6 +116,18 @@ const SECTIONS = [
     tip: "Bobot SKK tiap mata pelajaran otomatis menyesuaikan fase (Paket A, B, C Fase E & Fase F).",
   },
   {
+    file: "06-mapel-skk.png",
+    tag: "06B · JADWAL KBM FLEKSIBEL",
+    title: "Generate Jadwal Pelajaran Otomatis (Fleksibel Hari PKBM)",
+    desc: "Penyusunan jadwal mengajar otomatis yang dirancang khusus untuk pola belajar PKBM (Sabtu–Minggu, Jumat–Minggu, maupun kombinasi hari khusus).",
+    steps: [
+      "Buka menu Jadwal KBM lalu klik tombol ✨ Generate Otomatis di sebelah kanan atas daftar jadwal.",
+      "Pilih Tahun Ajaran, lalu centang hari KBM aktif lembaga Anda (tersedia tombol cepat Sabtu–Minggu, Jumat–Minggu, dan Senin–Jumat).",
+      "Atur Jam Mulai, Durasi per Sesi, Jeda, dan Maksimal Sesi per Hari, lalu klik Generate Jadwal Sekarang — sistem otomatis menyusun jadwal tanpa bentrok kelas maupun bentrok tutor.",
+    ],
+    tip: "Jadwal yang sudah dibuat otomatis tetap bisa diedit per kartu (jam atau tutor) kapan saja melalui tombol Ubah.",
+  },
+  {
     file: "07-presensi-siswa.png",
     tag: "07 · KBM & PRESENSI",
     title: "Presensi Siswa Grid Kalender Bulanan",

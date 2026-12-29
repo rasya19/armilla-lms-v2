@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, BookOpen, CheckCircle2, Circle, Rocket, Sparkles, Users, X } from "lucide-react";
+import { ArrowRight, BookOpen, CalendarDays, CheckCircle2, Circle, Rocket, Sparkles, Users, X } from "lucide-react";
 import { useTenantTheme } from "./TenantThemeProvider";
 
 export function SchoolOnboardingChecklist({
@@ -56,6 +56,15 @@ export function SchoolOnboardingChecklist({
       icon: BookOpen,
     },
     {
+      id: "jadwal",
+      title: "Generate Jadwal KBM Otomatis",
+      desc: "Centang hari belajar fleksibel PKBM (Sabtu–Minggu, Jumat–Minggu, atau custom) lalu klik Generate Otomatis.",
+      done: false,
+      actionLabel: "Atur Jadwal KBM",
+      targetView: "akademik",
+      icon: CalendarDays,
+    },
+    {
       id: "cbt",
       title: "Buat / Generate Soal Ujian AI",
       desc: "Coba susun soal UTS, UAS, atau Ujian Akhir/UPK otomatis menggunakan Gemini AI.",
@@ -97,7 +106,7 @@ export function SchoolOnboardingChecklist({
             </span>
           </div>
           <h3 className="mt-1.5 text-base font-extrabold">
-            Siapkan Portal LMS Lembaga Anda dalam 4 Langkah
+            Siapkan Portal LMS Lembaga Anda dalam {steps.length} Langkah
           </h3>
         </div>
         <button

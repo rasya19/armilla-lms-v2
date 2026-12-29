@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, CalendarDays, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { BookOpen, CalendarDays, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useGlassConfirm } from "./GlassConfirm";
 import { SchoolModal } from "./SchoolModal";
 import { CardGridSkeleton, EmptyState, TableSkeleton } from "./DashboardUI";
@@ -20,6 +20,35 @@ type Subject = Named & { kkm: number };
 type Schedule = { id: string; tahunAjaranId: string; kelasId: string; mapelId: string; guruId: string; hari: number; jamMulai: string; jamSelesai: string };
 type Data = { tahun: Year[]; mapel: Subject[]; kelas: Named[]; guru: Named[]; jadwal: Schedule[] };
 const days = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
+const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+
+function formatShortIndoDate(iso: string): string {
+  const clean = iso.slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!match) return clean || "-";
+  const monthIdx = Number(match[2]) - 1;
+  return `${match[3]} ${SHORT_MONTHS_ID[monthIdx] ?? match[2]} ${match[1]}`;
+}
+
+function getJakartaTodayIso(): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")?.value ?? "";
+    const m = parts.find((p) => p.type === "month")?.value ?? "";
+    const d = parts.find((p) => p.type === "day")?.value ?? "";
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback below
+  }
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 const field = "mt-1 w-full rounded-xl border border-slate-300 bg-white p-2";
 const action = "mt-3 rounded-xl bg-[#0c192d] px-4 py-2 text-sm font-bold text-white disabled:opacity-50";
 
@@ -69,6 +98,10 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
     replaceExisting: false,
   });
   const [subjectSearch, setSubjectSearch] = useState("");
+  const [scheduleSearch, setScheduleSearch] = useState("");
+  const [scheduleDayFilter, setScheduleDayFilter] = useState("");
+  const [scheduleClassFilter, setScheduleClassFilter] = useState("");
+  const [scheduleYearFilter, setScheduleYearFilter] = useState("");
   const [scheduleId, setScheduleId] = useState<string | null>(null);
   const [schedule, setSchedule] = useState({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" });
 
@@ -346,27 +379,127 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
   }
   const name = (items: Named[], id: string) => {
     const item = items.find((entry) => entry.id === id);
-    return item ? `${item.nama} (${item.id.slice(0, 8)})` : "Tidak ditemukan atau tidak aktif";
+    return item ? item.nama : "Tidak ditemukan";
   };
+  const yearLabel = (id: string) => {
+    const item = data?.tahun.find((entry) => entry.id === id);
+    return item ? `${item.nama} · ${item.semester}` : "Tidak ditemukan";
+  };
+
+  const todayJakarta = useMemo(() => getJakartaTodayIso(), []);
+  const sortedYears = useMemo(() => {
+    if (!data) return [];
+    return [...data.tahun].sort((a, b) => {
+      const cmpMulai = b.mulai.slice(0, 10).localeCompare(a.mulai.slice(0, 10));
+      if (cmpMulai !== 0) return cmpMulai;
+      const semA = a.semester === "Genap" ? 2 : 1;
+      const semB = b.semester === "Genap" ? 2 : 1;
+      return semB - semA;
+    });
+  }, [data]);
+
+  const filteredSchedules = useMemo(() => {
+    if (!data) return [];
+    const q = scheduleSearch.trim().toLowerCase();
+    const mapelMap = new Map(data.mapel.map((m) => [m.id, m.nama]));
+    const guruMap = new Map(data.guru.map((g) => [g.id, g.nama]));
+    const kelasMap = new Map(data.kelas.map((k) => [k.id, k.nama]));
+    return data.jadwal.filter((item) => {
+      if (scheduleDayFilter && String(item.hari) !== scheduleDayFilter) return false;
+      if (scheduleClassFilter && item.kelasId !== scheduleClassFilter) return false;
+      if (scheduleYearFilter && item.tahunAjaranId !== scheduleYearFilter) return false;
+      if (q) {
+        const hay = `${mapelMap.get(item.mapelId) ?? ""} ${guruMap.get(item.guruId) ?? ""} ${kelasMap.get(item.kelasId) ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [data, scheduleSearch, scheduleDayFilter, scheduleClassFilter, scheduleYearFilter]);
+
+  const hasScheduleFilter = Boolean(scheduleSearch.trim() || scheduleDayFilter || scheduleClassFilter || scheduleYearFilter);
   return <div className="mt-4 space-y-6">
-    {mode === "akademik" && <p className="text-sm text-slate-600">Tahun ajaran dianggap aktif berdasarkan tanggal Jakarta, termasuk hari mulai dan selesai. Beberapa periode dapat aktif bersamaan; periksa tanggal dengan teliti. Bentrok jam jadwal belum diperiksa otomatis.</p>}
+    {mode === "akademik" && <p className="text-sm text-slate-600">Tahun ajaran dianggap aktif berdasarkan tanggal Jakarta, termasuk hari mulai dan selesai. Beberapa periode dapat aktif bersamaan; periksa tanggal dengan teliti.</p>}
     {error && !(mode === "mapel" && subjectOpen) && !academicModal && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {message && <p role="status" className="text-sm text-green-700">{message}</p>}
     {!data ? (error ? <button type="button" onClick={() => { setError(""); setVersion((v) => v + 1); }} className="text-sm font-bold underline">Muat ulang data akademik</button> : (mode === "mapel" ? <TableSkeleton rows={5} columns={3} /> : <CardGridSkeleton count={4} columns={2} />)) : <>
       {mode === "akademik" && <section><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-bold">Tahun ajaran</h3><button type="button" className="master-primary" onClick={() => { setError(""); setYearId(null); setYear({ nama: "", semester: "Ganjil", mulai: "", selesai: "" }); setAcademicModal("tahun"); }}>+ Tambah tahun ajaran</button></div>
-        {!data.tahun.length ? <EmptyState title="Belum ada tahun ajaran" description="Tambahkan tahun ajaran untuk membuat jadwal." action={<button type="button" className="master-primary" onClick={() => { setYearId(null); setYear({ nama: "", semester: "Ganjil", mulai: "", selesai: "" }); setAcademicModal("tahun"); }}>Tambah tahun ajaran</button>} /> : <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{data.tahun.map((item) => <li key={item.id} className="dashboard-glass flex flex-col justify-between gap-3 rounded-2xl p-4 text-sm">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-extrabold text-slate-900">{item.nama}</p>
-              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${item.semester === "Genap" ? "bg-sky-100 text-sky-800" : "bg-indigo-100 text-indigo-800"}`}>{item.semester}</span>
-            </div>
-            <p className="mt-1.5 text-xs text-slate-600">{item.mulai.slice(0, 10)} s.d. {item.selesai.slice(0, 10)}</p>
+        {!sortedYears.length ? <EmptyState title="Belum ada tahun ajaran" description="Tambahkan tahun ajaran untuk membuat jadwal." action={<button type="button" className="master-primary" onClick={() => { setYearId(null); setYear({ nama: "", semester: "Ganjil", mulai: "", selesai: "" }); setAcademicModal("tahun"); }}>Tambah tahun ajaran</button>} /> : (
+          <div className="mt-3 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+            <table className="w-full min-w-[38rem] border-collapse text-left text-sm">
+              <thead className="border-b border-slate-200 bg-[#f8fafc] text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                <tr>
+                  <th className="px-3 py-2.5">Tahun Ajaran</th>
+                  <th className="px-3 py-2.5">Semester</th>
+                  <th className="px-3 py-2.5">Periode</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/75 text-slate-800">
+                {sortedYears.map((item) => {
+                  const startIso = item.mulai.slice(0, 10);
+                  const endIso = item.selesai.slice(0, 10);
+                  const isActive = todayJakarta >= startIso && todayJakarta <= endIso;
+                  const isUpcoming = todayJakarta < startIso;
+                  return (
+                    <tr key={item.id} className="transition hover:bg-slate-50/90">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-extrabold text-slate-900">{item.nama}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${item.semester === "Genap" ? "bg-sky-100 text-sky-800" : "bg-indigo-100 text-indigo-800"}`}>
+                          {item.semester}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-xs font-medium text-slate-600">
+                        {formatShortIndoDate(startIso)} – {formatShortIndoDate(endIso)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        {isActive ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                            Aktif
+                          </span>
+                        ) : isUpcoming ? (
+                          <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                            Akan Datang
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
+                            Selesai
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5 text-xs">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                            onClick={() => {
+                              setError("");
+                              setYearId(item.id);
+                              setYear({ nama: item.nama, semester: item.semester, mulai: startIso, selesai: endIso });
+                              setAcademicModal("tahun");
+                            }}
+                          >
+                            Ubah
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => deleteItem("tahun", item)}
+                            className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <div className="flex items-center gap-3 border-t border-slate-200/70 pt-2.5 text-xs">
-            <button type="button" disabled={busy} className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50" onClick={() => { setError(""); setYearId(item.id); setYear({ nama: item.nama, semester: item.semester, mulai: item.mulai.slice(0, 10), selesai: item.selesai.slice(0, 10) }); setAcademicModal("tahun"); }}>Ubah</button>
-            <button type="button" disabled={busy} onClick={() => deleteItem("tahun", item)} className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50">Hapus</button>
-          </div>
-        </li>)}</ul>}
+        )}
         {academicModal === "tahun" && <SchoolModal title={yearId ? "Ubah tahun ajaran" : "Tambah tahun ajaran"} busy={busy} onClose={() => { setAcademicModal(null); setError(""); }}><form onSubmit={saveYear}>
         <label className="mt-3 block text-sm font-semibold">Nama tahun ajaran<input className={field} required maxLength={100} placeholder="2026/2027" value={year.nama} onChange={(e) => setYear({ ...year, nama: e.target.value })} /></label>
         <label className="mt-3 block text-sm font-semibold">Semester<select className={field} value={year.semester} onChange={(e) => setYear({ ...year, semester: e.target.value })}><option>Ganjil</option><option>Genap</option></select></label>
@@ -795,7 +928,7 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
           document.body,
         )}
         {academicModal === "jadwal" && <SchoolModal title={scheduleId ? "Ubah jadwal mengajar" : "Tambah jadwal mengajar"} busy={busy} onClose={() => { setAcademicModal(null); setError(""); }}><form onSubmit={saveSchedule}>
-        {([["tahunAjaranId", "Tahun ajaran", data.tahun], ["kelasId", "Kelas", data.kelas], ["guruId", "Guru aktif", data.guru], ["mapelId", "Mata pelajaran", data.mapel]] as const).map(([key, label, options]) => <label key={key} className="mt-3 block text-sm font-semibold">{label}<select className={field} required value={schedule[key]} onChange={(e) => setSchedule({ ...schedule, [key]: e.target.value })}><option value="">Pilih {label.toLowerCase()}</option>{options.map((item) => <option key={item.id} value={item.id}>{item.nama}{"semester" in item ? ` · ${item.semester}` : ""} ({item.id.slice(0, 8)})</option>)}</select></label>)}
+        {([["tahunAjaranId", "Tahun ajaran", data.tahun], ["kelasId", "Kelas", data.kelas], ["guruId", "Guru aktif", data.guru], ["mapelId", "Mata pelajaran", data.mapel]] as const).map(([key, label, options]) => <label key={key} className="mt-3 block text-sm font-semibold">{label}<select className={field} required value={schedule[key]} onChange={(e) => setSchedule({ ...schedule, [key]: e.target.value })}><option value="">Pilih {label.toLowerCase()}</option>{options.map((item) => <option key={item.id} value={item.id}>{item.nama}{"semester" in item ? ` · ${item.semester}` : ""}</option>)}</select></label>)}
         <label className="mt-3 block text-sm font-semibold">Hari<select className={field} value={schedule.hari} onChange={(e) => setSchedule({ ...schedule, hari: e.target.value })}>{days.slice(1).map((day, i) => <option key={day} value={String(i + 1)}>{day}</option>)}</select></label>
         <label className="mt-3 block text-sm font-semibold">Jam mulai<input className={field} type="time" required value={schedule.jamMulai} onChange={(e) => setSchedule({ ...schedule, jamMulai: e.target.value })} /></label>
         <label className="mt-3 block text-sm font-semibold">Jam selesai<input className={field} type="time" required value={schedule.jamSelesai} onChange={(e) => setSchedule({ ...schedule, jamSelesai: e.target.value })} /></label>
@@ -803,22 +936,160 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
         <p className="mt-2 text-sm">Tambahkan tahun ajaran, kelas, guru aktif, dan mata pelajaran terlebih dahulu.</p>
         {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
       </form></SchoolModal>}
-      <section>{!data.jadwal.length ? <EmptyState title="Belum ada jadwal" description="Buat jadwal manual atau gunakan Generate Otomatis (centang hari KBM aktif seperti Sabtu–Minggu / Jumat–Minggu)." action={<div className="flex flex-wrap justify-center gap-2"><button type="button" disabled={busy || !data.tahun.length || !data.kelas.length || !data.guru.length || !data.mapel.length} className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-extrabold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer" onClick={openAutoGenerateModal}><Sparkles size={15} /> Generate Otomatis</button><button type="button" className="master-primary" onClick={() => { setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>Tambah jadwal</button></div>} /> : <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{data.jadwal.map((item) => <li key={item.id} className="dashboard-glass flex flex-col justify-between gap-3 rounded-2xl p-4 text-sm">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">{days[item.hari] ?? `Hari ${item.hari}`}</span>
-            <span className="font-mono text-xs font-bold text-slate-700">{item.jamMulai}–{item.jamSelesai}</span>
+      <section>{!data.jadwal.length ? <EmptyState title="Belum ada jadwal" description="Buat jadwal manual atau gunakan Generate Otomatis (centang hari KBM aktif seperti Sabtu–Minggu / Jumat–Minggu)." action={<div className="flex flex-wrap justify-center gap-2"><button type="button" disabled={busy || !data.tahun.length || !data.kelas.length || !data.guru.length || !data.mapel.length} className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-extrabold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer" onClick={openAutoGenerateModal}><Sparkles size={15} /> Generate Otomatis</button><button type="button" className="master-primary" onClick={() => { setScheduleId(null); setSchedule({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" }); setAcademicModal("jadwal"); }}>Tambah jadwal</button></div>} /> : (
+        <div className="mt-3 space-y-3">
+          {/* Bar Filter Ringkas Jadwal KBM */}
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs">
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="relative">
+                <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Cari mata pelajaran atau tutor"
+                  value={scheduleSearch}
+                  onChange={(e) => setScheduleSearch(e.target.value)}
+                  placeholder="Cari mapel atau tutor..."
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-8 text-xs font-medium text-slate-800 placeholder:text-slate-400"
+                />
+              </div>
+              <select
+                aria-label="Filter Hari"
+                value={scheduleDayFilter}
+                onChange={(e) => setScheduleDayFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="">Semua Hari</option>
+                {days.slice(1).map((dayLabel, i) => (
+                  <option key={dayLabel} value={String(i + 1)}>{dayLabel}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter Kelas"
+                value={scheduleClassFilter}
+                onChange={(e) => setScheduleClassFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="">Semua Kelas</option>
+                {data.kelas.map((k) => (
+                  <option key={k.id} value={k.id}>{k.nama}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter Tahun Ajaran"
+                value={scheduleYearFilter}
+                onChange={(e) => setScheduleYearFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="">Semua Tahun Ajaran</option>
+                {sortedYears.map((t) => (
+                  <option key={t.id} value={t.id}>{t.nama} · {t.semester}</option>
+                ))}
+              </select>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span>
+                Menampilkan <strong className="text-slate-900">{filteredSchedules.length}</strong> dari <strong className="text-slate-900">{data.jadwal.length}</strong> jadwal
+              </span>
+              {hasScheduleFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScheduleSearch("");
+                    setScheduleDayFilter("");
+                    setScheduleClassFilter("");
+                    setScheduleYearFilter("");
+                  }}
+                  className="font-bold text-indigo-700 underline cursor-pointer"
+                >
+                  Reset filter
+                </button>
+              )}
+            </div>
           </div>
-          <p className="font-extrabold text-slate-900">{name(data.mapel, item.mapelId)}</p>
-          <p className="text-xs font-semibold text-slate-700">{name(data.kelas, item.kelasId)}</p>
-          <p className="text-xs text-slate-600">{name(data.guru, item.guruId)}</p>
-          <p className="text-[11px] text-slate-500">{name(data.tahun, item.tahunAjaranId)}</p>
+
+          {/* Tabel Daftar Jadwal KBM */}
+          <div className="overflow-x-auto rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+            {filteredSchedules.length === 0 ? (
+              <p className="px-4 py-8 text-center text-sm text-slate-500">
+                Tidak ada jadwal yang cocok dengan filter terpilih.
+              </p>
+            ) : (
+              <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
+                <thead className="border-b border-slate-200 bg-[#f8fafc] text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  <tr>
+                    <th className="whitespace-nowrap px-3 py-2.5">Hari</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">Jam</th>
+                    <th className="px-3 py-2.5">Mata Pelajaran</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">Kelas</th>
+                    <th className="px-3 py-2.5">Tutor / Pengajar</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">Tahun Ajaran</th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/75 text-slate-800">
+                  {filteredSchedules.map((item) => (
+                    <tr key={item.id} className="transition hover:bg-slate-50/90">
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <span className="inline-flex rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">
+                          {days[item.hari] ?? `Hari ${item.hari}`}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-bold text-slate-700">
+                        {item.jamMulai}–{item.jamSelesai}
+                      </td>
+                      <td className="px-3 py-2.5 font-bold text-slate-900">
+                        {name(data.mapel, item.mapelId)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-slate-700">
+                        {name(data.kelas, item.kelasId)}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-700">
+                        {name(data.guru, item.guruId)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-xs text-slate-600">
+                        {yearLabel(item.tahunAjaranId)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5 text-xs">
+                          <button
+                            disabled={busy}
+                            type="button"
+                            onClick={() => {
+                              setError("");
+                              setScheduleId(item.id);
+                              setSchedule({
+                                tahunAjaranId: item.tahunAjaranId,
+                                kelasId: item.kelasId,
+                                mapelId: item.mapelId,
+                                guruId: item.guruId,
+                                hari: String(item.hari),
+                                jamMulai: item.jamMulai,
+                                jamSelesai: item.jamSelesai,
+                              });
+                              setAcademicModal("jadwal");
+                            }}
+                            className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Ubah
+                          </button>
+                          <button
+                            disabled={busy}
+                            type="button"
+                            onClick={() => deleteSchedule(item)}
+                            className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-3 border-t border-slate-200/70 pt-2.5 text-xs">
-          <button disabled={busy} type="button" onClick={() => { setError(""); setScheduleId(item.id); setSchedule({ tahunAjaranId: item.tahunAjaranId, kelasId: item.kelasId, mapelId: item.mapelId, guruId: item.guruId, hari: String(item.hari), jamMulai: item.jamMulai, jamSelesai: item.jamSelesai }); setAcademicModal("jadwal"); }} className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">Ubah</button>
-          <button disabled={busy} type="button" onClick={() => deleteSchedule(item)} className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50">Hapus jadwal</button>
-        </div>
-      </li>)}</ul>}</section></>}
+      )}</section></>}
     </>}
   </div>;
 }

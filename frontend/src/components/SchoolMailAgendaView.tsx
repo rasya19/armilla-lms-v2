@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  ArrowDownUp,
   Download,
   Inbox,
   Mail,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
   Search,
   Send,
   Trash2,
+  X,
 } from "lucide-react";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
 import { buildKopSuratProfile, KopSurat } from "./KopSurat";
@@ -51,12 +55,53 @@ type MailAgendaPayload = {
   rows: MailAgendaEntry[];
 };
 
+function syncNomorSuratWithUrut(
+  currentNomorSurat: string,
+  prevUrutRaw: string,
+  nextUrutRaw: string,
+): string {
+  const nextNum = Number(nextUrutRaw);
+  if (!Number.isFinite(nextNum) || nextNum < 1) return currentNomorSurat;
+  const trimmed = currentNomorSurat.trim();
+  if (!trimmed) return currentNomorSurat;
+
+  const prevNum = Number(prevUrutRaw);
+  const validPrev = Number.isFinite(prevNum) && prevNum > 0 ? Math.floor(prevNum) : null;
+  const segments = trimmed.split("/");
+  const isYearSegment = (seg: string) => /^(?:19|20|21)\d{2}$/.test(seg);
+  const formatNext = (seg: string) => {
+    const padLen = seg.length >= 2 && seg.startsWith("0") ? seg.length : Math.max(3, seg.length);
+    return String(Math.floor(nextNum)).padStart(padLen, "0");
+  };
+
+  // 1. Cocokkan segmen angka murni yang sama dengan nomor urut sebelumnya (aman terhadap 421.1 dan tahun 2026)
+  if (validPrev !== null) {
+    const exactIdx = segments.findIndex(
+      (seg) => /^\d{1,5}$/.test(seg) && !(isYearSegment(seg) && validPrev < 1900) && Number(seg) === validPrev,
+    );
+    if (exactIdx !== -1) {
+      segments[exactIdx] = formatNext(segments[exactIdx]);
+      return segments.join("/");
+    }
+  }
+
+  // 2. Fallback: ganti segmen angka murni pertama yang bukan tahun 4 digit (mis. "001" di "421.1/PKBM/001/XII/2026")
+  const numericIdx = segments.findIndex((seg) => /^\d{1,5}$/.test(seg) && !isYearSegment(seg));
+  if (numericIdx !== -1) {
+    segments[numericIdx] = formatNext(segments[numericIdx]);
+    return segments.join("/");
+  }
+
+  return currentNomorSurat;
+}
+
 export function SchoolMailAgendaView() {
   const isDark = useTenantTheme() === "dark";
   const currentYear = new Date().getFullYear();
   const [activeTab, setActiveTab] = useState<"KELUAR" | "MASUK">("KELUAR");
   const [tahun, setTahun] = useState(String(currentYear));
   const [search, setSearch] = useState("");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [data, setData] = useState<MailAgendaPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -70,6 +115,15 @@ export function SchoolMailAgendaView() {
   const [pengirimTujuan, setPengirimTujuan] = useState("");
   const [perihal, setPerihal] = useState("");
   const [keterangan, setKeterangan] = useState("");
+
+  // Edit modal state
+  const [editingEntry, setEditingEntry] = useState<MailAgendaEntry | null>(null);
+  const [editNomorUrut, setEditNomorUrut] = useState("");
+  const [editNomorSurat, setEditNomorSurat] = useState("");
+  const [editTanggalSurat, setEditTanggalSurat] = useState("");
+  const [editPengirimTujuan, setEditPengirimTujuan] = useState("");
+  const [editPerihal, setEditPerihal] = useState("");
+  const [editKeterangan, setEditKeterangan] = useState("");
 
   const loadAgenda = useCallback(
     async (signal?: AbortSignal) => {
@@ -137,6 +191,49 @@ export function SchoolMailAgendaView() {
     }
   }
 
+  function openEditModal(row: MailAgendaEntry) {
+    setError("");
+    setEditingEntry(row);
+    setEditNomorUrut(String(row.nomorUrut));
+    setEditNomorSurat(row.nomorSurat);
+    setEditTanggalSurat(row.tanggalSurat);
+    setEditPengirimTujuan(row.pengirimTujuan);
+    setEditPerihal(row.perihal);
+    setEditKeterangan(row.keterangan ?? "");
+  }
+
+  async function handleSaveEdit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingEntry || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetchWithTimeout(`/api/sekolah/agenda-surat/${encodeURIComponent(editingEntry.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tahun: Number(editTanggalSurat.slice(0, 4)) || editingEntry.tahun,
+          nomorUrut: editNomorUrut.trim() ? Number(editNomorUrut) : editingEntry.nomorUrut,
+          nomorSurat: editNomorSurat.trim(),
+          tanggalSurat: editTanggalSurat,
+          pengirimTujuan: editPengirimTujuan.trim(),
+          perihal: editPerihal.trim(),
+          keterangan: editKeterangan.trim() || undefined,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      if (!res.ok) throw new Error(body?.error || "Gagal memperbarui entri agenda surat.");
+      setEditingEntry(null);
+      setNotice(body?.message || "Entri agenda surat berhasil diperbarui.");
+      await loadAgenda();
+    } catch (failure) {
+      setError(describeFetchError(failure, "Data surat belum dapat diperbarui."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDelete(id: string) {
     if (busy) return;
     setBusy(true);
@@ -155,10 +252,22 @@ export function SchoolMailAgendaView() {
     }
   }
 
+  const sortedRows = useMemo(() => {
+    const list = [...(data?.rows ?? [])];
+    list.sort((a, b) => {
+      const diff = a.nomorUrut - b.nomorUrut;
+      if (diff !== 0) return sortOrder === "asc" ? diff : -diff;
+      return sortOrder === "asc"
+        ? a.tanggalSurat.localeCompare(b.tanggalSurat)
+        : b.tanggalSurat.localeCompare(a.tanggalSurat);
+    });
+    return list;
+  }, [data?.rows, sortOrder]);
+
   async function handleExportExcel() {
-    if (!data || data.rows.length === 0) return;
+    if (!data || sortedRows.length === 0) return;
     const XLSX = await import("xlsx");
-    const sheetRows = data.rows.map((r) => ({
+    const sheetRows = sortedRows.map((r) => ({
       "No. Urut": r.nomorUrut,
       Jenis: r.jenis === "KELUAR" ? "Surat Keluar" : "Surat Masuk",
       "Nomor Surat": r.nomorSurat,
@@ -272,6 +381,15 @@ export function SchoolMailAgendaView() {
             </div>
             <button
               type="button"
+              onClick={() => setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+              title="Ubah urutan nomor surat"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <ArrowDownUp size={13} />
+              {sortOrder === "asc" ? "Urut: 1 → Akhir" : "Urut: Akhir → 1"}
+            </button>
+            <button
+              type="button"
               onClick={() => void loadAgenda()}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
@@ -313,19 +431,23 @@ export function SchoolMailAgendaView() {
                 min={1}
                 required
                 value={nomorUrut}
-                onChange={(e) => setNomorUrut(e.target.value)}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setNomorSurat((prevNomor) => syncNomorSuratWithUrut(prevNomor, nomorUrut, nextVal));
+                  setNomorUrut(nextVal);
+                }}
                 className={fieldCls}
               />
             </label>
             <label className="block text-xs font-bold lg:col-span-2">
-              Nomor Surat
+              Nomor Surat (Bagian 001 otomatis ikut No. Urut)
               <input
                 type="text"
                 required
                 maxLength={120}
                 value={nomorSurat}
                 onChange={(e) => setNomorSurat(e.target.value)}
-                placeholder="Contoh: 023/PKBM/XI/2026"
+                placeholder="Contoh: 421.1/PKBM/001/XII/2026"
                 className={fieldCls}
               />
             </label>
@@ -424,11 +546,11 @@ export function SchoolMailAgendaView() {
                   </th>
                   <th className="border border-slate-300 px-2.5 py-2">Perihal</th>
                   <th className="border border-slate-300 px-2.5 py-2">Keterangan</th>
-                  <th className="no-print w-14 border border-slate-300 px-2 py-2 text-center">Aksi</th>
+                  <th className="no-print w-20 border border-slate-300 px-2 py-2 text-center">Aksi</th>
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((row) => (
+                {sortedRows.map((row) => (
                   <tr key={row.id} className="hover:bg-slate-50">
                     <td className="border border-slate-300 px-2.5 py-2 text-center font-extrabold tabular-nums">
                       {row.nomorUrut}
@@ -443,15 +565,28 @@ export function SchoolMailAgendaView() {
                     <td className="border border-slate-300 px-2.5 py-2">{row.perihal}</td>
                     <td className="border border-slate-300 px-2.5 py-2 text-slate-600">{row.keterangan || "-"}</td>
                     <td className="no-print border border-slate-300 px-2 py-2 text-center">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleDelete(row.id)}
-                        title="Hapus entri"
-                        className="inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openEditModal(row)}
+                          title="Edit entri"
+                          aria-label={`Edit ${row.nomorSurat}`}
+                          className="inline-flex items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDelete(row.id)}
+                          title="Hapus entri"
+                          aria-label={`Hapus ${row.nomorSurat}`}
+                          className="inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -460,6 +595,138 @@ export function SchoolMailAgendaView() {
           </div>
         </article>
       )}
+
+      {editingEntry &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-agenda-surat-title"
+            className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !busy) setEditingEntry(null);
+            }}
+          >
+            <form
+              onSubmit={handleSaveEdit}
+              className="relative flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <h3 id="edit-agenda-surat-title" className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                  <Pencil size={15} className="text-indigo-700" aria-hidden="true" />
+                  Edit {editingEntry.jenis === "KELUAR" ? "Surat Keluar" : "Surat Masuk"}
+                </h3>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Tutup modal edit surat"
+                  onClick={() => setEditingEntry(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="block font-bold text-slate-700">
+                    No. Urut
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={editNomorUrut}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setEditNomorSurat((prevNomor) => syncNomorSuratWithUrut(prevNomor, editNomorUrut, nextVal));
+                        setEditNomorUrut(nextVal);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                  </label>
+                  <label className="block font-bold text-slate-700 sm:col-span-2">
+                    Nomor Surat *
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={editNomorSurat}
+                      onChange={(e) => setEditNomorSurat(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block font-bold text-slate-700">
+                    Tanggal Surat *
+                    <input
+                      type="date"
+                      required
+                      value={editTanggalSurat}
+                      onChange={(e) => setEditTanggalSurat(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                  </label>
+                  <label className="block font-bold text-slate-700">
+                    {editingEntry.jenis === "KELUAR" ? "Tujuan / Penerima Surat *" : "Asal / Pengirim Surat *"}
+                    <input
+                      type="text"
+                      required
+                      maxLength={200}
+                      value={editPengirimTujuan}
+                      onChange={(e) => setEditPengirimTujuan(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                  </label>
+                </div>
+
+                <label className="block font-bold text-slate-700">
+                  Perihal *
+                  <input
+                    type="text"
+                    required
+                    maxLength={300}
+                    value={editPerihal}
+                    onChange={(e) => setEditPerihal(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                  />
+                </label>
+
+                <label className="block font-bold text-slate-700">
+                  Keterangan (Opsional)
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={editKeterangan}
+                    onChange={(e) => setEditKeterangan(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEditingEntry(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="master-primary px-5 py-2 text-xs disabled:opacity-50"
+                >
+                  {busy ? "Menyimpan..." : "Simpan"}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }

@@ -6,6 +6,42 @@ import { cleanInt, cleanText, resolveAuthorizedSchool, type SchoolSessionInfo } 
 
 const ROMAN_MONTHS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
 
+export function replaceUrutInNomorSurat(
+  nomorSurat: string,
+  prevNomorUrut: number | null,
+  nextNomorUrut: number,
+): string {
+  const trimmed = nomorSurat.trim();
+  if (!trimmed || !Number.isFinite(nextNomorUrut) || nextNomorUrut < 1) return trimmed;
+
+  const segments = trimmed.split("/");
+  const isYearSegment = (seg: string) => /^(?:19|20|21)\d{2}$/.test(seg);
+  const formatNext = (seg: string) => {
+    const padLen = seg.length >= 2 && seg.startsWith("0") ? seg.length : Math.max(3, seg.length);
+    return String(Math.floor(nextNomorUrut)).padStart(padLen, "0");
+  };
+
+  // 1. Cari segmen angka murni yang cocok dengan prevNomorUrut (tidak menyentuh kode klasifikasi seperti 421.1 atau tahun 2026)
+  if (prevNomorUrut !== null && prevNomorUrut > 0) {
+    const exactIdx = segments.findIndex(
+      (seg) => /^\d{1,5}$/.test(seg) && !(isYearSegment(seg) && prevNomorUrut < 1900) && Number(seg) === prevNomorUrut,
+    );
+    if (exactIdx !== -1) {
+      segments[exactIdx] = formatNext(segments[exactIdx]);
+      return segments.join("/");
+    }
+  }
+
+  // 2. Fallback: cari segmen angka murni pertama yang bukan tahun 4 digit (mis. "001" pada "421.1/PKBM/001/XII/2026")
+  const numericIdx = segments.findIndex((seg) => /^\d{1,5}$/.test(seg) && !isYearSegment(seg));
+  if (numericIdx !== -1) {
+    segments[numericIdx] = formatNext(segments[numericIdx]);
+    return segments.join("/");
+  }
+
+  return trimmed;
+}
+
 export function buildNextNomorSurat(
   lastNomorSurat: string | null | undefined,
   lastNomorUrut: number,
@@ -17,21 +53,8 @@ export function buildNextNomorSurat(
   const romanMonth = ROMAN_MONTHS[now.getMonth()] ?? "I";
 
   if (lastNomorSurat && lastNomorSurat.trim()) {
-    const trimmed = lastNomorSurat.trim();
-    const lastStr = String(lastNomorUrut);
-    const paddedLast = lastStr.padStart(3, "0");
-    // Try replacing the padded or exact sequence number token inside the school's existing format
-    if (lastNomorUrut > 0) {
-      const paddedRegex = new RegExp(`(^|[^0-9])(${paddedLast})([^0-9]|$)`);
-      if (paddedRegex.test(trimmed)) {
-        return trimmed.replace(paddedRegex, `$1${paddedNext}$3`);
-      }
-      const exactRegex = new RegExp(`(^|[^0-9])(${lastStr})([^0-9]|$)`);
-      if (exactRegex.test(trimmed)) {
-        const replacement = lastStr.length >= 2 ? String(nextNomorUrut).padStart(lastStr.length, "0") : String(nextNomorUrut);
-        return trimmed.replace(exactRegex, `$1${replacement}$3`);
-      }
-    }
+    const replaced = replaceUrutInNomorSurat(lastNomorSurat, lastNomorUrut > 0 ? lastNomorUrut : null, nextNomorUrut);
+    if (replaced !== lastNomorSurat.trim()) return replaced;
   }
 
   return `${paddedNext}/PKBM/${romanMonth}/${tahun}`;
@@ -127,7 +150,7 @@ export function mailAgendaRoutes(
                 }
               : {}),
           },
-          orderBy: [{ nomorUrut: "desc" }, { createdAt: "desc" }],
+          orderBy: [{ nomorUrut: "asc" }, { tanggalSurat: "asc" }, { createdAt: "asc" }],
           take: 1000,
         }),
         prisma.agendaSurat.findFirst({
@@ -257,6 +280,62 @@ export function mailAgendaRoutes(
     } catch (error) {
       console.error("Gagal mencatat agenda surat:", error);
       return res.status(503).json({ error: "Agenda surat belum dapat disimpan." });
+    }
+  });
+
+  // PATCH /api/sekolah/agenda-surat/:id — Ubah entri Surat Masuk atau Surat Keluar
+  router.patch("/agenda-surat/:id", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "reguler");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const { sekolahId } = auth.session;
+
+      const id = cleanText(req.params.id, 100);
+      if (!id) return res.status(400).json({ error: "ID surat tidak valid." });
+
+      const existing = await prisma.agendaSurat.findFirst({
+        where: { id, sekolahId },
+        select: { id: true, jenis: true, tahun: true, nomorUrut: true, nomorSurat: true, tanggalSurat: true },
+      });
+      if (!existing) return res.status(404).json({ error: "Data surat tidak ditemukan." });
+
+      const tanggalSurat = req.body?.tanggalSurat ? parseDateOnly(req.body.tanggalSurat) : existing.tanggalSurat;
+      const tahun = cleanInt(req.body?.tahun, 2000, 2100, tanggalSurat.getUTCFullYear());
+      const nomorUrut = cleanInt(req.body?.nomorUrut, 1, 999999, existing.nomorUrut);
+      const nomorSurat = cleanText(req.body?.nomorSurat, 120);
+      const pengirimTujuan = cleanText(req.body?.pengirimTujuan, 200);
+      const perihal = cleanText(req.body?.perihal, 300);
+      const keterangan = cleanText(req.body?.keterangan, 500) || null;
+
+      if (!nomorSurat || !pengirimTujuan || !perihal) {
+        return res.status(400).json({
+          error: `Nomor surat, ${existing.jenis === "MASUK" ? "pengirim" : "tujuan surat"}, dan perihal wajib diisi.`,
+        });
+      }
+
+      const updated = await prisma.agendaSurat.update({
+        where: { id: existing.id },
+        data: {
+          tahun,
+          nomorUrut,
+          nomorSurat,
+          tanggalSurat,
+          pengirimTujuan,
+          perihal,
+          keterangan,
+        },
+      });
+
+      return res.json({
+        message: `${existing.jenis === "MASUK" ? "Surat Masuk" : "Surat Keluar"} No. Urut ${updated.nomorUrut} berhasil diperbarui.`,
+        entry: {
+          ...updated,
+          tanggalSurat: updated.tanggalSurat.toISOString().slice(0, 10),
+        },
+      });
+    } catch (error) {
+      console.error("Gagal memperbarui agenda surat:", error);
+      return res.status(503).json({ error: "Agenda surat belum dapat diperbarui." });
     }
   });
 

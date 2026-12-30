@@ -3,9 +3,10 @@ import {
   AlertTriangle,
   Archive,
   BookOpen,
-  CheckCircle2,
   EyeOff,
   Loader2,
+  Lock,
+  Pencil,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -85,6 +86,8 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
 
   const [searchMapel, setSearchMapel] = useState("");
   const [scopeKelasId, setScopeKelasId] = useState<string>("GLOBAL");
+  const [isEditing, setIsEditing] = useState(false);
+  const [savedConfigSnapshot, setSavedConfigSnapshot] = useState<SchoolCurriculumConfig | null>(null);
 
   const notifySuccess = useCallback(
     (msg: string) => {
@@ -269,10 +272,14 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
         error?: string;
       };
       if (!res.ok) throw new Error(readApiErrorMessage(body, "Gagal menyimpan pengaturan kurikulum."));
-      if (body.config) setConfig(body.config);
+      if (body.config) {
+        setConfig(body.config);
+        setSavedConfigSnapshot(body.config);
+        setIsEditing(false);
+      }
       if (body.outOfScopeSummary) setOutOfScope(body.outOfScopeSummary);
       invalidateCache();
-      notifySuccess(body.message || "Pengaturan kurikulum & peminatan mapel berhasil disimpan.");
+      notifySuccess(body.message || "Pengaturan kurikulum & peminatan mapel berhasil disimpan dan dikunci.");
     } catch (failure) {
       notifyError(describeFetchError(failure, "Pengaturan kurikulum belum dapat disimpan."));
     } finally {
@@ -304,7 +311,11 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
         error?: string;
       };
       if (!res.ok) throw new Error(readApiErrorMessage(body, "Preset kurikulum belum dapat diterapkan."));
-      if (body.config) setConfig(body.config);
+      if (body.config) {
+        setConfig(body.config);
+        setSavedConfigSnapshot(body.config);
+        setIsEditing(false);
+      }
       if (body.outOfScopeSummary) setOutOfScope(body.outOfScopeSummary);
       invalidateCache();
       notifySuccess(body.message || "Preset layanan berhasil diterapkan.");
@@ -401,13 +412,24 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
         </div>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold ${
-            config.configured
-              ? "bg-emerald-100 text-emerald-800"
-              : "bg-slate-100 text-slate-700"
+            isEditing
+              ? "bg-amber-100 text-amber-900"
+              : config.configured
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-slate-100 text-slate-700"
           }`}
         >
-          <CheckCircle2 size={13} aria-hidden="true" />
-          {config.configured ? "Aktif & Terpropagasi" : "Mode Default (Semua Layanan)"}
+          {isEditing ? (
+            <>
+              <Pencil size={12} aria-hidden="true" />
+              Mode Edit
+            </>
+          ) : (
+            <>
+              <Lock size={12} aria-hidden="true" />
+              {config.configured ? "Tersimpan · Terkunci" : "Default · Terkunci"}
+            </>
+          )}
         </span>
       </div>
 
@@ -442,9 +464,9 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
               </div>
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={busy !== null || !isEditing}
                 onClick={() => void handleApplyPreset()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-extrabold text-indigo-800 transition hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-extrabold text-indigo-800 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles size={13} aria-hidden="true" />
                 {busy === "preset" ? "Menerapkan Preset..." : "Terapkan Preset Sesuai Layanan"}
@@ -457,21 +479,26 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
                 return (
                   <label
                     key={prog.id}
-                    className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition select-none ${
-                      active
+                    className={`flex items-start gap-2.5 rounded-xl border p-3 transition select-none ${
+                      !isEditing
                         ? isDark
-                          ? "border-indigo-400 bg-indigo-500/20 text-white"
-                          : "border-indigo-500 bg-indigo-50/90 text-indigo-950 shadow-2xs"
-                        : isDark
-                          ? "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-600"
-                          : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                          ? "cursor-not-allowed border-slate-700 bg-slate-800/70 text-slate-300 opacity-85"
+                          : "cursor-not-allowed border-slate-300 bg-slate-100 text-slate-700"
+                        : active
+                          ? isDark
+                            ? "cursor-pointer border-indigo-400 bg-indigo-500/20 text-white"
+                            : "cursor-pointer border-indigo-500 bg-indigo-50/90 text-indigo-950 shadow-2xs"
+                          : isDark
+                            ? "cursor-pointer border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-600"
+                            : "cursor-pointer border-slate-200 bg-white text-slate-700 hover:border-slate-300"
                     }`}
                   >
                     <input
                       type="checkbox"
+                      disabled={!isEditing}
                       checked={active}
                       onChange={() => toggleProgram(prog.id)}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-indigo-600"
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-indigo-600 disabled:cursor-not-allowed"
                     />
                     <div className="min-w-0">
                       <p className="text-xs font-extrabold leading-tight">{prog.label}</p>
@@ -580,22 +607,27 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
                   return (
                     <label
                       key={m.id}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition select-none ${
-                        checked
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition select-none ${
+                        !isEditing
                           ? isDark
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-slate-100"
-                            : "border-emerald-200 bg-emerald-50/60 text-slate-900"
-                          : isDark
-                            ? "border-slate-700 bg-slate-900/50 text-slate-400"
-                            : "border-slate-200 bg-slate-50 text-slate-400 line-through"
-                      }`}
+                            ? "cursor-not-allowed border-slate-700 bg-slate-800/70 text-slate-300"
+                            : "cursor-not-allowed border-slate-300 bg-slate-100 text-slate-600"
+                          : checked
+                            ? isDark
+                              ? "cursor-pointer border-emerald-500/40 bg-emerald-500/10 text-slate-100"
+                              : "cursor-pointer border-emerald-200 bg-emerald-50/60 text-slate-900"
+                            : isDark
+                              ? "cursor-pointer border-slate-700 bg-slate-900/50 text-slate-400"
+                              : "cursor-pointer border-slate-200 bg-slate-50 text-slate-400 line-through"
+                      } ${!checked ? "line-through opacity-75" : ""}`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <input
                           type="checkbox"
+                          disabled={!isEditing}
                           checked={checked}
                           onChange={() => toggleMapel(m.id)}
-                          className="h-3.5 w-3.5 shrink-0 accent-emerald-600"
+                          className="h-3.5 w-3.5 shrink-0 accent-emerald-600 disabled:cursor-not-allowed"
                         />
                         <span className="truncate font-semibold">{m.nama}</span>
                       </span>
@@ -612,12 +644,13 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
               </div>
             )}
 
-            <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-xs text-slate-800">
+            <label className={`mt-3 flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs ${!isEditing ? "cursor-not-allowed border-slate-300 bg-slate-100 text-slate-600" : "cursor-pointer border-slate-200 bg-slate-50/80 text-slate-800"}`}>
               <input
                 type="checkbox"
+                disabled={!isEditing}
                 checked={config.hideOutOfScopeData}
                 onChange={(e) => setConfig((prev) => ({ ...prev, hideOutOfScopeData: e.target.checked }))}
-                className="mt-0.5 h-4 w-4 accent-indigo-600"
+                className="mt-0.5 h-4 w-4 accent-indigo-600 disabled:cursor-not-allowed"
               />
               <span>
                 <strong>Sembunyikan data di luar layanan dari tampilan aktif</strong> — Jadwal KBM, Materi, Tugas, dan
@@ -626,14 +659,45 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
             </label>
 
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void handleSaveConfig()}
-                className="master-primary px-5 py-2.5 text-xs disabled:opacity-50"
-              >
-                {busy === "save" ? "Menyimpan Pengaturan..." : "Simpan Pengaturan Kurikulum"}
-              </button>
+              {isEditing ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      if (savedConfigSnapshot) setConfig(savedConfigSnapshot);
+                      setIsEditing(false);
+                    }}
+                    className={`rounded-xl border px-4 py-2.5 text-xs font-bold transition disabled:opacity-50 ${
+                      isDark
+                        ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void handleSaveConfig()}
+                    className="master-primary px-5 py-2.5 text-xs disabled:opacity-50"
+                  >
+                    {busy === "save" ? "Menyimpan Pengaturan..." : "Simpan Pengaturan Kurikulum"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedConfigSnapshot(config);
+                    setIsEditing(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-5 py-2.5 text-xs font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+                >
+                  <Pencil size={13} aria-hidden="true" />
+                  Edit Pengaturan Kurikulum
+                </button>
+              )}
             </div>
           </div>
 

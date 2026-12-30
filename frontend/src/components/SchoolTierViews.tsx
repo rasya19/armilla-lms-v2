@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   Palette,
+  Pencil,
   Printer,
   RefreshCw,
   Settings2,
@@ -767,6 +768,10 @@ export function SchoolThemeIdentityView({
     }),
   );
   const [kopBusy, setKopBusy] = useState(false);
+  const [identityEditing, setIdentityEditing] = useState(false);
+  const [kopEditing, setKopEditing] = useState(false);
+  const [savedIdentitySnapshot, setSavedIdentitySnapshot] = useState(form);
+  const [savedKopSnapshot, setSavedKopSnapshot] = useState(kopForm);
   const [loading, setLoading] = useState(!initialIdentity);
   const [formBusy, setFormBusy] = useState(false);
   const [error, setError] = useState("");
@@ -912,7 +917,9 @@ export function SchoolThemeIdentityView({
         throw new Error(readApiErrorMessage(body, "Identitas portal lembaga gagal disimpan."));
       }
       invalidateCache(["/api/sekolah/identitas", "/api/sekolah/pengaturan"]);
-      setMessage("Identitas portal lembaga berhasil disimpan.");
+      setSavedIdentitySnapshot(form);
+      setIdentityEditing(false);
+      setMessage("Identitas portal lembaga berhasil disimpan dan dikunci.");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (failure: unknown) {
       setError(describeFetchError(failure, "Identitas portal lembaga gagal disimpan."));
@@ -984,9 +991,11 @@ export function SchoolThemeIdentityView({
         }
       }
       invalidateCache(["/api/sekolah/identitas", "/api/sekolah/pengaturan", "/api/sekolah/kop-surat", "/api/sekolah/raport"]);
+      setSavedKopSnapshot(body?.kopSurat ?? kopForm);
+      setKopEditing(false);
       setMessage(
         body?.message ||
-          "Konfigurasi kop surat dan logo PKBM berhasil disimpan untuk portal serta seluruh dokumen cetak resmi.",
+          "Konfigurasi kop surat dan logo PKBM berhasil disimpan & dikunci untuk portal serta seluruh dokumen cetak resmi.",
       );
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (failure) {
@@ -1003,6 +1012,11 @@ export function SchoolThemeIdentityView({
   const inputClass = isDark
     ? "mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/75 px-3.5 py-2.5 text-sm font-normal text-slate-100"
     : "mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900";
+  const lockedInputClass = isDark
+    ? "mt-1.5 w-full cursor-not-allowed rounded-xl border border-slate-700/70 bg-slate-800/85 px-3.5 py-2.5 text-sm font-medium text-slate-300"
+    : "mt-1.5 w-full cursor-not-allowed rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2.5 text-sm font-medium text-slate-700";
+  const identityInputClass = identityEditing ? inputClass : lockedInputClass;
+  const kopInputClass = kopEditing ? inputClass : lockedInputClass;
 
   return (
     <section className="dashboard-glass space-y-6 rounded-2xl p-6">
@@ -1135,14 +1149,37 @@ export function SchoolThemeIdentityView({
 
           {/* 2. Identitas Portal Lembaga */}
           <form onSubmit={saveIdentity} className={panelClass}>
-            <div className="flex items-center gap-2">
-              <Globe size={19} className={isDark ? "text-amber-400" : "text-indigo-600"} aria-hidden="true" />
-              <div>
-                <h3 className={`text-base font-bold ${isDark ? "text-white" : "text-slate-900"}`}>Identitas Portal Lembaga</h3>
-                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                  Kelola judul portal, slogan, teks footer, dan visibilitas konten publik sekolah. Logo PKBM dikelola terpusat pada kartu Kop Surat Resmi di bawah.
-                </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Globe size={19} className={isDark ? "text-amber-400" : "text-indigo-600"} aria-hidden="true" />
+                <div>
+                  <h3 className={`text-base font-bold ${isDark ? "text-white" : "text-slate-900"}`}>Identitas Portal Lembaga</h3>
+                  <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                    Kelola judul portal, slogan, teks footer, dan visibilitas konten publik sekolah. Logo PKBM dikelola terpusat pada kartu Kop Surat Resmi di bawah.
+                  </p>
+                </div>
               </div>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-extrabold ${
+                  identityEditing
+                    ? "bg-amber-100 text-amber-900"
+                    : isDark
+                      ? "bg-slate-800 text-emerald-300"
+                      : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                {identityEditing ? (
+                  <>
+                    <Pencil size={11} aria-hidden="true" />
+                    Mode Edit
+                  </>
+                ) : (
+                  <>
+                    <Lock size={11} aria-hidden="true" />
+                    Tersimpan · Terkunci
+                  </>
+                )}
+              </span>
             </div>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1151,9 +1188,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={150}
+                  disabled={!identityEditing}
                   value={form.hero_title}
                   onChange={(e) => setForm({ ...form, hero_title: e.target.value })}
-                  className={inputClass}
+                  className={identityInputClass}
                   placeholder="Contoh: Portal Belajar PKBM Harapan Bangsa"
                 />
               </label>
@@ -1163,9 +1201,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={300}
+                  disabled={!identityEditing}
                   value={form.footer_text}
                   onChange={(e) => setForm({ ...form, footer_text: e.target.value })}
-                  className={inputClass}
+                  className={identityInputClass}
                 />
               </label>
 
@@ -1174,39 +1213,73 @@ export function SchoolThemeIdentityView({
                 <textarea
                   rows={2}
                   maxLength={400}
+                  disabled={!identityEditing}
                   value={form.hero_subtitle}
                   onChange={(e) => setForm({ ...form, hero_subtitle: e.target.value })}
-                  className={inputClass}
+                  className={identityInputClass}
                   placeholder="Deskripsi singkat visi belajar atau layanan pendidikan kesetaraan"
                 />
               </label>
 
               <div className="flex flex-wrap gap-6 sm:col-span-2">
-                <label className={`inline-flex items-center gap-2 text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                <label className={`inline-flex items-center gap-2 text-sm font-semibold ${!identityEditing ? "cursor-not-allowed opacity-75" : ""} ${isDark ? "text-slate-200" : "text-slate-800"}`}>
                   <input
                     type="checkbox"
+                    disabled={!identityEditing}
                     checked={form.show_news}
                     onChange={(e) => setForm({ ...form, show_news: e.target.checked })}
-                    className="h-4 w-4 rounded border-slate-300 accent-amber-500"
+                    className="h-4 w-4 rounded border-slate-300 accent-amber-500 disabled:cursor-not-allowed"
                   />
                   Tampilkan pengumuman lembaga
                 </label>
-                <label className={`inline-flex items-center gap-2 text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                <label className={`inline-flex items-center gap-2 text-sm font-semibold ${!identityEditing ? "cursor-not-allowed opacity-75" : ""} ${isDark ? "text-slate-200" : "text-slate-800"}`}>
                   <input
                     type="checkbox"
+                    disabled={!identityEditing}
                     checked={form.show_gallery}
                     onChange={(e) => setForm({ ...form, show_gallery: e.target.checked })}
-                    className="h-4 w-4 rounded border-slate-300 accent-amber-500"
+                    className="h-4 w-4 rounded border-slate-300 accent-amber-500 disabled:cursor-not-allowed"
                   />
                   Tampilkan galeri kegiatan
                 </label>
               </div>
             </div>
 
-            <div className="mt-5 flex justify-end">
-              <button type="submit" disabled={formBusy} className="master-primary px-5 py-2.5 disabled:opacity-50">
-                {formBusy ? "Menyimpan..." : "Simpan Identitas Portal"}
-              </button>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              {identityEditing ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={formBusy}
+                    onClick={() => {
+                      setForm(savedIdentitySnapshot);
+                      setIdentityEditing(false);
+                    }}
+                    className={`rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-50 ${
+                      isDark
+                        ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    Batal
+                  </button>
+                  <button type="submit" disabled={formBusy} className="master-primary px-5 py-2.5 disabled:opacity-50">
+                    {formBusy ? "Menyimpan..." : "Simpan Identitas Portal"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedIdentitySnapshot(form);
+                    setIdentityEditing(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-5 py-2.5 text-sm font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  Edit Identitas Portal
+                </button>
+              )}
             </div>
           </form>
 
@@ -1214,9 +1287,32 @@ export function SchoolThemeIdentityView({
           <form onSubmit={saveKopSurat} className={panelClass}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className={`text-base font-bold ${isDark ? "text-white" : "text-slate-900"}`}>
-                  Konfigurasi Kop Surat Resmi Lembaga
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className={`text-base font-bold ${isDark ? "text-white" : "text-slate-900"}`}>
+                    Konfigurasi Kop Surat Resmi Lembaga
+                  </h3>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                      kopEditing
+                        ? "bg-amber-100 text-amber-900"
+                        : isDark
+                          ? "bg-slate-800 text-emerald-300"
+                          : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {kopEditing ? (
+                      <>
+                        <Pencil size={10} aria-hidden="true" />
+                        Mode Edit
+                      </>
+                    ) : (
+                      <>
+                        <Lock size={10} aria-hidden="true" />
+                        Tersimpan · Terkunci
+                      </>
+                    )}
+                  </span>
+                </div>
                 <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                   Satu sumber konfigurasi untuk <strong>Logo PKBM</strong> (portal &amp; kop surat) serta identitas kop surat resmi yang otomatis diterapkan pada dokumen cetak lembaga.
                 </p>
@@ -1300,9 +1396,10 @@ export function SchoolThemeIdentityView({
                     <button
                       key={value}
                       type="button"
+                      disabled={!kopEditing}
                       aria-pressed={active}
                       onClick={() => setKopForm({ ...kopForm, kopStyle: value })}
-                      className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                      className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-70 ${
                         active
                           ? isDark
                             ? "border-amber-400 bg-amber-400 text-slate-950"
@@ -1350,9 +1447,9 @@ export function SchoolThemeIdentityView({
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={isLockedField}
+                          disabled={isLockedField || !kopEditing}
                           onChange={(e) => {
-                            if (isLockedField) return;
+                            if (isLockedField || !kopEditing) return;
                             const next = new Set(visibleSet);
                             if (e.target.checked) next.add(opt.key);
                             else next.delete(opt.key);
@@ -1426,9 +1523,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={200}
+                  disabled={!kopEditing}
                   value={kopForm.namaYayasan ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, namaYayasan: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: YAYASAN MIFTAHUL JANNAH LEBAKWANGI"
                 />
               </label>
@@ -1437,9 +1535,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={200}
+                  disabled={!kopEditing}
                   value={kopForm.skIzinOperasional ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, skIzinOperasional: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: 421.9/1234-Disdikbud/2024"
                 />
               </label>
@@ -1448,9 +1547,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={250}
+                  disabled={!kopEditing}
                   value={kopForm.aktaNotaris ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, aktaNotaris: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: Badan Hukum/Akta Notaris ... No 98 Tahun 2018"
                 />
               </label>
@@ -1459,9 +1559,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={250}
+                  disabled={!kopEditing}
                   value={kopForm.skKemenkumham ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, skKemenkumham: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: SK Kemenkumham NO. AHU-0000121.AH.01.08.TAHUN 2018"
                 />
               </label>
@@ -1470,9 +1571,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={200}
+                  disabled={!kopEditing}
                   value={kopForm.namaKetuaPkbm ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, namaKetuaPkbm: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Nama lengkap beserta gelar"
                 />
               </label>
@@ -1481,9 +1583,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="tel"
                   maxLength={40}
+                  disabled={!kopEditing}
                   value={kopForm.teleponWa ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, teleponWa: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: 0812-3456-7890"
                 />
               </label>
@@ -1492,9 +1595,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={500}
+                  disabled={!kopEditing}
                   value={kopForm.alamatLengkap ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, alamatLengkap: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Jl. Pendidikan No. 10, Kec. ..."
                 />
               </label>
@@ -1503,9 +1607,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={150}
+                  disabled={!kopEditing}
                   value={kopForm.kabupatenKota ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, kabupatenKota: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: Kabupaten Kuningan"
                 />
               </label>
@@ -1514,9 +1619,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={150}
+                  disabled={!kopEditing}
                   value={kopForm.provinsi ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, provinsi: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="Contoh: Jawa Barat"
                 />
               </label>
@@ -1525,9 +1631,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="email"
                   maxLength={254}
+                  disabled={!kopEditing}
                   value={kopForm.emailSekolah ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, emailSekolah: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="info@lembaga.sch.id"
                 />
               </label>
@@ -1536,9 +1643,10 @@ export function SchoolThemeIdentityView({
                 <input
                   type="text"
                   maxLength={300}
+                  disabled={!kopEditing}
                   value={kopForm.websiteSekolah ?? ""}
                   onChange={(e) => setKopForm({ ...kopForm, websiteSekolah: e.target.value })}
-                  className={inputClass}
+                  className={kopInputClass}
                   placeholder="https://lembaga.pkbm.siput.id"
                 />
               </label>
@@ -1549,12 +1657,13 @@ export function SchoolThemeIdentityView({
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
+                      disabled={!kopEditing}
                       onChange={(e) => handleKopLogoUpload(e.target.files?.[0])}
-                      className={inputClass}
+                      className={kopInputClass}
                     />
                   </label>
                   <div className="mt-1.5 min-h-[1rem]">
-                    {kopForm.logoUrl && (
+                    {kopForm.logoUrl && kopEditing && (
                       <button
                         type="button"
                         onClick={() => setKopForm({ ...kopForm, logoUrl: null })}
@@ -1571,12 +1680,13 @@ export function SchoolThemeIdentityView({
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
+                      disabled={!kopEditing}
                       onChange={(e) => handleKopYayasanLogoUpload(e.target.files?.[0])}
-                      className={inputClass}
+                      className={kopInputClass}
                     />
                   </label>
                   <div className="mt-1.5 min-h-[1rem]">
-                    {kopForm.logoYayasanUrl && (
+                    {kopForm.logoYayasanUrl && kopEditing && (
                       <button
                         type="button"
                         onClick={() => setKopForm({ ...kopForm, logoYayasanUrl: null })}
@@ -1590,10 +1700,41 @@ export function SchoolThemeIdentityView({
               </div>
             </div>
 
-            <div className="mt-5 flex justify-end">
-              <button type="submit" disabled={kopBusy} className="master-primary px-5 py-2.5 disabled:opacity-50">
-                {kopBusy ? "Menyimpan Kop Surat..." : "Simpan Kop Surat & Logo Lembaga"}
-              </button>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              {kopEditing ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={kopBusy}
+                    onClick={() => {
+                      setKopForm(savedKopSnapshot);
+                      setKopEditing(false);
+                    }}
+                    className={`rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-50 ${
+                      isDark
+                        ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    Batal
+                  </button>
+                  <button type="submit" disabled={kopBusy} className="master-primary px-5 py-2.5 disabled:opacity-50">
+                    {kopBusy ? "Menyimpan Kop Surat..." : "Simpan Kop Surat & Logo Lembaga"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedKopSnapshot(kopForm);
+                    setKopEditing(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-5 py-2.5 text-sm font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  Edit Kop Surat &amp; Profil Lembaga
+                </button>
+              )}
             </div>
           </form>
 

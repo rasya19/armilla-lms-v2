@@ -389,6 +389,38 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
     }
   });
 
+  router.post("/keuangan/tagihan/bulk-delete", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const rawIds = req.body?.ids;
+      if (!Array.isArray(rawIds)) {
+        return res.status(400).json({ error: "Pilih minimal satu tagihan untuk dihapus." });
+      }
+      const ids = Array.from(
+        new Set(
+          rawIds
+            .filter((id): id is string => typeof id === "string")
+            .map((id) => id.trim())
+            .filter((id) => id.length > 0 && id.length <= 128),
+        ),
+      );
+      if (ids.length === 0 || ids.length > 1000) {
+        return res.status(400).json({ error: "Jumlah tagihan yang dipilih tidak valid (1–1000)." });
+      }
+      const deleted = await prisma.tagihanSpp.deleteMany({
+        where: { sekolahId: auth.session.sekolahId, id: { in: ids } },
+      });
+      return res.json({
+        deletedCount: deleted.count,
+        message: `${deleted.count} tagihan terpilih berhasil dihapus.`,
+      });
+    } catch (error) {
+      console.error("Gagal menghapus tagihan SPP massal:", error);
+      return res.status(503).json({ error: "Tagihan terpilih belum dapat dihapus." });
+    }
+  });
+
   router.delete("/keuangan/tagihan/:id", async (req, res) => {
     try {
       const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
@@ -641,15 +673,84 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
     }
   });
 
+  // POST /api/sekolah/alumni/:id/batalkan-kelulusan — Batalkan kelulusan & kembalikan menjadi Siswa Aktif
+  router.post("/alumni/:id/batalkan-kelulusan", async (req, res) => {
+    try {
+      const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
+      if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
+      const { sekolahId } = auth.session;
+
+      const existing = await prisma.alumniTracer.findFirst({
+        where: { id: req.params.id, sekolahId },
+      });
+      if (!existing) return res.status(404).json({ error: "Data alumni tidak ditemukan." });
+
+      const restored = await prisma.$transaction(async (tx) => {
+        let linkedStudent: { id: string; nama: string } | null = null;
+        if (existing.siswaId) {
+          linkedStudent = await tx.siswa.findFirst({
+            where: { id: existing.siswaId, sekolahId },
+            select: { id: true, nama: true },
+          });
+        } else if (existing.nisn) {
+          linkedStudent = await tx.siswa.findFirst({
+            where: { sekolahId, nisn: existing.nisn.trim() },
+            select: { id: true, nama: true },
+          });
+        }
+
+        if (linkedStudent) {
+          await tx.siswa.update({
+            where: { id: linkedStudent.id },
+            data: { status: "Aktif" },
+          });
+        }
+
+        await tx.alumniTracer.delete({ where: { id: existing.id } });
+        return linkedStudent;
+      });
+
+      return res.json({
+        restoredStudent: Boolean(restored),
+        message: restored
+          ? `Kelulusan ${restored.nama} dibatalkan dan dikembalikan menjadi Siswa Aktif (silakan tempatkan kembali ke rombel di menu Data Siswa).`
+          : `Data alumni ${existing.nama} dihapus (tidak tertaut ke data siswa lama).`,
+      });
+    } catch (error) {
+      console.error("Gagal membatalkan kelulusan alumni:", error);
+      return res.status(503).json({ error: "Pembatalan kelulusan belum dapat diproses." });
+    }
+  });
+
   router.delete("/alumni/:id", async (req, res) => {
     try {
       const auth = await resolveAuthorizedSchool(req, getSchoolSession, "pro");
       if ("error" in auth) return res.status(auth.status).json({ error: auth.error });
-      const deleted = await prisma.alumniTracer.deleteMany({
-        where: { id: req.params.id, sekolahId: auth.session.sekolahId },
+      const { sekolahId } = auth.session;
+
+      const existing = await prisma.alumniTracer.findFirst({
+        where: { id: req.params.id, sekolahId },
       });
-      if (!deleted.count) return res.status(404).json({ error: "Data alumni tidak ditemukan." });
-      return res.json({ message: "Data alumni dihapus." });
+      if (!existing) return res.status(404).json({ error: "Data alumni tidak ditemukan." });
+
+      await prisma.$transaction(async (tx) => {
+        // Jika siswa masih berstatus Alumni/Lulus, ubah ke Nonaktif agar tidak otomatis muncul lagi saat halaman Alumni dibuka ulang
+        const linkedId = existing.siswaId;
+        if (linkedId) {
+          await tx.siswa.updateMany({
+            where: { id: linkedId, sekolahId, status: { in: ["Alumni", "Lulus", "ALUMNI", "LULUS"] } },
+            data: { status: "Nonaktif" },
+          });
+        } else if (existing.nisn) {
+          await tx.siswa.updateMany({
+            where: { sekolahId, nisn: existing.nisn.trim(), status: { in: ["Alumni", "Lulus", "ALUMNI", "LULUS"] } },
+            data: { status: "Nonaktif" },
+          });
+        }
+        await tx.alumniTracer.delete({ where: { id: existing.id } });
+      });
+
+      return res.json({ message: `Data alumni ${existing.nama} dihapus permanen dari daftar alumni.` });
     } catch (error) {
       console.error("Gagal menghapus alumni:", error);
       return res.status(503).json({ error: "Data alumni belum dapat dihapus." });

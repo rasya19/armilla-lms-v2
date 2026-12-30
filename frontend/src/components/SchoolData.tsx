@@ -58,6 +58,7 @@ export function SchoolData({
   const term = kind === "guru" || kind === "siswa" ? search.trim() : "";
   const [classFilter, setClassFilter] = useState<"semua" | "belum" | "sudah">("semua");
   const [loginFilter, setLoginFilter] = useState<"semua" | "aktif" | "pernah" | "belum">("semua");
+  const [rombelFilter, setRombelFilter] = useState("");
   const [classes, setClasses] = useState<PlacementClass[]>(() => {
     const cached = getCached<{ kelas: PlacementClass[] }>("/api/sekolah/kelas");
     return cached?.kelas ?? [];
@@ -77,6 +78,7 @@ export function SchoolData({
         if (kind === "siswa") {
           query.set("aktif", "1");
           query.set("kelas", classFilter);
+          if (rombelFilter) query.set("kelasId", rombelFilter);
           if (loginFilter !== "semua") query.set("login", loginFilter);
         }
         return `/api/sekolah/${kind}?${query}`;
@@ -285,6 +287,7 @@ export function SchoolData({
       };
 
       const query = new URLSearchParams({ aktif: "1", kelas: classFilter });
+      if (rombelFilter) query.set("kelasId", rombelFilter);
       if (term) query.set("q", term);
       if (loginFilter !== "semua") query.set("login", loginFilter);
 
@@ -430,7 +433,7 @@ export function SchoolData({
       <label className="relative block"><span className="sr-only">Cari nama, NUPTK, atau email guru</span><Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} maxLength={100} type="search" placeholder="Cari nama, NUPTK, atau email" className="glass-input w-full rounded-xl py-3 pl-10 pr-3 text-sm" /></label>
       <div className={`flex items-center gap-3 rounded-xl px-4 py-3 ${isDark ? "border border-amber-400/30 bg-amber-500/15 text-amber-200" : "bg-gradient-to-r from-blue-600 to-indigo-600 text-white"}`}><Users size={20} /><div><p className="text-xs font-semibold">{term ? "Hasil pencarian" : "Total guru"}</p><p className="text-lg font-bold tabular-nums">{data?.total ?? "—"}</p></div></div>
     </div>}
-    {kind === "siswa" && <div className="mt-5 space-y-3"><label className="relative block"><span className="sr-only">Cari nama atau NISN siswa</span><Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={searchInput} onChange={(event) => { setSearchInput(event.target.value); }} maxLength={100} type="search" placeholder="Cari nama atau NISN" className="glass-input w-full rounded-xl py-3 pl-10 pr-3 text-sm" /></label><div className="flex flex-wrap gap-2">{([["semua", "Semua Siswa"], ["belum", "Belum Punya Kelas"], ["sudah", "Sudah Punya Kelas"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={classFilter === value} onClick={() => { setClassFilter(value); setPagination({ kind, page: 1, term }); }} className={`rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${classFilter === value ? (isDark ? "bg-gradient-to-r from-amber-400 to-amber-500 font-extrabold text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.35)]" : "bg-indigo-600 text-white") : (isDark ? "border border-slate-700/70 bg-slate-800/70 text-slate-300 hover:bg-slate-700/80 hover:text-white" : "bg-indigo-50 text-indigo-700")}`}>{label}</button>)}</div><div className="flex flex-wrap items-center gap-2"><span className={`text-xs font-bold ${isDark ? "text-slate-400" : "text-slate-600"}`}>Monitoring Login:</span>{([
+    {kind === "siswa" && <div className="mt-5 space-y-3"><label className="relative block"><span className="sr-only">Cari nama atau NISN siswa</span><Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={searchInput} onChange={(event) => { setSearchInput(event.target.value); }} maxLength={100} type="search" placeholder="Cari nama atau NISN" className="glass-input w-full rounded-xl py-3 pl-10 pr-3 text-sm" /></label><div className="flex flex-wrap items-center gap-2">{([["semua", "Semua Siswa"], ["belum", "Belum Punya Kelas"], ["sudah", "Sudah Punya Kelas"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={!rombelFilter && classFilter === value} onClick={() => { setRombelFilter(""); setClassFilter(value); setPagination({ kind, page: 1, term }); }} className={`rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${!rombelFilter && classFilter === value ? (isDark ? "bg-gradient-to-r from-amber-400 to-amber-500 font-extrabold text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.35)]" : "bg-indigo-600 text-white") : (isDark ? "border border-slate-700/70 bg-slate-800/70 text-slate-300 hover:bg-slate-700/80 hover:text-white" : "bg-indigo-50 text-indigo-700")}`}>{label}</button>)}<select aria-label="Filter per rombel" value={rombelFilter} onChange={(event) => { const nextRombel = event.target.value; setRombelFilter(nextRombel); if (nextRombel) setClassFilter("semua"); setPagination({ kind, page: 1, term }); }} className={`rounded-full border px-3.5 py-2 text-xs font-bold transition sm:text-sm ${rombelFilter ? (isDark ? "border-amber-400 bg-amber-400 text-slate-950" : "border-indigo-600 bg-indigo-600 text-white") : (isDark ? "border-slate-700/70 bg-slate-900/70 text-slate-200" : "border-indigo-200 bg-white text-indigo-900")}`}><option value="">Semua Rombel / Kelas</option>{classes.map((item) => <option key={item.id} value={item.id} className="bg-white text-slate-900">{item.nama}</option>)}</select></div><div className="flex flex-wrap items-center gap-2"><span className={`text-xs font-bold ${isDark ? "text-slate-400" : "text-slate-600"}`}>Monitoring Login:</span>{([
       ["semua", "Semua Status", data?.loginStats ? data.loginStats.aktif + data.loginStats.pernah + data.loginStats.belum : undefined, "slate"],
       ["aktif", "Sedang Login", data?.loginStats?.aktif, "emerald"],
       ["pernah", "Pernah Login", data?.loginStats?.pernah, "sky"],

@@ -29,6 +29,7 @@ import {
 import { BrandLogo } from "./BrandLogo";
 import { HeroVantaBackground } from "./LandingHeroVisuals";
 import { KopSurat } from "./KopSurat";
+import { PpdbOnlineForm } from "./PpdbOnlineForm";
 import { RegistrationReceipt, type RegistrationData } from "./RegistrationReceipt";
 import { parseSchoolProfile, unwrapSchoolPayload, type SchoolProfile } from "./schoolProfile";
 import { canAccessFeature, type PlanTier } from "../utils/planAccess";
@@ -1071,116 +1072,33 @@ function SchoolPortal({ slug }: { slug: string }) {
               </div>
             </div>
           ) : ppdbEnabled ? (
-            <section className="glass-panel rounded-3xl p-6 shadow-xl sm:p-10">
-              <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-4 text-slate-900 shadow-sm">
+            <section className="glass-panel rounded-3xl p-5 shadow-xl sm:p-8">
+              <div className="mb-6 rounded-2xl border border-slate-200/80 bg-white/95 p-4 text-slate-900 shadow-sm">
                 <KopSurat profile={school} />
               </div>
 
-              <div className={`mt-7 border-b pb-6 ${palette.divider}`}>
-                <span
-                  className={`inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] ${palette.eyebrow}`}
-                >
-                  <span className="h-px w-6" style={{ backgroundColor: accent }} />
-                  Penerimaan Warga Belajar Baru · {school.nama}
-                </span>
-                <h1 className={`mt-3 text-2xl font-bold tracking-tight sm:text-3xl ${palette.heading}`}>
-                  Formulir Pendaftaran PPDB Online
-                </h1>
-                <p className={`mt-2 max-w-2xl text-sm leading-6 ${palette.bodyText}`}>
-                  Lengkapi biodata calon warga belajar beserta NIK atau NISN. Data pendaftaran akan
-                  diverifikasi oleh admin lembaga dan nomor registrasi akan langsung diterbitkan
-                  setelah formulir dikirim.
-                </p>
-              </div>
-
-              {submitError && (
-                <p
-                  role="alert"
-                  className="mt-5 rounded-2xl border border-rose-300/80 bg-rose-50/95 px-4 py-3 text-sm font-semibold text-rose-800"
-                >
-                  {submitError}
-                </p>
-              )}
-
-              <form onSubmit={submitPpdb} className="mt-6 grid gap-4 sm:grid-cols-2">
-                {(
-                  [
-                    ["nama", "Nama lengkap", "text", 200, "Sesuai Akta Lahir / KK"],
-                    ["nik", "NIK (16 angka, jika ada)", "text", 16, "16 digit angka"],
-                    ["nisn", "NISN (10 angka, jika ada)", "text", 10, "10 digit angka"],
-                    ["tempatLahir", "Tempat lahir", "text", 200, "Contoh: Bandung"],
-                    ["tanggalLahir", "Tanggal lahir", "date", undefined, ""],
-                    ["telepon", "Nomor WhatsApp aktif", "tel", 30, "Contoh: 081234567890"],
-                    ["asalSekolah", "Asal sekolah / putus sekolah", "text", 200, "Nama sekolah sebelumnya"],
-                  ] as const
-                ).map(([key, label, type, max, placeholder]) => (
-                  <label key={key} className={`block text-sm font-semibold ${palette.heading}`}>
-                    {label}
-                    <input
-                      type={type}
-                      required={key !== "nik" && key !== "nisn"}
-                      maxLength={max}
-                      placeholder={placeholder || undefined}
-                      inputMode={key === "nik" || key === "nisn" ? "numeric" : undefined}
-                      pattern={key === "nik" ? "[0-9]{16}" : key === "nisn" ? "[0-9]{10}" : undefined}
-                      value={form[key]}
-                      onChange={(event) => setForm({ ...form, [key]: event.target.value })}
-                      className={inputClass}
-                    />
-                  </label>
-                ))}
-
-                <label className={`block text-sm font-semibold ${palette.heading}`}>
-                  Jenis kelamin
-                  <select
-                    required
-                    value={form.jenisKelamin}
-                    onChange={(event) => setForm({ ...form, jenisKelamin: event.target.value })}
-                    className={inputClass}
-                  >
-                    <option value="">Pilih jenis kelamin</option>
-                    <option value="L">Laki-laki</option>
-                    <option value="P">Perempuan</option>
-                  </select>
-                </label>
-
-                <label className={`block text-sm font-semibold sm:col-span-2 ${palette.heading}`}>
-                  Pilihan program kesetaraan
-                  <select
-                    required
-                    value={form.jenjang}
-                    onChange={(event) => setForm({ ...form, jenjang: event.target.value })}
-                    className={inputClass}
-                  >
-                    <option value="">Pilih program paket</option>
-                    <option value="Paket A">Paket A (Setara SD / MI)</option>
-                    <option value="Paket B">Paket B (Setara SMP / MTs)</option>
-                    <option value="Paket C">Paket C (Setara SMA / MA)</option>
-                  </select>
-                </label>
-
-                <div
-                  className={`mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-6 sm:col-span-2 ${palette.divider}`}
-                >
-                  <button
-                    type="button"
-                    onClick={closePpdbView}
-                    className="landing-secondary inline-flex items-center gap-2 whitespace-nowrap rounded-full px-5 py-3 text-sm font-semibold transition"
-                  >
-                    <ArrowLeft size={15} aria-hidden="true" />
-                    Kembali ke Beranda PKBM
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-7 py-3 text-sm font-bold transition hover:brightness-110 disabled:opacity-50"
-                    style={accentButtonStyle}
-                  >
-                    <UserPlus size={16} aria-hidden="true" />
-                    {busy ? "Mengirim Pendaftaran..." : "Kirim Pendaftaran PPDB"}
-                  </button>
-                </div>
-              </form>
+              <PpdbOnlineForm
+                slug={slug}
+                schoolName={school.nama}
+                initialJenjang={form.jenjang || "Paket C"}
+                isDark={palette.isDark}
+                accentButtonStyle={accentButtonStyle}
+                onCancel={closePpdbView}
+                onSubmitted={(submitted) => {
+                  setReceipt({
+                    noDaftar: submitted.noDaftar,
+                    nama: submitted.nama,
+                    nik: submitted.nik,
+                    nisn: submitted.nisn,
+                    tempatLahir: submitted.tempatLahir,
+                    tanggalLahir: submitted.tanggalLahir,
+                    jenisKelamin: submitted.jenisKelamin,
+                    jenjang: submitted.jenjang,
+                    telepon: submitted.telepon,
+                    asalSekolah: submitted.asalSekolah,
+                  });
+                }}
+              />
             </section>
           ) : (
             <section className="glass-panel rounded-3xl p-6 shadow-xl sm:p-10">

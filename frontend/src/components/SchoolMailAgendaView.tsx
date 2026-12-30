@@ -108,7 +108,9 @@ export function SchoolMailAgendaView() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // Form state
+  // Create modal state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createJenis, setCreateJenis] = useState<"KELUAR" | "MASUK">("KELUAR");
   const [nomorUrut, setNomorUrut] = useState("");
   const [nomorSurat, setNomorSurat] = useState("");
   const [tanggalSurat, setTanggalSurat] = useState(() => new Date().toISOString().slice(0, 10));
@@ -156,6 +158,26 @@ export function SchoolMailAgendaView() {
     return () => controller.abort();
   }, [loadAgenda]);
 
+  function openCreateModal(defaultJenis: "KELUAR" | "MASUK" = activeTab) {
+    setError("");
+    setCreateJenis(defaultJenis);
+    const info = defaultJenis === "KELUAR" ? data?.nextKeluar : data?.nextMasuk;
+    if (info) {
+      setNomorUrut(String(info.nextNomorUrut));
+      setNomorSurat(info.suggestedNomorSurat);
+    }
+    setCreateOpen(true);
+  }
+
+  function switchCreateJenis(nextJenis: "KELUAR" | "MASUK") {
+    setCreateJenis(nextJenis);
+    const info = nextJenis === "KELUAR" ? data?.nextKeluar : data?.nextMasuk;
+    if (info) {
+      setNomorUrut(String(info.nextNomorUrut));
+      setNomorSurat(info.suggestedNomorSurat);
+    }
+  }
+
   async function handleAddEntry(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -167,8 +189,8 @@ export function SchoolMailAgendaView() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          jenis: activeTab,
-          tahun: Number(tahun),
+          jenis: createJenis,
+          tahun: Number(tanggalSurat.slice(0, 4)) || Number(tahun),
           nomorUrut: nomorUrut.trim() ? Number(nomorUrut) : undefined,
           nomorSurat: nomorSurat.trim() || undefined,
           tanggalSurat,
@@ -183,7 +205,12 @@ export function SchoolMailAgendaView() {
       setPengirimTujuan("");
       setPerihal("");
       setKeterangan("");
-      await loadAgenda();
+      setCreateOpen(false);
+      if (activeTab !== createJenis) {
+        setActiveTab(createJenis);
+      } else {
+        await loadAgenda();
+      }
     } catch (failure) {
       setError(describeFetchError(failure, "Surat belum dapat dicatat."));
     } finally {
@@ -282,13 +309,12 @@ export function SchoolMailAgendaView() {
     XLSX.writeFile(wb, `Agenda_Surat_${activeTab}_${data.sekolah.slug || "PKBM"}_${tahun}.xlsx`);
   }
 
-  const nextInfo = activeTab === "KELUAR" ? data?.nextKeluar : data?.nextMasuk;
+  const createNextInfo = createJenis === "KELUAR" ? data?.nextKeluar : data?.nextMasuk;
   const cardCls = isDark
     ? "border border-slate-700/60 bg-slate-900/75 text-slate-100"
     : "border border-slate-200/90 bg-white/95 text-slate-900 shadow-xs";
-  const fieldCls = isDark
-    ? "mt-1 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs text-slate-100"
-    : "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900";
+  const modalFieldCls =
+    "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900";
 
   return (
     <section className="dashboard-glass space-y-6 rounded-2xl p-6">
@@ -299,6 +325,14 @@ export function SchoolMailAgendaView() {
           description="Catat seluruh surat masuk dan surat keluar lembaga secara tertib. Nomor urut terakhir pada Agenda Surat Keluar otomatis dibaca oleh halaman Transkrip Nilai (mis. terakhir No. 23 → Transkrip otomatis No. 24)."
           action={
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => openCreateModal(activeTab)}
+                className="dashboard-hero-action"
+              >
+                <Plus size={15} />
+                Buat Agenda
+              </button>
               <button
                 type="button"
                 disabled={!data || data.rows.length === 0}
@@ -312,7 +346,7 @@ export function SchoolMailAgendaView() {
                 type="button"
                 disabled={!data || data.rows.length === 0}
                 onClick={() => window.print()}
-                className="dashboard-hero-action"
+                className="dashboard-hero-action dashboard-hero-secondary"
               >
                 <Printer size={15} />
                 Cetak Buku Agenda
@@ -408,111 +442,175 @@ export function SchoolMailAgendaView() {
             {notice}
           </p>
         )}
-
-        {/* Form Input Surat */}
-        <form onSubmit={handleAddEntry} className={`space-y-4 rounded-2xl p-5 ${cardCls}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-extrabold">
-              <Mail size={16} className="text-sky-600" />
-              Catat {activeTab === "KELUAR" ? "Surat Keluar" : "Surat Masuk"} Baru
-            </h3>
-            {nextInfo && (
-              <span className="rounded-full bg-sky-100 px-3 py-1 text-[11px] font-extrabold text-sky-900">
-                No. Urut Terakhir: {nextInfo.lastNomorUrut} → Berikutnya: {nextInfo.nextNomorUrut}
-              </span>
-            )}
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="block text-xs font-bold">
-              No. Urut (Otomatis / Bisa Manual)
-              <input
-                type="number"
-                min={1}
-                required
-                value={nomorUrut}
-                onChange={(e) => {
-                  const nextVal = e.target.value;
-                  setNomorSurat((prevNomor) => syncNomorSuratWithUrut(prevNomor, nomorUrut, nextVal));
-                  setNomorUrut(nextVal);
-                }}
-                className={fieldCls}
-              />
-            </label>
-            <label className="block text-xs font-bold lg:col-span-2">
-              Nomor Surat (Bagian 001 otomatis ikut No. Urut)
-              <input
-                type="text"
-                required
-                maxLength={120}
-                value={nomorSurat}
-                onChange={(e) => setNomorSurat(e.target.value)}
-                placeholder="Contoh: 421.1/PKBM/001/XII/2026"
-                className={fieldCls}
-              />
-            </label>
-            <label className="block text-xs font-bold">
-              Tanggal Surat
-              <input
-                type="date"
-                required
-                value={tanggalSurat}
-                onChange={(e) => setTanggalSurat(e.target.value)}
-                className={fieldCls}
-              />
-            </label>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block text-xs font-bold">
-              {activeTab === "KELUAR" ? "Tujuan / Penerima Surat *" : "Asal / Pengirim Surat *"}
-              <input
-                type="text"
-                required
-                maxLength={200}
-                value={pengirimTujuan}
-                onChange={(e) => setPengirimTujuan(e.target.value)}
-                placeholder={activeTab === "KELUAR" ? "Contoh: Dinas Pendidikan / Wali Murid" : "Contoh: Dinas Pendidikan Kab/Kota"}
-                className={fieldCls}
-              />
-            </label>
-            <label className="block text-xs font-bold">
-              Perihal *
-              <input
-                type="text"
-                required
-                maxLength={300}
-                value={perihal}
-                onChange={(e) => setPerihal(e.target.value)}
-                placeholder="Contoh: Surat Keterangan Aktif / Undangan Rapat"
-                className={fieldCls}
-              />
-            </label>
-            <label className="block text-xs font-bold">
-              Keterangan (Opsional)
-              <input
-                type="text"
-                maxLength={500}
-                value={keterangan}
-                onChange={(e) => setKeterangan(e.target.value)}
-                placeholder="Catatan arsip / rak berkas"
-                className={fieldCls}
-              />
-            </label>
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={busy}
-              className="master-primary inline-flex items-center gap-1.5 px-5 py-2.5 text-xs disabled:opacity-50"
-            >
-              <Plus size={14} />
-              {busy ? "Menyimpan..." : `Simpan ke Agenda ${activeTab === "KELUAR" ? "Surat Keluar" : "Surat Masuk"}`}
-            </button>
-          </div>
-        </form>
       </div>
+
+      {/* Popup Buat Agenda Surat (Keluar / Masuk) */}
+      {createOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-agenda-surat-title"
+            className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !busy) setCreateOpen(false);
+            }}
+          >
+            <form
+              onSubmit={handleAddEntry}
+              className="relative flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <h3 id="create-agenda-surat-title" className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                  <Mail size={16} className="text-sky-600" aria-hidden="true" />
+                  Buat Agenda Surat
+                </h3>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Tutup popup buat agenda"
+                  onClick={() => setCreateOpen(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => switchCreateJenis("KELUAR")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                        createJenis === "KELUAR" ? "bg-sky-700 text-white shadow-2xs" : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Send size={13} />
+                      Surat Keluar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchCreateJenis("MASUK")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                        createJenis === "MASUK" ? "bg-sky-700 text-white shadow-2xs" : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Inbox size={13} />
+                      Surat Masuk
+                    </button>
+                  </div>
+                  {createNextInfo && (
+                    <span className="rounded-full bg-sky-100 px-2.5 py-1 text-[11px] font-extrabold text-sky-900">
+                      Terakhir: {createNextInfo.lastNomorUrut} → Berikutnya: {createNextInfo.nextNomorUrut}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="block font-bold text-slate-700">
+                    No. Urut
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={nomorUrut}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setNomorSurat((prevNomor) => syncNomorSuratWithUrut(prevNomor, nomorUrut, nextVal));
+                        setNomorUrut(nextVal);
+                      }}
+                      className={modalFieldCls}
+                    />
+                  </label>
+                  <label className="block font-bold text-slate-700 sm:col-span-2">
+                    Nomor Surat (001 otomatis ikut No. Urut)
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={nomorSurat}
+                      onChange={(e) => setNomorSurat(e.target.value)}
+                      placeholder="Contoh: 421.1/PKBM/001/XII/2026"
+                      className={modalFieldCls}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block font-bold text-slate-700">
+                    Tanggal Surat *
+                    <input
+                      type="date"
+                      required
+                      value={tanggalSurat}
+                      onChange={(e) => setTanggalSurat(e.target.value)}
+                      className={modalFieldCls}
+                    />
+                  </label>
+                  <label className="block font-bold text-slate-700">
+                    {createJenis === "KELUAR" ? "Tujuan / Penerima Surat *" : "Asal / Pengirim Surat *"}
+                    <input
+                      type="text"
+                      required
+                      maxLength={200}
+                      value={pengirimTujuan}
+                      onChange={(e) => setPengirimTujuan(e.target.value)}
+                      placeholder={createJenis === "KELUAR" ? "Contoh: Dinas Pendidikan / Wali Murid" : "Contoh: Dinas Pendidikan Kab/Kota"}
+                      className={modalFieldCls}
+                    />
+                  </label>
+                </div>
+
+                <label className="block font-bold text-slate-700">
+                  Perihal *
+                  <input
+                    type="text"
+                    required
+                    maxLength={300}
+                    value={perihal}
+                    onChange={(e) => setPerihal(e.target.value)}
+                    placeholder="Contoh: Surat Keterangan Aktif / Undangan Rapat"
+                    className={modalFieldCls}
+                  />
+                </label>
+
+                <label className="block font-bold text-slate-700">
+                  Keterangan (Opsional)
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={keterangan}
+                    onChange={(e) => setKeterangan(e.target.value)}
+                    placeholder="Catatan arsip / rak berkas"
+                    className={modalFieldCls}
+                  />
+                </label>
+              </div>
+
+              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setCreateOpen(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="master-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs disabled:opacity-50"
+                >
+                  <Plus size={14} />
+                  {busy ? "Menyimpan..." : "Simpan"}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
 
       {/* Tabel Buku Agenda Surat (Layar + Cetak) */}
       {loading && !data ? (

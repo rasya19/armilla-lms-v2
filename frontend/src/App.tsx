@@ -883,7 +883,7 @@ function MasterHome() {
 function AppRoutes() {
   return (
     <Suspense fallback={<PortalSpinner label="Memuat halaman" />}>
-      <Routes><Route path="/" element={<LandingPage />} /><Route path="/daftar" element={<SchoolRegistration />} /><Route path="/login" element={<SchoolLogin />} /><Route path="/sekolah" element={<SchoolHome />} /><Route path="/lms/login" element={<LmsLogin />} /><Route path="/lms" element={<LmsHome />} /><Route path="/ppdb/:slug" element={<PublicPPDB />} /><Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} /><Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas/registrasi" element={<DinasRegistrationPage />} /><Route path="/dinas" element={<DinasHome />} /><Route path="/dinas/berita-acara" element={<DinasHome />} /><Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/dinas/pic-dapil" element={<DinasHome />} /><Route path="/master/login" element={<MasterLogin />} /><Route path="/master" element={<MasterHome />} /><Route path="*" element={<Unavailable />} /></Routes>
+      <Routes><Route path="/" element={<LandingPage />} /><Route path="/daftar" element={<SchoolRegistration />} /><Route path="/login" element={<SchoolLogin />} /><Route path="/sekolah" element={<SchoolHome />} /><Route path="/sekolah/:tab" element={<SchoolHome />} /><Route path="/lms/login" element={<LmsLogin />} /><Route path="/lms" element={<LmsHome />} /><Route path="/ppdb/:slug" element={<PublicPPDB />} /><Route path="/buku-tamu/:slug" element={<PublicGuestbookPage />} /><Route path="/dinas/login" element={<DinasLogin />} /><Route path="/dinas/registrasi" element={<DinasRegistrationPage />} /><Route path="/dinas" element={<DinasHome />} /><Route path="/dinas/berita-acara" element={<DinasHome />} /><Route path="/dinas/arsip-berita-acara" element={<DinasHome />} /><Route path="/dinas/pic-dapil" element={<DinasHome />} /><Route path="/master/login" element={<MasterLogin />} /><Route path="/master" element={<MasterHome />} /><Route path="*" element={<Unavailable />} /></Routes>
     </Suspense>
   );
 }
@@ -1023,7 +1023,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<PublicSchoolPortal />} />
             <Route path="/login" element={<SchoolLogin />} />
-            <Route path="/sekolah" element={<SchoolHome />} />
+            <Route path="/sekolah" element={<SchoolHome />} /><Route path="/sekolah/:tab" element={<SchoolHome />} />
             <Route path="/lms/login" element={<LmsLogin />} />
             <Route path="/lms" element={<LmsHome />} />
             <Route path="/ppdb/:slug" element={<PublicPPDB />} />

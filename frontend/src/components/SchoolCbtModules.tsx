@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Archive,
   Building2,
@@ -769,6 +770,7 @@ export function CbtBankSoalView({
   const [visibilityBusyId, setVisibilityBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [showImport, setShowImport] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | CbtCategory>("ALL");
   const [visibilityFilter, setVisibilityFilter] = useState<"ALL" | BankVisibility>("ALL");
 
@@ -869,6 +871,7 @@ export function CbtBankSoalView({
       );
       setJudul("");
       setCreateVisibility("PRIVATE");
+      setCreateModalOpen(false);
       await reload();
       if (body.ujian?.id) setSelectedUjianId(body.ujian.id);
     } catch (failure) {
@@ -1300,121 +1303,172 @@ export function CbtBankSoalView({
         />
       )}
 
-      <form onSubmit={handleCreateUjian} className={`space-y-4 rounded-2xl p-5 ${panelCls(isDark)}`}>
-        <h3 className="flex items-center gap-2 text-base font-bold">
-          <Database size={18} className="text-sky-600" />
-          Buat Paket Ujian Baru
-        </h3>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <label className="block text-xs font-bold">
-            Kategori Ujian
-            <select value={kategori} onChange={(e) => setKategori(e.target.value as CbtCategory)} className={fieldCls(isDark)}>
-              {CBT_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>{c.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="block text-xs font-bold lg:col-span-2">
-            Judul Paket Ujian
-            <input required value={judul} onChange={(e) => setJudul(e.target.value)} placeholder="Contoh: UTS / AS / Ujian Akhir Matematika" className={fieldCls(isDark)} />
-          </label>
-          <label className="block text-xs font-bold">
-            Kelas Target
-            <select required value={kelasId} onChange={(e) => setKelasId(e.target.value)} className={fieldCls(isDark)}>
-              {kelasList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
-            </select>
-          </label>
-          <label className="block text-xs font-bold">
-            Mata Pelajaran
-            <select required value={mapelId} onChange={(e) => setMapelId(e.target.value)} className={fieldCls(isDark)}>
-              {mapelList.map((m) => <option key={m.id} value={m.id}>{m.nama}</option>)}
-            </select>
-          </label>
-          <label className="block text-xs font-bold">
-            Durasi (Menit)
-            <input type="number" min={5} max={360} value={durasiMenit} onChange={(e) => setDurasiMenit(Number(e.target.value))} className={fieldCls(isDark)} />
-          </label>
-        </div>
-        <div className="grid gap-3 md:grid-cols-2">
-          <label
-            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition ${
-              createVisibility === "PRIVATE"
-                ? isDark
-                  ? "border-sky-400 bg-sky-500/15"
-                  : "border-sky-500 bg-sky-50/80"
-                : isDark
-                  ? "border-slate-700 bg-slate-950/40"
-                  : "border-slate-200 bg-white"
-            }`}
-          >
-            <input
-              type="radio"
-              name="create-bank-visibility"
-              value="PRIVATE"
-              checked={createVisibility === "PRIVATE"}
-              onChange={() => setCreateVisibility("PRIVATE")}
-              className="mt-1 accent-sky-600"
-            />
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-extrabold">
-                <Lock size={13} className="text-sky-600" aria-hidden="true" />
-                Simpan di Bank Soal Sekolah (Privat)
-              </p>
-              <p className={`mt-0.5 text-[11px] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                Hanya dapat diakses dan digunakan untuk internal lembaga ini.
-              </p>
-            </div>
-          </label>
-          <label
-            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition ${
-              createVisibility === "PUBLIC"
-                ? isDark
-                  ? "border-emerald-400 bg-emerald-500/15"
-                  : "border-emerald-500 bg-emerald-50/80"
-                : isDark
-                  ? "border-slate-700 bg-slate-950/40"
-                  : "border-slate-200 bg-white"
-            }`}
-          >
-            <input
-              type="radio"
-              name="create-bank-visibility"
-              value="PUBLIC"
-              checked={createVisibility === "PUBLIC"}
-              onChange={() => setCreateVisibility("PUBLIC")}
-              className="mt-1 accent-emerald-600"
-            />
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-extrabold">
-                <Globe size={13} className="text-emerald-600" aria-hidden="true" />
-                Bagikan ke Bank Soal Umum (Publik)
-              </p>
-              <p className={`mt-0.5 text-[11px] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                Dapat dipratinjau dan diambil oleh PKBM lain dengan atribusi lembaga Anda.
-              </p>
-            </div>
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap gap-3">
-            <label className="block text-xs font-bold">
-              Tutor Pembuat Soal
-              <select value={guruId} onChange={(e) => setGuruId(e.target.value)} className={fieldCls(isDark)}>
-                {guruList.map((g) => <option key={g.id} value={g.id}>{g.nama}</option>)}
-              </select>
-            </label>
-            <label className="block text-xs font-bold">
-              Nilai KKM
-              <input type="number" min={0} max={100} value={kkm} onChange={(e) => setKkm(Number(e.target.value))} className={fieldCls(isDark)} />
-            </label>
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 ${panelCls(isDark)}`}>
+        <div className="flex items-center gap-2.5">
+          <Database size={17} className="shrink-0 text-sky-600" aria-hidden="true" />
+          <div>
+            <p className="text-xs font-extrabold">Pengaturan &amp; Pembuatan Paket Bank Soal</p>
+            <p className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              Buat paket ujian baru (UTS/AS/Ujian Akhir/Tugas), atur visibilitas Privat/Publik, KKM, &amp; durasi.
+            </p>
           </div>
-          <button type="submit" disabled={busy || !kelasId || !mapelId || !guruId} className="master-primary gap-1.5 px-5 py-2.5 text-xs">
-            <Plus size={15} />
-            Buat Paket Ujian
-          </button>
         </div>
-      </form>
+        <button
+          type="button"
+          onClick={() => setCreateModalOpen(true)}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+        >
+          <SlidersHorizontal size={14} aria-hidden="true" />
+          Pengaturan / Buat Paket
+        </button>
+      </div>
+
+      {createModalOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cbt-create-bank-modal-title"
+            className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !busy) setCreateModalOpen(false);
+            }}
+          >
+            <form
+              onSubmit={handleCreateUjian}
+              className="relative flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <h3 id="cbt-create-bank-modal-title" className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                  <Database size={16} className="text-sky-600" aria-hidden="true" />
+                  Buat Paket Ujian Baru
+                </h3>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Tutup pengaturan bank soal"
+                  onClick={() => setCreateModalOpen(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-bold">
+                    Kategori Ujian
+                    <select value={kategori} onChange={(e) => setKategori(e.target.value as CbtCategory)} className={fieldCls(false)}>
+                      {CBT_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>{c.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-xs font-bold">
+                    Durasi (Menit)
+                    <input type="number" min={5} max={360} value={durasiMenit} onChange={(e) => setDurasiMenit(Number(e.target.value))} className={fieldCls(false)} />
+                  </label>
+                  <label className="block text-xs font-bold sm:col-span-2">
+                    Judul Paket Ujian
+                    <input required value={judul} onChange={(e) => setJudul(e.target.value)} placeholder="Contoh: UTS / AS / Ujian Akhir Matematika" className={fieldCls(false)} />
+                  </label>
+                  <label className="block text-xs font-bold">
+                    Kelas Target
+                    <select required value={kelasId} onChange={(e) => setKelasId(e.target.value)} className={fieldCls(false)}>
+                      {kelasList.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs font-bold">
+                    Mata Pelajaran
+                    <select required value={mapelId} onChange={(e) => setMapelId(e.target.value)} className={fieldCls(false)}>
+                      {mapelList.map((m) => <option key={m.id} value={m.id}>{m.nama}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs font-bold">
+                    Tutor Pembuat Soal
+                    <select value={guruId} onChange={(e) => setGuruId(e.target.value)} className={fieldCls(false)}>
+                      {guruList.map((g) => <option key={g.id} value={g.id}>{g.nama}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs font-bold">
+                    Nilai KKM
+                    <input type="number" min={0} max={100} value={kkm} onChange={(e) => setKkm(Number(e.target.value))} className={fieldCls(false)} />
+                  </label>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
+                      createVisibility === "PRIVATE"
+                        ? "border-sky-500 bg-sky-50/80"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="create-bank-visibility"
+                      value="PRIVATE"
+                      checked={createVisibility === "PRIVATE"}
+                      onChange={() => setCreateVisibility("PRIVATE")}
+                      className="mt-1 accent-sky-600"
+                    />
+                    <div>
+                      <p className="flex items-center gap-1.5 text-xs font-extrabold">
+                        <Lock size={13} className="text-sky-600" aria-hidden="true" />
+                        Simpan di Bank Soal Sekolah (Privat)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        Hanya dapat diakses dan digunakan untuk internal lembaga ini.
+                      </p>
+                    </div>
+                  </label>
+                  <label
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
+                      createVisibility === "PUBLIC"
+                        ? "border-emerald-500 bg-emerald-50/80"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="create-bank-visibility"
+                      value="PUBLIC"
+                      checked={createVisibility === "PUBLIC"}
+                      onChange={() => setCreateVisibility("PUBLIC")}
+                      className="mt-1 accent-emerald-600"
+                    />
+                    <div>
+                      <p className="flex items-center gap-1.5 text-xs font-extrabold">
+                        <Globe size={13} className="text-emerald-600" aria-hidden="true" />
+                        Bagikan ke Bank Soal Umum (Publik)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        Dapat dipratinjau dan diambil oleh PKBM lain dengan atribusi lembaga Anda.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setCreateModalOpen(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button type="submit" disabled={busy || !kelasId || !mapelId || !guruId} className="master-primary inline-flex items-center gap-1.5 px-5 py-2 text-xs disabled:opacity-50">
+                  <Plus size={15} />
+                  {busy ? "Membuat..." : "Buat Paket Ujian"}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
 
       {loading ? (
         <CardGridSkeleton count={2} columns={2} />

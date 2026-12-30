@@ -23,6 +23,7 @@ import {
 } from "./promo-codes.js";
 import { formatPasswordFromBirthDate, normalizeClassKey, parseDapodikStudentImport, slugifyShortName } from "./student-import.js";
 import { parseApplicant, parseTeacher } from "./school-input.js";
+import { extractKkWithGemini } from "./kk-ocr.js";
 import { parseClass, parsePlacement } from "./class-input.js";
 import { academicRoutes } from "./academic-routes.js";
 import { httpSecurity, productionOrigin } from "./http-security.js";
@@ -275,6 +276,7 @@ app.use("/api", async (req, res, next) => {
     path.startsWith("/buku-tamu/public/") ||
     path === "/ppdb" ||
     path.startsWith("/ppdb/") ||
+    path === "/public-ppdb" ||
     path === "/master" ||
     path.startsWith("/master/") ||
     path === "/dinas" ||
@@ -525,6 +527,24 @@ async function handlePublicSchoolLookup(req: express.Request, res: express.Respo
 
 app.get("/api/public/sekolah", (req, res) => handlePublicSchoolLookup(req, res));
 app.get("/api/public/sekolah/:slug", (req, res) => handlePublicSchoolLookup(req, res, req.params.slug));
+app.post("/api/public/ppdb/ocr-kk", express.json({ limit: "6mb" }), async (req, res) => {
+  const clientIp = loginIp(req);
+  const memLimit = ppdbSubmissionLimiter.consume(clientIp);
+  if (!memLimit.allowed) {
+    res.setHeader("Retry-After", String(memLimit.retryAfter));
+    return res.status(429).json({ error: "Terlalu banyak permintaan Scan KK. Coba lagi beberapa menit lagi." });
+  }
+  const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64 : "";
+  const mimeType = typeof req.body?.mimeType === "string" && req.body.mimeType.trim() ? req.body.mimeType.trim() : "image/jpeg";
+  if (!imageBase64) {
+    return res.status(400).json({ error: "Gambar Kartu Keluarga wajib dikirim." });
+  }
+  const result = await extractKkWithGemini({ imageBase64, mimeType });
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: result.error });
+  }
+  return res.json({ success: true, data: result.data });
+});
 app.use("/api/wilayah", wilayahProxyRoutes());
 
 const limitProductionTrial = registrationRateLimit(loginPool, limitSecret, !!process.env.VERCEL && process.env.VERCEL_ENV === "preview", "registration");
@@ -4244,11 +4264,15 @@ app.get("/api/sekolah/siswa/export", async (req, res) => {
     if (!sekolahId) return res.status(401).json({ error: "Sesi tidak valid." });
 
     const filter = req.query.kelas;
+    const kelasIdParam = typeof req.query.kelasId === "string" ? req.query.kelasId.trim() : "";
     const loginFilter = req.query.login;
     const active = req.query.aktif;
     const search = req.query.q;
     if (filter !== undefined && filter !== "semua" && filter !== "belum" && filter !== "sudah") {
       return res.status(400).json({ error: "Filter kelas tidak valid." });
+    }
+    if (kelasIdParam.length > 100) {
+      return res.status(400).json({ error: "Filter rombel tidak valid." });
     }
     if (loginFilter !== undefined && loginFilter !== "semua" && loginFilter !== "aktif" && loginFilter !== "pernah" && loginFilter !== "belum") {
       return res.status(400).json({ error: "Filter status login tidak valid." });
@@ -4266,7 +4290,7 @@ app.get("/api/sekolah/siswa/export", async (req, res) => {
     const baseWhere: Prisma.SiswaWhereInput = {
       sekolahId,
       status: active === "1" ? "Aktif" : { notIn: ALUMNI_STATUSES },
-      ...(filter === "belum" ? { kelasId: null } : filter === "sudah" ? { kelasId: { not: null } } : {}),
+      ...(kelasIdParam ? { kelasId: kelasIdParam } : filter === "belum" ? { kelasId: null } : filter === "sudah" ? { kelasId: { not: null } } : {}),
       ...(term ? { OR: [{ nama: { contains: term, mode: "insensitive" } }, { nisn: { contains: term, mode: "insensitive" } }] } : {}),
     };
     const activeSessionClause: Prisma.SiswaWhereInput = {
@@ -5233,8 +5257,93 @@ app.get("/api/ppdb/:slug", async (req, res) => {
   }
 });
 
+function parseRichPpdbApplicant(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const b = raw as Record<string, unknown>;
+  const str = (v: unknown, max = 300) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const nama = str(b.nama_lengkap ?? b.nama, 200);
+  const namaPanggilan = str(b.nama_panggilan ?? b.namaPanggilan, 100);
+  const nik = str(b.nik, 20).replace(/\D/g, "");
+  const nisn = str(b.nisn, 20).replace(/\D/g, "");
+  const tempatLahir = str(b.tempat_lahir ?? b.tempatLahir, 150);
+  const tanggalLahir = str(b.tanggal_lahir ?? b.tanggalLahir, 30);
+  const jenisKelamin = str(b.jenis_kelamin ?? b.jenisKelamin, 30);
+  const namaAyah = str(b.nama_ayah ?? b.namaAyah, 200);
+  const namaIbu = str(b.nama_ibu ?? b.namaIbu, 200);
+  const telepon = str(b.no_whatsapp ?? b.telepon ?? b.whatsapp, 30).replace(/[^\d+]/g, "");
+  const jenjang = str(b.jenjang ?? b.program, 100) || "Paket C";
+  const provinceId = str(b.provinceId ?? b.province_id, 40);
+  const provinceName = str(b.provinceName ?? b.provinsi, 120);
+  const regencyId = str(b.regencyId ?? b.regency_id, 40);
+  const regencyName = str(b.regencyName ?? b.kabupaten, 120);
+  const districtId = str(b.districtId ?? b.district_id, 40);
+  const districtName = str(b.districtName ?? b.kecamatan, 120);
+  const alamatDomisili = str(b.alamat_domisili ?? b.alamatDomisili ?? b.alamat, 400);
+  const emailRaw = str(b.email, 254);
+
+  // Deteksi apakah ini payload format PPDB terstruktur (SIPUT)
+  const isStructured = Boolean(b.nama_lengkap || b.nik || b.nama_ayah || b.nama_ibu || b.alamat_domisili || b.provinceId);
+  if (!isStructured) return null;
+
+  if (nama.length < 2) return { error: "Nama lengkap calon peserta didik wajib diisi (minimal 2 karakter)." };
+  if (!/^\d{16}$/.test(nik)) return { error: "NIK wajib terdiri dari tepat 16 digit angka." };
+  if (nisn && !/^\d{8,12}$/.test(nisn)) return { error: "NISN harus berupa angka yang valid (8–12 digit)." };
+  if (tempatLahir.length < 2) return { error: "Tempat lahir wajib diisi." };
+  if (!tanggalLahir) return { error: "Tanggal lahir wajib diisi." };
+  if (!jenisKelamin) return { error: "Jenis kelamin wajib dipilih." };
+  if (namaAyah.length < 2) return { error: "Nama ayah kandung wajib diisi." };
+  if (namaIbu.length < 2) return { error: "Nama ibu kandung wajib diisi." };
+  if (telepon.length < 8) return { error: "No. WhatsApp orang tua / wali wajib diisi (minimal 8 digit)." };
+  if (!provinceName || !regencyName || !districtName) {
+    return { error: "Provinsi, Kabupaten/Kota, dan Kecamatan wajib dipilih." };
+  }
+  if (alamatDomisili.length < 3) return { error: "Alamat domisili lengkap wajib diisi." };
+
+  const fullAlamat = [alamatDomisili, `Kec. ${districtName}`, regencyName, provinceName]
+    .filter(Boolean)
+    .join(", ")
+    .slice(0, 500);
+  const safeEmail = emailRaw && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw)
+    ? emailRaw.toLowerCase()
+    : `ppdb.${nik}@ppdb.siput.id`;
+
+  return {
+    data: {
+      nama,
+      email: safeEmail,
+      telepon,
+      alamat: fullAlamat,
+      jenjang,
+      dokumen: {
+        namaPanggilan: namaPanggilan || null,
+        nik,
+        nisn: nisn || null,
+        tempatLahir,
+        tanggalLahir,
+        jenisKelamin,
+        namaAyah,
+        namaIbu,
+        noWhatsapp: telepon,
+        provinceId: provinceId || null,
+        provinceName,
+        regencyId: regencyId || null,
+        regencyName,
+        districtId: districtId || null,
+        districtName,
+        provinsi: provinceName,
+        kabupaten: regencyName,
+        kecamatan: districtName,
+        alamatDomisili,
+      },
+    },
+  };
+}
+
 async function handlePublicPpdbSubmission(req: express.Request, res: express.Response) {
-  const slug = String(req.params.slug ?? "").trim().toLowerCase();
+  const slugFromParams = typeof req.params.slug === "string" ? req.params.slug : "";
+  const slugFromBody = typeof req.body?.slug === "string" ? req.body.slug : "";
+  const slugFromTenant = req.tenant?.kind === "school" ? req.tenant.slug : "";
+  const slug = String(slugFromParams || slugFromBody || slugFromTenant).trim().toLowerCase();
   if (!slug || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug)) {
     return res.status(400).json({ error: "Subdomain sekolah tidak valid." });
   }
@@ -5259,8 +5368,15 @@ async function handlePublicPpdbSubmission(req: express.Request, res: express.Res
       return res.status(503).json({ error: "Perlindungan PPDB tidak tersedia." });
     }
   }
-  const data = parseApplicant(req.body);
-  if (!data) return res.status(400).json({ error: "Periksa nama, email, telepon, alamat, dan jenjang." });
+
+  const richParsed = parseRichPpdbApplicant(req.body);
+  if (richParsed && "error" in richParsed) {
+    return res.status(400).json({ error: richParsed.error });
+  }
+  const legacyData = richParsed ? null : parseApplicant(req.body);
+  const finalData = richParsed && "data" in richParsed ? richParsed.data : legacyData;
+  if (!finalData) return res.status(400).json({ error: "Periksa kelengkapan formulir pendaftaran PPDB Anda." });
+
   try {
     const school = slug === SANDBOX_SLUG
       ? await resolveSchoolWithSandboxSeed(prisma, slug)
@@ -5275,8 +5391,12 @@ async function handlePublicPpdbSubmission(req: express.Request, res: express.Res
       }
       return res.status(404).json({ error: "Sekolah tidak ditemukan atau tidak aktif." });
     }
-    await prisma.pPDB.create({ data: { ...data, sekolahId: school.id, noDaftar: randomBytes(16).toString("hex"), status: "Pending" } });
-    return res.status(201).json({ message: "Pendaftaran diterima dan menunggu pemeriksaan admin sekolah." });
+    const noDaftar = randomBytes(16).toString("hex");
+    await prisma.pPDB.create({ data: { ...finalData, sekolahId: school.id, noDaftar, status: "Pending" } });
+    return res.status(201).json({
+      noDaftar,
+      message: "Pendaftaran PPDB berhasil dikirim dan menunggu verifikasi admin sekolah.",
+    });
   } catch (error) {
     console.error("Gagal menyimpan PPDB:", error);
     return res.status(503).json({ error: "Pendaftaran belum dapat disimpan." });
@@ -5285,6 +5405,8 @@ async function handlePublicPpdbSubmission(req: express.Request, res: express.Res
 
 app.post("/api/ppdb/:slug", handlePublicPpdbSubmission);
 app.post("/api/public/:slug/ppdb", handlePublicPpdbSubmission);
+app.post("/api/public/sekolah/:slug/ppdb", handlePublicPpdbSubmission);
+app.post("/api/public-ppdb", handlePublicPpdbSubmission);
 
 app.post("/api/sekolah/ppdb/:id/tinjau", async (req, res) => {
   try {
@@ -5787,10 +5909,12 @@ app.get("/api/sekolah/:jenis", async (req, res) => {
     let loginStats: { aktif: number; pernah: number; belum: number } | undefined;
     if (req.params.jenis === "siswa") {
       const filter = req.query.kelas;
+      const kelasIdParam = typeof req.query.kelasId === "string" ? req.query.kelasId.trim() : "";
       const loginFilter = req.query.login;
       const active = req.query.aktif;
       const search = req.query.q;
       if (filter !== undefined && filter !== "semua" && filter !== "belum" && filter !== "sudah") return res.status(400).json({ error: "Filter kelas tidak valid." });
+      if (kelasIdParam.length > 100) return res.status(400).json({ error: "Filter rombel tidak valid." });
       if (loginFilter !== undefined && loginFilter !== "semua" && loginFilter !== "aktif" && loginFilter !== "pernah" && loginFilter !== "belum") return res.status(400).json({ error: "Filter status login tidak valid." });
       if (active !== undefined && active !== "1") return res.status(400).json({ error: "Filter status tidak valid." });
       if (search !== undefined && (typeof search !== "string" || search.trim().length > 100)) return res.status(400).json({ error: "Pencarian maksimal 100 karakter." });
@@ -5800,7 +5924,7 @@ app.get("/api/sekolah/:jenis", async (req, res) => {
       const baseWhere: Prisma.SiswaWhereInput = {
         sekolahId,
         status: active === "1" ? "Aktif" : { notIn: ALUMNI_STATUSES },
-        ...(filter === "belum" ? { kelasId: null } : filter === "sudah" ? { kelasId: { not: null } } : {}),
+        ...(kelasIdParam ? { kelasId: kelasIdParam } : filter === "belum" ? { kelasId: null } : filter === "sudah" ? { kelasId: { not: null } } : {}),
         ...(term ? { OR: [{ nama: { contains: term, mode: "insensitive" } }, { nisn: { contains: term, mode: "insensitive" } }] } : {}),
       };
       const activeSessionClause: Prisma.SiswaWhereInput = {

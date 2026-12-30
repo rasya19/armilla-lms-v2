@@ -5,6 +5,7 @@ import { TableSkeleton } from "./DashboardUI";
 import { describeFetchError, fetchWithTimeout, isCallerAborted } from "./fetchWithTimeout";
 import { useSchoolSubjectOptions } from "./subjectDefaults";
 import { TeacherSubjectMultiSelect } from "./TeacherSubjectMultiSelect";
+import { PpdbOnlineForm } from "./PpdbOnlineForm";
 
 const fieldClass = "mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-normal";
 const buttonClass = "rounded-xl bg-[#0c192d] px-4 py-2 text-sm font-bold text-white disabled:opacity-50";
@@ -106,10 +107,7 @@ export function SchoolPersonEditor({ id, onSaved, onBusyChange }: { id: string; 
 export function PublicPPDB() {
   const { slug = "" } = useParams();
   const [school, setSchool] = useState("");
-  const [form, setForm] = useState({ nama: "", email: "", telepon: "", alamat: "", jenjang: "" });
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setSchool(""); setError("");
@@ -121,26 +119,32 @@ export function PublicPPDB() {
     }).catch((failure: unknown) => { if (!isCallerAborted(failure, controller.signal)) { setError(describeFetchError(failure, "PPDB belum dapat dimuat.")); } });
     return () => controller.abort();
   }, [slug]);
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError("");
-    try {
-      await postJson(`/api/ppdb/${encodeURIComponent(slug)}`, form);
-      setForm({ nama: "", email: "", telepon: "", alamat: "", jenjang: "" });
-      setMessage("Pendaftaran disimpan dan menunggu pemeriksaan admin sekolah. Akun siswa belum tersedia.");
-    } catch (failure) {
-      setError(describeFetchError(failure, "Pendaftaran gagal."));
-    } finally { setBusy(false); }
-  }
-  return <main className="glass-shell glass-area min-h-screen px-5 py-12"><div className="glass-panel mx-auto max-w-xl rounded-3xl p-6 sm:p-8"><h1 className="text-2xl font-bold">PPDB {school}</h1><p className="mt-3 text-sm text-slate-600">Penerimaan dicatat oleh sekolah; akun siswa dan pemberitahuan belum dibuat secara otomatis.</p>
-    {error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}{message && <p role="status" className="mt-4 text-sm text-green-700">{message}</p>}
-    {school && !message && <form onSubmit={submit} className="mt-6 space-y-3">
-      <label className="block text-sm font-semibold">Nama calon siswa<input className={fieldClass} required minLength={2} maxLength={200} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></label>
-      <label className="block text-sm font-semibold">Email<input className={fieldClass} type="email" required maxLength={254} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-      <label className="block text-sm font-semibold">Telepon<input className={fieldClass} type="tel" required minLength={6} maxLength={30} value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></label>
-      <label className="block text-sm font-semibold">Alamat<textarea className={fieldClass} required minLength={3} maxLength={500} value={form.alamat} onChange={(e) => setForm({ ...form, alamat: e.target.value })} /></label>
-      <label className="block text-sm font-semibold">Jenjang<input className={fieldClass} required minLength={2} maxLength={100} value={form.jenjang} onChange={(e) => setForm({ ...form, jenjang: e.target.value })} /></label>
-      <button disabled={busy} className={buttonClass}>{busy ? "Mengirim..." : "Kirim pendaftaran"}</button>
-    </form>}<Link className="mt-6 inline-block text-sm text-[#80643a] underline" to="/">Kembali ke beranda</Link></div></main>;
+
+  return (
+    <main className="glass-shell glass-area min-h-screen px-4 py-8 sm:px-6 sm:py-12">
+      <div className="glass-panel mx-auto max-w-3xl rounded-3xl p-5 shadow-xl sm:p-8">
+        {error ? (
+          <div className="space-y-4">
+            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+              {error}
+            </p>
+            <Link className="inline-block text-sm font-semibold text-sky-700 underline" to="/">
+              Kembali ke beranda
+            </Link>
+          </div>
+        ) : !school ? (
+          <TableSkeleton rows={5} columns={2} />
+        ) : (
+          <PpdbOnlineForm slug={slug} schoolName={school} />
+        )}
+        <div className="mt-6 border-t border-slate-200/80 pt-4">
+          <Link className="inline-block text-sm font-semibold text-sky-700 underline hover:text-sky-900" to="/">
+            ← Kembali ke beranda
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
 }
 
 export function ReviewPPDB({ id, nama, onSaved }: { id: string; nama: string; onSaved: () => void }) {

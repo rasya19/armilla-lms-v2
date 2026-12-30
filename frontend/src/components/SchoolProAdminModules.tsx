@@ -12,9 +12,11 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Undo2,
   Wallet,
 } from "lucide-react";
 import { CardGridSkeleton, DashboardHero, EmptyState } from "./DashboardUI";
+import { useGlassConfirm } from "./GlassConfirm";
 import { QrCodeSvg } from "./QrCodeSvg";
 import { SchoolModal } from "./SchoolModal";
 import { useTenantTheme } from "./TenantThemeProvider";
@@ -579,6 +581,7 @@ const KATEGORI_TAGIHAN_LABELS: Record<string, string> = {
 
 export function KeuanganSppView() {
   const isDark = useTenantTheme() === "dark";
+  const confirm = useGlassConfirm();
   const [schoolInfo, setSchoolInfo] = useState<{ nama: string; npsn: string | null; alamatSekolah: string | null; kabupatenKota: string | null }>({
     nama: "PKBM",
     npsn: null,
@@ -595,6 +598,7 @@ export function KeuanganSppView() {
   const [notice, setNotice] = useState("");
   const [filterStatus, setFilterStatus] = useState("ALL");
   const [search, setSearch] = useState("");
+  const [selectedTagihanIds, setSelectedTagihanIds] = useState<string[]>([]);
 
   const [billModalOpen, setBillModalOpen] = useState(false);
   const [targetMode, setTargetMode] = useState<"SISWA" | "KELAS" | "SEMUA">("KELAS");
@@ -663,6 +667,51 @@ export function KeuanganSppView() {
       );
     });
   }, [tagihan, filterStatus, search]);
+
+  const selectedTagihanSet = useMemo(() => new Set(selectedTagihanIds), [selectedTagihanIds]);
+  const allVisibleSelected =
+    filteredRows.length > 0 && filteredRows.every((row) => selectedTagihanSet.has(row.id));
+
+  function toggleTagihanSelection(id: string) {
+    setSelectedTagihanIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleAllVisibleTagihan() {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(filteredRows.map((row) => row.id));
+      setSelectedTagihanIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+    } else {
+      setSelectedTagihanIds((prev) => {
+        const next = new Set(prev);
+        for (const row of filteredRows) next.add(row.id);
+        return Array.from(next);
+      });
+    }
+  }
+
+  async function bulkDeleteTagihan() {
+    if (busy || selectedTagihanIds.length === 0) return;
+    if (!(await confirm(`Hapus ${selectedTagihanIds.length} tagihan yang dipilih (termasuk riwayat pembayarannya)?`))) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetchWithTimeout("/api/sekolah/keuangan/tagihan/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedTagihanIds }),
+      });
+      const body = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) throw new Error(body.error || "Gagal menghapus tagihan terpilih.");
+      setSelectedTagihanIds([]);
+      setNotice(body.message || "Tagihan terpilih berhasil dihapus.");
+      await loadData();
+    } catch (failure) {
+      setError(describeFetchError(failure, "Gagal menghapus tagihan terpilih."));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submitBill(event: React.FormEvent) {
     event.preventDefault();
@@ -812,6 +861,27 @@ export function KeuanganSppView() {
                     <option value="CICILAN">Cicilan</option>
                     <option value="LUNAS">Lunas</option>
                   </select>
+                  {selectedTagihanIds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void bulkDeleteTagihan()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Hapus Terpilih ({selectedTagihanIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setSelectedTagihanIds([])}
+                        className="text-xs font-bold text-slate-500 underline hover:text-slate-800 cursor-pointer"
+                      >
+                        Batal pilih
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {receiptData && (
                   <button
@@ -832,9 +902,19 @@ export function KeuanganSppView() {
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[780px] text-left text-xs">
+                  <table className="w-full min-w-[820px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-[11px] font-extrabold uppercase tracking-wider opacity-70">
+                        <th className="w-10 px-3 py-3">
+                          <input
+                            type="checkbox"
+                            aria-label="Pilih semua tagihan yang tampil"
+                            checked={allVisibleSelected}
+                            onChange={toggleAllVisibleTagihan}
+                            disabled={busy}
+                            className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600"
+                          />
+                        </th>
                         <th className="px-3 py-3">Warga Belajar</th>
                         <th className="px-3 py-3">Tagihan &amp; Kategori</th>
                         <th className="px-3 py-3 text-right">Nominal</th>
@@ -847,8 +927,19 @@ export function KeuanganSppView() {
                     <tbody className="divide-y divide-slate-200/70">
                       {filteredRows.map((row) => {
                         const lastPayment = row.pembayaran[0];
+                        const checked = selectedTagihanSet.has(row.id);
                         return (
-                          <tr key={row.id}>
+                          <tr key={row.id} className={checked ? "bg-indigo-50/50 dark:bg-indigo-500/10" : ""}>
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Pilih tagihan ${row.siswaNama} - ${row.judul}`}
+                                checked={checked}
+                                onChange={() => toggleTagihanSelection(row.id)}
+                                disabled={busy}
+                                className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600"
+                              />
+                            </td>
                             <td className="px-3 py-3">
                               <p className="font-bold">{row.siswaNama}</p>
                               <p className="text-[11px] opacity-70">
@@ -1425,6 +1516,7 @@ const TRACER_LABELS: Record<AlumniRow["statusPascaLulus"], string> = {
 
 export function DataAlumniView() {
   const isDark = useTenantTheme() === "dark";
+  const confirm = useGlassConfirm();
   const [alumni, setAlumni] = useState<AlumniRow[]>([]);
   const [kandidat, setKandidat] = useState<CandidateSiswa[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1578,16 +1670,47 @@ export function DataAlumniView() {
     }
   }
 
-  async function removeAlumni(id: string) {
+  async function revertGraduation(row: AlumniRow) {
+    if (busy) return;
+    const ok = await confirm(
+      `Batalkan kelulusan "${row.nama}" dan kembalikan menjadi Siswa Aktif? Riwayat nilai, presensi, dan biodata tetap aman.`,
+    );
+    if (!ok) return;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      const res = await fetchWithTimeout(`/api/sekolah/alumni/${id}`, { method: "DELETE" });
+      const res = await fetchWithTimeout(`/api/sekolah/alumni/${encodeURIComponent(row.id)}/batalkan-kelulusan`, {
+        method: "POST",
+      });
+      const body = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) throw new Error(body.error || "Gagal membatalkan kelulusan.");
+      invalidateCache(["/api/sekolah/siswa", "/api/sekolah/kelas", "/api/sekolah/ringkasan", "/api/sekolah/alumni"]);
+      setNotice(body.message || `Kelulusan ${row.nama} dibatalkan dan dikembalikan menjadi Siswa Aktif.`);
+      setAlumni((prev) => prev.filter((item) => item.id !== row.id));
+    } catch (failure) {
+      setError(describeFetchError(failure, "Pembatalan kelulusan gagal diproses."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeAlumni(row: AlumniRow) {
+    if (busy) return;
+    const ok = await confirm(
+      `Hapus data alumni "${row.nama}" dari daftar? Jika Anda ingin mengembalikannya menjadi Siswa Aktif, gunakan tombol panah melengkung (Batalkan Kelulusan).`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetchWithTimeout(`/api/sekolah/alumni/${encodeURIComponent(row.id)}`, { method: "DELETE" });
       const body = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) throw new Error(body.error || "Gagal menghapus data alumni.");
-      invalidateCache(["/api/sekolah/alumni"]);
+      invalidateCache(["/api/sekolah/alumni", "/api/sekolah/siswa", "/api/sekolah/ringkasan"]);
       setNotice(body.message || "Data alumni dihapus.");
-      setAlumni((prev) => prev.filter((item) => item.id !== id));
+      setAlumni((prev) => prev.filter((item) => item.id !== row.id));
     } catch (failure) {
       setError(describeFetchError(failure, "Data alumni gagal dihapus."));
     } finally {
@@ -1736,16 +1859,27 @@ export function DataAlumniView() {
                             <button
                               type="button"
                               onClick={() => openEdit(row)}
-                              className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-bold hover:bg-slate-100"
+                              className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-bold hover:bg-slate-100 cursor-pointer"
                             >
                               Edit
                             </button>
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => void removeAlumni(row.id)}
-                              aria-label="Hapus alumni"
-                              className="rounded-lg border border-rose-200 p-1.5 text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                              onClick={() => void revertGraduation(row)}
+                              title="Batalkan kelulusan & kembalikan jadi Siswa Aktif"
+                              aria-label={`Batalkan kelulusan ${row.nama}`}
+                              className="rounded-lg border border-amber-300 bg-amber-50 p-1.5 text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Undo2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void removeAlumni(row)}
+                              title="Hapus data alumni"
+                              aria-label={`Hapus alumni ${row.nama}`}
+                              className="rounded-lg border border-rose-200 p-1.5 text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
                             >
                               <Trash2 size={13} />
                             </button>

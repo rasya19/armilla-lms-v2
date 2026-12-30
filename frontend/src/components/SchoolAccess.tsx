@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AdminMobileAppHome } from "./AdminMobileAppHome";
 import {
@@ -205,6 +205,108 @@ const DATA_KINDS = new Set<SchoolView>(["siswa", "guru", "ppdb", "kelas", "mapel
 
 function isSchoolDataKind(view: SchoolView): view is ActiveDataKind {
   return DATA_KINDS.has(view);
+}
+
+const VALID_SCHOOL_VIEWS = new Set<SchoolView>([
+  "dashboard",
+  "siswa",
+  "guru",
+  "ppdb",
+  "kelas",
+  "mapel",
+  "akademik",
+  "modul-kesetaraan",
+  "akreditasi-snp",
+  "data-alumni",
+  "cek-raport",
+  "buku-induk",
+  "buku-tamu-qr",
+  "agenda-surat",
+  "cbt-bank-soal",
+  "cbt-impor",
+  "cbt-jadwal",
+  "cbt-monitoring",
+  "cbt-pengaturan",
+  "keuangan-spp",
+  "ruang-diskusi",
+  "asisten-ai",
+  "manajemen-aset",
+  "kartu-digital-qr",
+  "password",
+  "materi-tugas",
+  "bank-modul",
+  "ruang-kbm",
+  "materi-ajar",
+  "tugas-penilaian",
+  "impor-dapodik",
+  "penempatan-kelas",
+  "verval-dapodik",
+  "skl",
+  "presensi",
+  "absen-tutor",
+  "rekap-akademik",
+  "tema-identitas",
+  "pengaturan-lanjutan",
+  "langganan",
+]);
+
+const SCHOOL_VIEW_ALIASES: Record<string, SchoolView> = {
+  keuangan: "keuangan-spp",
+  spp: "keuangan-spp",
+  raport: "cek-raport",
+  "e-raport": "cek-raport",
+  jadwal: "akademik",
+  surat: "agenda-surat",
+  profil: "tema-identitas",
+  alumni: "data-alumni",
+  aset: "manajemen-aset",
+  akreditasi: "akreditasi-snp",
+};
+
+function parseSchoolViewParam(raw: string | null | undefined): SchoolView | null {
+  if (!raw) return null;
+  const key = raw.trim().toLowerCase();
+  if (!key) return null;
+  if (key in SCHOOL_VIEW_ALIASES) return SCHOOL_VIEW_ALIASES[key];
+  if (VALID_SCHOOL_VIEWS.has(key as SchoolView)) return key as SchoolView;
+  return null;
+}
+
+function resolveSchoolViewFromUrl(pathname: string, search: string): SchoolView | null {
+  const params = new URLSearchParams(search);
+  if (params.get("payment") === "return") return "langganan";
+  const fromQuery = parseSchoolViewParam(params.get("tab"));
+  if (fromQuery) return fromQuery;
+  const pathMatch = /^\/sekolah\/([^/?#]+)/i.exec(pathname);
+  if (pathMatch?.[1]) {
+    return parseSchoolViewParam(decodeURIComponent(pathMatch[1]));
+  }
+  return null;
+}
+
+function schoolLastViewStorageKey(tenantSlug: string, userEmail?: string | null): string {
+  const cleanSlug = (tenantSlug || "default").trim().toLowerCase() || "default";
+  const cleanUser = (userEmail || "admin").trim().toLowerCase() || "admin";
+  return `siput_school_last_view:${cleanSlug}:${cleanUser}`;
+}
+
+function readSavedSchoolView(tenantSlug: string, userEmail?: string | null): SchoolView | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(schoolLastViewStorageKey(tenantSlug, userEmail));
+    return parseSchoolViewParam(raw);
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedSchoolView(tenantSlug: string, userEmail: string | null | undefined, view: SchoolView) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(schoolLastViewStorageKey(tenantSlug, userEmail), view);
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 const SIDEBAR_TOP_LEVEL_ITEMS: SchoolMenuItem[] = [
@@ -955,29 +1057,41 @@ export function SchoolHome() {
   const [samples, setSamples] = useState<SandboxSamples | null>(null);
   const [samplesLoading, setSamplesLoading] = useState(false);
   const [error, setError] = useState("");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const hasHydratedRouteRef = useRef(false);
+  const [userEmail, setUserEmail] = useState<string | null>(() => initialAuth?.email ?? null);
   const [view, setView] = useState<SchoolView>(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("payment") === "return") return "langganan";
-    }
-    return "dashboard";
+    const fromUrl = resolveSchoolViewFromUrl(location.pathname, location.search);
+    if (fromUrl) return fromUrl;
+    const saved = readSavedSchoolView(fallbackSlug, initialAuth?.email ?? null);
+    return saved ?? "dashboard";
   });
   const [transitionAlternate, setTransitionAlternate] = useState(false);
-  const [dataKind, setDataKind] = useState<ActiveDataKind>("siswa");
+  const [dataKind, setDataKind] = useState<ActiveDataKind>(() => {
+    const fromUrl = resolveSchoolViewFromUrl(location.pathname, location.search);
+    const initialView = fromUrl ?? readSavedSchoolView(fallbackSlug, initialAuth?.email ?? null) ?? "dashboard";
+    return isSchoolDataKind(initialView) ? initialView : "siswa";
+  });
   const [mapelSkkTab, setMapelSkkTab] = useState<"mapel" | "skk">("mapel");
   const [menuOpen, setMenuOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [autoHideSidebar, setAutoHideSidebar] = useState(false);
-  const [openGroups, setOpenGroups] = useState<Record<SchoolNavGroupId, boolean>>({
-    master: false,
-    kbm: false,
-    cbt: false,
-    rapor: false,
-    pengaturan: false,
+  const [openGroups, setOpenGroups] = useState<Record<SchoolNavGroupId, boolean>>(() => {
+    const fromUrl = resolveSchoolViewFromUrl(location.pathname, location.search);
+    const initialView = fromUrl ?? readSavedSchoolView(fallbackSlug, initialAuth?.email ?? null) ?? "dashboard";
+    const parentGroup = SIDEBAR_NAV_GROUPS.find((g) => g.items.some((i) => i.target === initialView));
+    return {
+      master: parentGroup?.id === "master",
+      kbm: parentGroup?.id === "kbm",
+      cbt: parentGroup?.id === "cbt",
+      rapor: parentGroup?.id === "rapor",
+      pengaturan: parentGroup?.id === "pengaturan",
+    };
   });
   const [upgradePrompt, setUpgradePrompt] = useState<{ featureName: string; requiredPlan: Exclude<PlanSlug, "basic"> } | null>(null);
   const [refreshingPlan, setRefreshingPlan] = useState(false);
-  const navigate = useNavigate();
+  const [isOfflineMode, setIsOfflineMode] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
 
   async function refreshSessionProfile(options?: { signal?: AbortSignal; manual?: boolean }) {
     if (options?.manual) setRefreshingPlan(true);
@@ -1040,6 +1154,7 @@ export function SchoolHome() {
 
       setSchool(resolvedSchoolName);
       setSlug(resolvedSlug);
+      setUserEmail(typeof data.email === "string" ? data.email : initialAuth?.email ?? null);
       setExpiresAt(resolvedExpiresAt);
       setCacheScope(resolvedSlug);
       setPlan((prevPlan) => {
@@ -1085,12 +1200,20 @@ export function SchoolHome() {
         setUpgradePrompt(null);
       }
       setError("");
+      setIsOfflineMode(false);
       setStatus("ready");
     } catch (failure: unknown) {
       if (!isCallerAborted(failure, options?.signal)) {
-        const message = describeFetchError(failure, "Sesi sekolah belum dapat diverifikasi.");
-        setError(message);
-        setStatus((current) => current === "ready" ? current : "error");
+        const isNetworkOffline = typeof navigator !== "undefined" && !navigator.onLine;
+        if (initialAuth && (isNetworkOffline || failure instanceof TypeError)) {
+          setIsOfflineMode(true);
+          setError("");
+          setStatus("ready");
+        } else {
+          const message = describeFetchError(failure, "Sesi sekolah belum dapat diverifikasi.");
+          setError(message);
+          setStatus((current) => current === "ready" ? current : "error");
+        }
       }
     } finally {
       if (options?.manual && !options?.signal?.aborted) {
@@ -1241,6 +1364,73 @@ export function SchoolHome() {
     }
   }
 
+  // Deteksi perubahan status jaringan online/offline untuk PWA Offline-Friendly
+  useEffect(() => {
+    const handleOffline = () => setIsOfflineMode(true);
+    const handleOnline = () => {
+      setIsOfflineMode(false);
+      void refreshSessionProfile();
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sinkronkan URL (?tab=... / /sekolah/:tab) ke state view saat navigasi browser Back/Forward
+  useEffect(() => {
+    const fromUrl = resolveSchoolViewFromUrl(location.pathname, location.search);
+    if (fromUrl) {
+      setView((prev) => (prev === fromUrl ? prev : fromUrl));
+      if (isSchoolDataKind(fromUrl)) setDataKind(fromUrl);
+      const parentGroup = SIDEBAR_NAV_GROUPS.find((g) => g.items.some((i) => i.target === fromUrl));
+      if (parentGroup) {
+        setOpenGroups((prev) => (prev[parentGroup.id] ? prev : { ...prev, [parentGroup.id]: true }));
+      }
+    } else if (hasHydratedRouteRef.current && location.pathname === "/sekolah") {
+      setView((prev) => (prev === "dashboard" ? prev : "dashboard"));
+    }
+  }, [location.pathname, location.search]);
+
+  // Setelah auth/session & plan selesai di-hydrate (status === "ready"), jalankan guard akses & sinkronkan URL + localStorage
+  useEffect(() => {
+    if (status !== "ready") return;
+    hasHydratedRouteRef.current = true;
+    const matchedItem = SIDEBAR_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.target === view);
+    const requiredPlan: Exclude<PlanSlug, "basic"> | undefined =
+      matchedItem?.requiredPlan ??
+      (view === "pengaturan-lanjutan"
+        ? "pro"
+        : view === "rekap-akademik" || view === "modul-kesetaraan" || view === "cbt-pengaturan"
+          ? "reguler"
+          : undefined);
+
+    if (requiredPlan && !hasPlanAccess(plan, requiredPlan)) {
+      setView("dashboard");
+      writeSavedSchoolView(slug, userEmail, "dashboard");
+      navigate("/sekolah", { replace: true });
+      return;
+    }
+
+    writeSavedSchoolView(slug, userEmail, view);
+    const currentUrlView = resolveSchoolViewFromUrl(location.pathname, location.search);
+    if (view === "dashboard") {
+      if (location.pathname !== "/sekolah" || currentUrlView !== null) {
+        const nextParams = new URLSearchParams(location.search);
+        nextParams.delete("tab");
+        const qs = nextParams.toString();
+        navigate(qs ? `/sekolah?${qs}` : "/sekolah", { replace: true });
+      }
+    } else if (currentUrlView !== view || location.pathname !== "/sekolah") {
+      const nextParams = new URLSearchParams(location.search);
+      nextParams.set("tab", view);
+      navigate(`/sekolah?${nextParams.toString()}`, { replace: true });
+    }
+  }, [status, plan, view, slug, userEmail, location.pathname, location.search, navigate]);
+
   function selectView(next: SchoolView, requiredPlan?: Exclude<PlanSlug, "basic">, label?: string) {
     if (requiredPlan && !hasPlanAccess(plan, requiredPlan)) {
       openUpgradePrompt(label ?? "Fitur Premium", requiredPlan);
@@ -1253,6 +1443,15 @@ export function SchoolHome() {
       setOpenGroups((prev) => (prev[parentGroup.id] ? prev : { ...prev, [parentGroup.id]: true }));
     }
     setView(next);
+    writeSavedSchoolView(slug, userEmail, next);
+    const nextParams = new URLSearchParams(location.search);
+    if (next === "dashboard") {
+      nextParams.delete("tab");
+    } else {
+      nextParams.set("tab", next);
+    }
+    const qs = nextParams.toString();
+    navigate(qs ? `/sekolah?${qs}` : "/sekolah", { replace: false });
     setMenuOpen(false);
     if (autoHideSidebar) setDesktopSidebarOpen(false);
   }
@@ -1292,6 +1491,21 @@ export function SchoolHome() {
   if (status !== "ready") return <main className="school-dashboard min-h-screen bg-slate-950 p-8 text-white"><p role="alert">{error || "Sesi tidak tersedia."}</p><button type="button" className="mt-4 rounded-xl border border-white px-4 py-2" onClick={() => window.location.reload()}>Coba lagi</button></main>;
 
   return <TenantThemeProvider scope="sekolah" initialTheme={cachedTheme} plan={plan} onRequireUpgrade={openUpgradePrompt}>
+    {isOfflineMode && (
+      <div
+        role="status"
+        className="no-print sticky top-0 z-[80] flex flex-wrap items-center justify-center gap-2.5 bg-amber-900 px-4 py-2 text-xs font-bold text-amber-50 shadow-sm"
+      >
+        <span>Mode Offline — Koneksi internet terputus. Menampilkan data terakhir yang tersimpan di perangkat (hanya-baca).</span>
+        <button
+          type="button"
+          onClick={() => void refreshSessionProfile({ manual: true })}
+          className="rounded-lg border border-amber-300/60 bg-amber-800 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 cursor-pointer"
+        >
+          Coba Sambungkan
+        </button>
+      </div>
+    )}
     <MandatoryNotificationGate
       schoolName={school || "Sekolah"}
       schoolSlug={deriveTenantSlugFromHost()}

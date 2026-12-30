@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,8 +8,10 @@ import {
   FileSpreadsheet,
   FileText,
   GraduationCap,
+  SlidersHorizontal,
   Trash2,
   UploadCloud,
+  X,
 } from "lucide-react";
 import {
   CBT_CATEGORIES,
@@ -98,6 +101,7 @@ export function CbtImportPanel({
 }) {
   const isDark = useTenantTheme() === "dark";
   const [importTab, setImportTab] = useState<"soal" | "tugas">("soal");
+  const [targetSettingsOpen, setTargetSettingsOpen] = useState(false);
   const [category, setCategory] = useState<CbtCategory>("UTS");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -595,198 +599,255 @@ export function CbtImportPanel({
       {/* ================================================== */}
       {importTab === "soal" && (
         <form onSubmit={handleSubmitQuestionImport} className={`space-y-5 rounded-2xl p-5 ${panelCls(isDark)}`}>
-          <div className="space-y-3">
-            <h3 className="text-sm font-bold">2. Tujuan Paket Ujian CBT</h3>
-            <div className="flex flex-wrap gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
-                <input
-                  type="radio"
-                  name="cbt-import-target"
-                  checked={targetMode === "new"}
-                  onChange={() => setTargetMode("new")}
-                />
-                Buat Paket {activeCategoryMeta.shortLabel} Baru &amp; Impor Soal Sekaligus
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
-                <input
-                  type="radio"
-                  name="cbt-import-target"
-                  checked={targetMode === "existing"}
-                  onChange={() => setTargetMode("existing")}
-                  disabled={ujianList.length === 0}
-                />
-                Tambahkan ke Paket Ujian yang Sudah Ada ({ujianList.length})
-              </label>
+          <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${isDark ? "border-slate-700 bg-slate-950/60" : "border-slate-200 bg-slate-50/80"}`}>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold">2. Tujuan Paket Ujian CBT</h3>
+                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${isDark ? "bg-sky-500/20 text-sky-200" : "bg-sky-100 text-sky-900"}`}>
+                  {targetMode === "existing" ? "Tambah ke Paket Ada" : `Paket ${activeCategoryMeta.shortLabel} Baru`}
+                </span>
+              </div>
+              <p className={`truncate text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                {targetMode === "existing"
+                  ? (() => {
+                      const found = ujianList.find((u) => u.id === existingUjianId);
+                      return found
+                        ? `${found.judul} (${found.kelas.nama}) · ${replaceMode === "replace" ? "Ganti soal lama" : "Tambahkan di belakang"}`
+                        : "Belum ada paket ujian terpilih";
+                    })()
+                  : `${newJudul.trim() || "(Judul belum diisi)"} · ${mapelList.find((m) => m.id === newMapelId)?.nama ?? "-"} · ${selectedKelasIds.length} kelas · ${newDurasi} mnt · KKM ${newKkm}`}
+              </p>
             </div>
-
-            {targetMode === "existing" ? (
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label className="block text-xs font-bold sm:col-span-2">
-                  Pilih Paket Ujian Tujuan
-                  <select
-                    required
-                    value={existingUjianId}
-                    onChange={(e) => setExistingUjianId(e.target.value)}
-                    className={fieldCls(isDark)}
-                  >
-                    {ujianList.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        [{categoryBadgeLabel(detectCbtCategory(u.kode, u.judul))}] {u.judul} — {u.kelas.nama} ({u._count.soal} soal)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block text-xs font-bold">
-                  Mode Penggabungan
-                  <select
-                    value={replaceMode}
-                    onChange={(e) => setReplaceMode(e.target.value as "append" | "replace")}
-                    className={fieldCls(isDark)}
-                  >
-                    <option value="append">Tambahkan di belakang soal lama</option>
-                    <option value="replace">Ganti seluruh soal pada paket ini</option>
-                  </select>
-                </label>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <label className="block text-xs font-bold sm:col-span-2">
-                    Judul Paket Ujian
-                    <input
-                      required
-                      value={newJudul}
-                      onChange={(e) => setNewJudul(e.target.value)}
-                      placeholder={`Contoh: ${activeCategoryMeta.sampleExamTitle}`}
-                      className={fieldCls(isDark)}
-                    />
-                  </label>
-                  <label className="block text-xs font-bold">
-                    Mata Pelajaran
-                    <select required value={newMapelId} onChange={(e) => setNewMapelId(e.target.value)} className={fieldCls(isDark)}>
-                      {mapelList.map((m) => (
-                        <option key={m.id} value={m.id}>{m.nama}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block text-xs font-bold">
-                    Tutor Pembuat Soal
-                    <select value={newGuruId} onChange={(e) => setNewGuruId(e.target.value)} className={fieldCls(isDark)}>
-                      {guruList.map((g) => (
-                        <option key={g.id} value={g.id}>{g.nama}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="block text-xs font-bold">
-                    Durasi Ujian (Menit)
-                    <input
-                      type="number"
-                      min={5}
-                      max={360}
-                      value={newDurasi}
-                      onChange={(e) => setNewDurasi(Number(e.target.value))}
-                      className={fieldCls(isDark)}
-                    />
-                  </label>
-                  <label className="block text-xs font-bold">
-                    Nilai KKM
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={newKkm}
-                      onChange={(e) => setNewKkm(Number(e.target.value))}
-                      className={fieldCls(isDark)}
-                    />
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 self-end pb-2.5 text-xs font-bold">
-                    <input
-                      type="checkbox"
-                      checked={newPublished}
-                      onChange={(e) => setNewPublished(e.target.checked)}
-                    />
-                    Langsung publikasikan ke siswa
-                  </label>
-                </div>
-
-                {/* Multi-class target selection */}
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold">
-                      Kelas Target ({selectedKelasIds.length} dipilih — bisa pilih lebih dari 1 kelas sekaligus)
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => selectOnlyFinalGrades(setSelectedKelasIds)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                          isDark
-                            ? "border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-                            : "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
-                        }`}
-                      >
-                        <GraduationCap size={12} aria-hidden="true" />
-                        Pilih Kelas Akhir (6/9/12)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedKelasIds(kelasList.map((k) => k.id))}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                          isDark ? "border-slate-700 text-slate-300" : "border-slate-300 text-slate-700"
-                        }`}
-                      >
-                        Semua Kelas
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedKelasIds([])}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                          isDark ? "border-slate-700 text-slate-400" : "border-slate-300 text-slate-500"
-                        }`}
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid max-h-40 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200/70 p-3 sm:grid-cols-3 lg:grid-cols-4">
-                    {kelasList.map((k) => {
-                      const checked = selectedKelasIds.includes(k.id);
-                      const isFinal = isFinalGradeClass(k.nama);
-                      return (
-                        <label
-                          key={k.id}
-                          className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
-                            checked
-                              ? isDark
-                                ? "border-amber-400/60 bg-amber-500/15 font-bold text-white"
-                                : "border-sky-500 bg-sky-50 font-bold text-sky-950"
-                              : isDark
-                                ? "border-slate-800 text-slate-300"
-                                : "border-slate-200 text-slate-700"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleClassSelection(k.id, selectedKelasIds, setSelectedKelasIds)}
-                          />
-                          <span className="truncate">{k.nama}</span>
-                          {isFinal && (
-                            <span className={`ml-auto shrink-0 text-[10px] font-semibold ${isDark ? "text-amber-300" : "text-indigo-700"}`}>
-                              Akhir
-                            </span>
-                          )}
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setTargetSettingsOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              Pengaturan
+            </button>
           </div>
+
+          {targetSettingsOpen &&
+            typeof document !== "undefined" &&
+            createPortal(
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="cbt-import-target-settings-title"
+                className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setTargetSettingsOpen(false);
+                }}
+              >
+                <div className="relative flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl">
+                  <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                    <h3 id="cbt-import-target-settings-title" className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                      <SlidersHorizontal size={15} className="text-indigo-700" aria-hidden="true" />
+                      Pengaturan Tujuan Paket Ujian CBT
+                    </h3>
+                    <button
+                      type="button"
+                      aria-label="Tutup pengaturan tujuan paket"
+                      onClick={() => setTargetSettingsOpen(false)}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+                    <div className="flex flex-wrap gap-3">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
+                        <input
+                          type="radio"
+                          name="cbt-import-target"
+                          checked={targetMode === "new"}
+                          onChange={() => setTargetMode("new")}
+                        />
+                        Buat Paket {activeCategoryMeta.shortLabel} Baru &amp; Impor Soal Sekaligus
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
+                        <input
+                          type="radio"
+                          name="cbt-import-target"
+                          checked={targetMode === "existing"}
+                          onChange={() => setTargetMode("existing")}
+                          disabled={ujianList.length === 0}
+                        />
+                        Tambahkan ke Paket Ujian yang Sudah Ada ({ujianList.length})
+                      </label>
+                    </div>
+
+                    {targetMode === "existing" ? (
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <label className="block text-xs font-bold sm:col-span-2">
+                          Pilih Paket Ujian Tujuan
+                          <select
+                            required
+                            value={existingUjianId}
+                            onChange={(e) => setExistingUjianId(e.target.value)}
+                            className={fieldCls(false)}
+                          >
+                            {ujianList.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                [{categoryBadgeLabel(detectCbtCategory(u.kode, u.judul))}] {u.judul} — {u.kelas.nama} ({u._count.soal} soal)
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block text-xs font-bold">
+                          Mode Penggabungan
+                          <select
+                            value={replaceMode}
+                            onChange={(e) => setReplaceMode(e.target.value as "append" | "replace")}
+                            className={fieldCls(false)}
+                          >
+                            <option value="append">Tambahkan di belakang soal lama</option>
+                            <option value="replace">Ganti seluruh soal pada paket ini</option>
+                          </select>
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="block text-xs font-bold sm:col-span-2">
+                            Judul Paket Ujian
+                            <input
+                              value={newJudul}
+                              onChange={(e) => setNewJudul(e.target.value)}
+                              placeholder={`Contoh: ${activeCategoryMeta.sampleExamTitle}`}
+                              className={fieldCls(false)}
+                            />
+                          </label>
+                          <label className="block text-xs font-bold">
+                            Mata Pelajaran
+                            <select value={newMapelId} onChange={(e) => setNewMapelId(e.target.value)} className={fieldCls(false)}>
+                              {mapelList.map((m) => (
+                                <option key={m.id} value={m.id}>{m.nama}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block text-xs font-bold">
+                            Tutor Pembuat Soal
+                            <select value={newGuruId} onChange={(e) => setNewGuruId(e.target.value)} className={fieldCls(false)}>
+                              {guruList.map((g) => (
+                                <option key={g.id} value={g.id}>{g.nama}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          <label className="block text-xs font-bold">
+                            Durasi Ujian (Menit)
+                            <input
+                              type="number"
+                              min={5}
+                              max={360}
+                              value={newDurasi}
+                              onChange={(e) => setNewDurasi(Number(e.target.value))}
+                              className={fieldCls(false)}
+                            />
+                          </label>
+                          <label className="block text-xs font-bold">
+                            Nilai KKM
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={newKkm}
+                              onChange={(e) => setNewKkm(Number(e.target.value))}
+                              className={fieldCls(false)}
+                            />
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2 self-end pb-2.5 text-xs font-bold">
+                            <input
+                              type="checkbox"
+                              checked={newPublished}
+                              onChange={(e) => setNewPublished(e.target.checked)}
+                            />
+                            Langsung publikasikan ke siswa
+                          </label>
+                        </div>
+
+                        {/* Multi-class target selection */}
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold">
+                              Kelas Target ({selectedKelasIds.length} dipilih — bisa pilih lebih dari 1 kelas sekaligus)
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => selectOnlyFinalGrades(setSelectedKelasIds)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+                              >
+                                <GraduationCap size={12} aria-hidden="true" />
+                                Pilih Kelas Akhir (6/9/12)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedKelasIds(kelasList.map((k) => k.id))}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-bold text-slate-700 cursor-pointer"
+                              >
+                                Semua Kelas
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedKelasIds([])}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-bold text-slate-500 cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid max-h-40 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-3 sm:grid-cols-3">
+                            {kelasList.map((k) => {
+                              const checked = selectedKelasIds.includes(k.id);
+                              const isFinal = isFinalGradeClass(k.nama);
+                              return (
+                                <label
+                                  key={k.id}
+                                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                                    checked
+                                      ? "border-sky-500 bg-sky-50 font-bold text-sky-950"
+                                      : "border-slate-200 text-slate-700"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleClassSelection(k.id, selectedKelasIds, setSelectedKelasIds)}
+                                  />
+                                  <span className="truncate">{k.nama}</span>
+                                  {isFinal && (
+                                    <span className="ml-auto shrink-0 text-[10px] font-semibold text-indigo-700">
+                                      Akhir
+                                    </span>
+                                  )}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setTargetSettingsOpen(false)}
+                      className="master-primary px-5 py-2 text-xs"
+                    >
+                      Selesai &amp; Terapkan
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body,
+            )}
 
           {/* Step 3: Upload File or Paste Text */}
           <div className="space-y-3 border-t border-slate-200/70 pt-4">

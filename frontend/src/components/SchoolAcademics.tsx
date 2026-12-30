@@ -102,6 +102,7 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
   const [scheduleDayFilter, setScheduleDayFilter] = useState("");
   const [scheduleClassFilter, setScheduleClassFilter] = useState("");
   const [scheduleYearFilter, setScheduleYearFilter] = useState("");
+  const [selectedScheduleIds, setSelectedScheduleIds] = useState<string[]>([]);
   const [scheduleId, setScheduleId] = useState<string | null>(null);
   const [schedule, setSchedule] = useState({ tahunAjaranId: "", kelasId: "", mapelId: "", guruId: "", hari: "1", jamMulai: "", jamSelesai: "" });
 
@@ -417,6 +418,71 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
   }, [data, scheduleSearch, scheduleDayFilter, scheduleClassFilter, scheduleYearFilter]);
 
   const hasScheduleFilter = Boolean(scheduleSearch.trim() || scheduleDayFilter || scheduleClassFilter || scheduleYearFilter);
+  const selectedScheduleSet = useMemo(() => new Set(selectedScheduleIds), [selectedScheduleIds]);
+  const allVisibleSchedulesSelected =
+    filteredSchedules.length > 0 && filteredSchedules.every((item) => selectedScheduleSet.has(item.id));
+
+  function toggleScheduleSelection(id: string) {
+    setSelectedScheduleIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleAllVisibleSchedules() {
+    if (allVisibleSchedulesSelected) {
+      const visibleIds = new Set(filteredSchedules.map((item) => item.id));
+      setSelectedScheduleIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+    } else {
+      setSelectedScheduleIds((prev) => {
+        const next = new Set(prev);
+        for (const item of filteredSchedules) next.add(item.id);
+        return Array.from(next);
+      });
+    }
+  }
+
+  async function bulkDeleteSelectedSchedules() {
+    if (busy || selectedScheduleIds.length === 0) return;
+    if (!(await confirm(`Hapus ${selectedScheduleIds.length} jadwal pelajaran yang dipilih?`))) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const res = (await request("/jadwal/bulk-delete", "POST", { ids: selectedScheduleIds })) as { message?: string };
+      setSelectedScheduleIds([]);
+      setMessage(res.message || "Jadwal terpilih berhasil dihapus.");
+      invalidateCache(["/api/sekolah/akademik"]);
+      setVersion((v) => v + 1);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Jadwal terpilih belum dapat dihapus.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetSchedules() {
+    if (busy || !data || filteredSchedules.length === 0) return;
+    const isFiltered = hasScheduleFilter;
+    const promptMsg = isFiltered
+      ? `Reset (hapus) ${filteredSchedules.length} jadwal yang sesuai filter saat ini?`
+      : `Reset (hapus) semua ${data.jadwal.length} jadwal pelajaran lembaga ini? Anda dapat membuatnya ulang dengan Generate Otomatis kapan saja.`;
+    if (!(await confirm(promptMsg))) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const payload = isFiltered
+        ? { ids: filteredSchedules.map((item) => item.id) }
+        : { resetAll: true };
+      const res = (await request("/jadwal/bulk-delete", "POST", payload)) as { message?: string };
+      setSelectedScheduleIds([]);
+      setMessage(res.message || "Jadwal pelajaran berhasil direset.");
+      invalidateCache(["/api/sekolah/akademik"]);
+      setVersion((v) => v + 1);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Jadwal pelajaran belum dapat direset.");
+    } finally {
+      setBusy(false);
+    }
+  }
   return <div className="mt-4 space-y-6">
     {mode === "akademik" && <p className="text-sm text-slate-600">Tahun ajaran dianggap aktif berdasarkan tanggal Jakarta, termasuk hari mulai dan selesai. Beberapa periode dapat aktif bersamaan; periksa tanggal dengan teliti.</p>}
     {error && !(mode === "mapel" && subjectOpen) && !academicModal && <p role="alert" className="text-sm text-rose-700">{error}</p>}
@@ -987,23 +1053,59 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
               </select>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span>
-                Menampilkan <strong className="text-slate-900">{filteredSchedules.length}</strong> dari <strong className="text-slate-900">{data.jadwal.length}</strong> jadwal
-              </span>
-              {hasScheduleFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScheduleSearch("");
-                    setScheduleDayFilter("");
-                    setScheduleClassFilter("");
-                    setScheduleYearFilter("");
-                  }}
-                  className="font-bold text-indigo-700 underline cursor-pointer"
-                >
-                  Reset filter
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  Menampilkan <strong className="text-slate-900">{filteredSchedules.length}</strong> dari <strong className="text-slate-900">{data.jadwal.length}</strong> jadwal
+                </span>
+                {hasScheduleFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduleSearch("");
+                      setScheduleDayFilter("");
+                      setScheduleClassFilter("");
+                      setScheduleYearFilter("");
+                    }}
+                    className="font-bold text-indigo-700 underline cursor-pointer"
+                  >
+                    Reset filter
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedScheduleIds.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void bulkDeleteSelectedSchedules()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-600 px-2.5 py-1 text-xs font-extrabold text-white shadow-2xs hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      Hapus Terpilih ({selectedScheduleIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setSelectedScheduleIds([])}
+                      className="font-bold text-slate-600 underline cursor-pointer"
+                    >
+                      Batal pilih
+                    </button>
+                  </>
+                )}
+                {filteredSchedules.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void resetSchedules()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    {hasScheduleFilter ? `Reset Hasil Filter (${filteredSchedules.length})` : "Reset Jadwal"}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1014,9 +1116,19 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
                 Tidak ada jadwal yang cocok dengan filter terpilih.
               </p>
             ) : (
-              <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
+              <table className="w-full min-w-[50rem] border-collapse text-left text-sm">
                 <thead className="border-b border-slate-200 bg-[#f8fafc] text-[11px] font-bold uppercase tracking-wider text-slate-600">
                   <tr>
+                    <th className="w-10 px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua jadwal yang tampil"
+                        checked={allVisibleSchedulesSelected}
+                        onChange={toggleAllVisibleSchedules}
+                        disabled={busy}
+                        className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600"
+                      />
+                    </th>
                     <th className="whitespace-nowrap px-3 py-2.5">Hari</th>
                     <th className="whitespace-nowrap px-3 py-2.5">Jam</th>
                     <th className="px-3 py-2.5">Mata Pelajaran</th>
@@ -1027,8 +1139,20 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/75 text-slate-800">
-                  {filteredSchedules.map((item) => (
-                    <tr key={item.id} className="transition hover:bg-slate-50/90">
+                  {filteredSchedules.map((item) => {
+                    const checked = selectedScheduleSet.has(item.id);
+                    return (
+                    <tr key={item.id} className={`transition hover:bg-slate-50/90 ${checked ? "bg-indigo-50/50" : ""}`}>
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih jadwal ${name(data.mapel, item.mapelId)}`}
+                          checked={checked}
+                          onChange={() => toggleScheduleSelection(item.id)}
+                          disabled={busy}
+                          className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600"
+                        />
+                      </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
                         <span className="inline-flex rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">
                           {days[item.hari] ?? `Hari ${item.hari}`}
@@ -1083,7 +1207,8 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}

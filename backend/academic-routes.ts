@@ -577,6 +577,54 @@ export function academicRoutes(schoolForRequest: (req: Request) => Promise<strin
     }
   });
 
+  router.post("/jadwal/bulk-delete", async (req, res) => {
+    try {
+      const sekolahId: string = res.locals.sekolahId;
+      const resetAll = req.body?.resetAll === true;
+      if (resetAll) {
+        const tahunAjaranId = typeof req.body?.tahunAjaranId === "string" && req.body.tahunAjaranId.trim() ? req.body.tahunAjaranId.trim() : undefined;
+        const kelasId = typeof req.body?.kelasId === "string" && req.body.kelasId.trim() ? req.body.kelasId.trim() : undefined;
+        const result = await prisma.jadwalPelajaran.deleteMany({
+          where: {
+            sekolahId,
+            ...(tahunAjaranId ? { tahunAjaranId } : {}),
+            ...(kelasId ? { kelasId } : {}),
+          },
+        });
+        return res.json({
+          deletedCount: result.count,
+          message: result.count > 0 ? `${result.count} jadwal pelajaran berhasil direset.` : "Tidak ada jadwal pelajaran untuk direset.",
+        });
+      }
+
+      const rawIds = req.body?.ids;
+      if (!Array.isArray(rawIds)) {
+        return res.status(400).json({ error: "Pilih minimal satu jadwal pelajaran untuk dihapus." });
+      }
+      const ids = Array.from(
+        new Set(
+          rawIds
+            .filter((id): id is string => typeof id === "string")
+            .map((id) => id.trim())
+            .filter((id) => id.length > 0 && id.length <= 128),
+        ),
+      );
+      if (ids.length === 0 || ids.length > 2000) {
+        return res.status(400).json({ error: "Jumlah jadwal yang dipilih tidak valid (1–2000)." });
+      }
+      const result = await prisma.jadwalPelajaran.deleteMany({
+        where: { sekolahId, id: { in: ids } },
+      });
+      return res.json({
+        deletedCount: result.count,
+        message: `${result.count} jadwal pelajaran terpilih berhasil dihapus.`,
+      });
+    } catch (error) {
+      console.error("Gagal menghapus jadwal massal:", error);
+      return res.status(503).json({ error: "Jadwal pelajaran belum dapat dihapus secara massal." });
+    }
+  });
+
   router.delete("/jadwal/:id", async (req, res) => {
     try {
       const result = await prisma.jadwalPelajaran.deleteMany({ where: { id: req.params.id, sekolahId: res.locals.sekolahId } });

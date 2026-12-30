@@ -186,9 +186,11 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
 
   function openAutoGenerateModal() {
     setError("");
+    const allClassIds = (data?.kelas ?? []).map((k) => k.id);
     setAutoGen((prev) => ({
       ...prev,
       tahunAjaranId: prev.tahunAjaranId || data?.tahun[0]?.id || "",
+      kelasIds: prev.kelasIds.length > 0 ? prev.kelasIds : allClassIds,
       hariList: prev.hariList.length > 0 ? prev.hariList : [6, 7],
     }));
     setAcademicModal("auto-jadwal");
@@ -216,6 +218,10 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
     event.preventDefault();
     if (autoGen.hariList.length === 0) {
       setError("Centang minimal 1 hari KBM terlebih dahulu (mis. Sabtu & Minggu).");
+      return;
+    }
+    if (autoGen.kelasIds.length === 0) {
+      setError("Pilih minimal 1 kelas/rombel terlebih dahulu (atau klik Pilih Semua Kelas).");
       return;
     }
     const dayLabels = autoGen.hariList.map((d) => days[d]).join(", ");
@@ -865,22 +871,33 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
 
                 {/* Target Kelas */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-800">
                     <span>
                       Target Kelas / Rombel{" "}
                       <span className="font-normal text-slate-500">
-                        ({autoGen.kelasIds.length === 0 ? `Semua ${data.kelas.length} kelas` : `${autoGen.kelasIds.length} kelas dipilih`})
+                        ({autoGen.kelasIds.length} dari {data.kelas.length} kelas dipilih)
                       </span>
                     </span>
-                    {autoGen.kelasIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setAutoGen((p) => ({ ...p, kelasIds: [] }))}
-                        className="text-[11px] font-bold text-indigo-700 underline cursor-pointer"
-                      >
-                        Pilih Semua Kelas
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2.5">
+                      {autoGen.kelasIds.length < data.kelas.length && (
+                        <button
+                          type="button"
+                          onClick={() => setAutoGen((p) => ({ ...p, kelasIds: data.kelas.map((k) => k.id) }))}
+                          className="text-[11px] font-bold text-indigo-700 underline cursor-pointer"
+                        >
+                          Pilih Semua Kelas
+                        </button>
+                      )}
+                      {autoGen.kelasIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setAutoGen((p) => ({ ...p, kelasIds: [] }))}
+                          className="text-[11px] font-bold text-slate-500 underline hover:text-rose-700 cursor-pointer"
+                        >
+                          Kosongkan
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2">
                     {data.kelas.map((k) => {
@@ -982,7 +999,7 @@ export function SchoolAcademics({ mode }: { mode: "mapel" | "akademik" }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={busy || !autoGen.tahunAjaranId || autoGen.hariList.length === 0}
+                  disabled={busy || !autoGen.tahunAjaranId || autoGen.hariList.length === 0 || autoGen.kelasIds.length === 0}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-50 cursor-pointer"
                 >
                   <Sparkles size={14} />

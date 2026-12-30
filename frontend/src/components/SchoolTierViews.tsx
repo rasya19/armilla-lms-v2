@@ -1264,7 +1264,7 @@ export function SchoolThemeIdentityView({
                     Batal
                   </button>
                   <button type="submit" disabled={formBusy} className="master-primary px-5 py-2.5 disabled:opacity-50">
-                    {formBusy ? "Menyimpan..." : "Simpan Identitas Portal"}
+                    {formBusy ? "Menyimpan..." : "Simpan"}
                   </button>
                 </>
               ) : (
@@ -1277,7 +1277,7 @@ export function SchoolThemeIdentityView({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-5 py-2.5 text-sm font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
                 >
                   <Pencil size={14} aria-hidden="true" />
-                  Edit Identitas Portal
+                  Edit
                 </button>
               )}
             </div>
@@ -1719,7 +1719,7 @@ export function SchoolThemeIdentityView({
                     Batal
                   </button>
                   <button type="submit" disabled={kopBusy} className="master-primary px-5 py-2.5 disabled:opacity-50">
-                    {kopBusy ? "Menyimpan Kop Surat..." : "Simpan Kop Surat & Logo Lembaga"}
+                    {kopBusy ? "Menyimpan..." : "Simpan"}
                   </button>
                 </>
               ) : (
@@ -1732,7 +1732,7 @@ export function SchoolThemeIdentityView({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-5 py-2.5 text-sm font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
                 >
                   <Pencil size={14} aria-hidden="true" />
-                  Edit Kop Surat &amp; Profil Lembaga
+                  Edit
                 </button>
               )}
             </div>

@@ -682,7 +682,7 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
                     onClick={() => void handleSaveConfig()}
                     className="master-primary px-5 py-2.5 text-xs disabled:opacity-50"
                   >
-                    {busy === "save" ? "Menyimpan Pengaturan..." : "Simpan Pengaturan Kurikulum"}
+                    {busy === "save" ? "Menyimpan..." : "Simpan"}
                   </button>
                 </>
               ) : (
@@ -695,7 +695,7 @@ export function SchoolCurriculumSettingsCard({ isDark, onSuccess, onError }: Pro
                   className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-5 py-2.5 text-xs font-extrabold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
                 >
                   <Pencil size={13} aria-hidden="true" />
-                  Edit Pengaturan Kurikulum
+                  Edit
                 </button>
               )}
             </div>

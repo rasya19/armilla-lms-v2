@@ -200,6 +200,22 @@ export function getAuthCache<T extends { updatedAt?: number }>(scope: AuthCacheS
   }
 }
 
+export function clearOfflineApiCaches(): void {
+  if (typeof window === "undefined" || !("caches" in window)) return;
+  void window.caches
+    .keys()
+    .then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key.startsWith("siput-api-"))
+          .map((key) => window.caches.delete(key)),
+      ),
+    )
+    .catch(() => {
+      // Ignore CacheStorage errors
+    });
+}
+
 export function clearAuthCache(scope: AuthCacheScope): void {
   if (typeof window === "undefined") return;
   try {
@@ -207,4 +223,5 @@ export function clearAuthCache(scope: AuthCacheScope): void {
   } catch {
     // Ignore localStorage errors
   }
+  clearOfflineApiCaches();
 }

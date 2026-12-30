@@ -609,7 +609,7 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
       if (siswaId) {
         const student = await prisma.siswa.findFirst({ where: { id: siswaId, sekolahId }, select: { id: true, akun: { select: { id: true } } } });
         if (!student) return res.status(404).json({ error: "Data warga belajar tidak ditemukan." });
-        await prisma.siswa.update({ where: { id: siswaId }, data: { status: "Alumni", kelasId: null } });
+        await prisma.siswa.updateMany({ where: { id: siswaId, sekolahId }, data: { status: "Alumni", kelasId: null } });
         if (student.akun?.id) {
           await prisma.sesiAkun.updateMany({ where: { akunId: student.akun.id, revokedAt: null }, data: { revokedAt: new Date() } });
         }
@@ -700,13 +700,13 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
         }
 
         if (linkedStudent) {
-          await tx.siswa.update({
-            where: { id: linkedStudent.id },
+          await tx.siswa.updateMany({
+            where: { id: linkedStudent.id, sekolahId },
             data: { status: "Aktif" },
           });
         }
 
-        await tx.alumniTracer.delete({ where: { id: existing.id } });
+        await tx.alumniTracer.deleteMany({ where: { id: existing.id, sekolahId } });
         return linkedStudent;
       });
 
@@ -747,7 +747,7 @@ export function tahap2ProRoutes(getSchoolSession: SchoolContextResolver) {
             data: { status: "Nonaktif" },
           });
         }
-        await tx.alumniTracer.delete({ where: { id: existing.id } });
+        await tx.alumniTracer.deleteMany({ where: { id: existing.id, sekolahId } });
       });
 
       return res.json({ message: `Data alumni ${existing.nama} dihapus permanen dari daftar alumni.` });

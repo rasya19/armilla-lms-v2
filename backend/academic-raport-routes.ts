@@ -1713,7 +1713,7 @@ export function tahap2AcademicRoutes(getSchoolSession: SchoolContextResolver) {
       if (biodata.pasFotoUrl) siswaUpdate.urlFotoIjazah = biodata.pasFotoUrl;
 
       if (Object.keys(siswaUpdate).length > 0) {
-        await prisma.siswa.update({ where: { id: siswaId }, data: siswaUpdate }).catch(() => null);
+        await prisma.siswa.updateMany({ where: { id: siswaId, sekolahId }, data: siswaUpdate }).catch(() => null);
       }
 
       return res.json({

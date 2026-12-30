@@ -767,7 +767,7 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
               Pilih Paket Tahunan (12 Bulan)
             </h2>
             <p className={`mt-1 text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
-              Pembayaran melalui Duitku mendukung QRIS, Virtual Account bank nasional, dan E-Wallet dengan pembaruan paket otomatis.
+              Pembayaran mendukung QRIS Dinamis (semua M-Banking &amp; E-Wallet) maupun transfer rekening resmi lembaga.
             </p>
           </div>
         </div>
@@ -810,20 +810,9 @@ export function SchoolSubscriptionView({ onRefreshPlan }: { onRefreshPlan?: () =
                 <p className={`mt-2 text-xl font-black ${isDark ? "text-indigo-200" : "text-indigo-800"}`}>
                   {plan.annualPriceLabel}
                 </p>
-                <p className={`text-[11px] ${isDark ? "text-slate-300" : "text-slate-500"}`}>
+                <p className={`mt-0.5 text-[11px] ${isDark ? "text-slate-300" : "text-slate-500"}`}>
                   {plan.price} {plan.period} · {plan.badge}
                 </p>
-                <ul className="mt-3 space-y-1.5">
-                  {plan.features.map((feat) => (
-                    <li
-                      key={feat}
-                      className={`flex items-start gap-2 text-xs ${isDark ? "text-slate-200" : "text-slate-700"}`}
-                    >
-                      <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
               </button>
             );
           })}

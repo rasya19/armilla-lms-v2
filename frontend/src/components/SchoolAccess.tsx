@@ -140,8 +140,6 @@ import { ModuleBankView } from "./ModuleBankView";
 import { SchoolOnboardingChecklist } from "./SchoolOnboardingChecklist";
 import { SchoolSubscriptionView } from "./SchoolSubscriptionView";
 
-const DEVELOPER_EMAIL = "ismantoj88@gmail.com";
-
 type SchoolModuleId =
   | "modul-kesetaraan"
   | "akreditasi-snp"
@@ -1046,12 +1044,7 @@ export function SchoolHome() {
   const [cachedTheme, setCachedTheme] = useState<ThemeKey | undefined>(() =>
     initialAuth?.themeKey && isThemeKey(initialAuth.themeKey) ? initialAuth.themeKey : undefined,
   );
-  const [isDeveloper, setIsDeveloper] = useState(() =>
-    Boolean(
-      initialAuth?.isDeveloper === true ||
-        (typeof initialAuth?.email === "string" && initialAuth.email.trim().toLowerCase() === DEVELOPER_EMAIL),
-    ),
-  );
+  const [isDeveloper, setIsDeveloper] = useState(() => Boolean(initialAuth?.isDeveloper === true));
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>("dev");
   const [sandboxRole, setSandboxRole] = useState<SandboxRole>("ADMIN");
   const [samples, setSamples] = useState<SandboxSamples | null>(null);
@@ -1147,9 +1140,7 @@ export function SchoolHome() {
         (typeof data.rawPlan === "string" ? data.rawPlan : null);
       const resolvedPlan = resolvePlanSlug(rawOrNormalized);
       const resolvedExpiresAt = typeof data.expiresAt === "string" ? data.expiresAt : null;
-      const devFlag =
-        data.isDeveloper === true ||
-        (typeof data.email === "string" && data.email.trim().toLowerCase() === DEVELOPER_EMAIL);
+      const devFlag = data.isDeveloper === true;
       const themeKeyValue = typeof data.themeKey === "string" ? data.themeKey : undefined;
 
       setSchool(resolvedSchoolName);

@@ -534,6 +534,18 @@ app.post("/api/public/ppdb/ocr-kk", express.json({ limit: "6mb" }), async (req, 
     res.setHeader("Retry-After", String(memLimit.retryAfter));
     return res.status(429).json({ error: "Terlalu banyak permintaan Scan KK. Coba lagi beberapa menit lagi." });
   }
+  if (production && process.env.VERCEL) {
+    try {
+      const dbLimit = await limitProductionPpdb(clientIp);
+      if (!dbLimit.allowed) {
+        res.setHeader("Retry-After", String(dbLimit.retryAfter));
+        return res.status(429).json({ error: "Terlalu banyak permintaan Scan KK. Coba lagi beberapa menit lagi." });
+      }
+    } catch (error) {
+      console.error("Pembatas OCR KK tidak tersedia:", error instanceof Error ? error.name : "UnknownError");
+      return res.status(503).json({ error: "Perlindungan Scan KK sementara tidak tersedia." });
+    }
+  }
   const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64 : "";
   const mimeType = typeof req.body?.mimeType === "string" && req.body.mimeType.trim() ? req.body.mimeType.trim() : "image/jpeg";
   if (!imageBase64) {

@@ -231,8 +231,8 @@ export function BiodataPrint({
     <div className="space-y-4">
       <style>{`
         @page {
-          size: 215mm 330mm !important;
-          margin: 10mm 14mm !important;
+          size: 215mm 330mm;
+          margin: 8mm 12mm;
         }
         @media print {
           html, body {
@@ -276,6 +276,10 @@ export function BiodataPrint({
           }
           #biodata-print-view .biodata-kop-surat {
             display: block !important;
+            margin-bottom: 6px !important;
+          }
+          #biodata-print-view .biodata-doc-title {
+            margin-bottom: 6px !important;
           }
           #biodata-print-view {
             position: fixed !important;
@@ -283,9 +287,10 @@ export function BiodataPrint({
             left: 0 !important;
             right: 0 !important;
             width: 100% !important;
-            max-width: 187mm !important;
-            min-height: 298mm !important;
-            max-height: 308mm !important;
+            max-width: 191mm !important;
+            min-height: auto !important;
+            max-height: none !important;
+            height: auto !important;
             margin: 0 auto !important;
             padding: 0 !important;
             border: none !important;
@@ -294,30 +299,44 @@ export function BiodataPrint({
             background: #ffffff !important;
             display: flex !important;
             flex-direction: column !important;
-            justify-content: space-between !important;
+            justify-content: flex-start !important;
             overflow: visible !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
           #biodata-print-view table.biodata-print-table {
-            font-size: 10pt !important;
-            line-height: 1.5 !important;
+            font-size: 9pt !important;
+            line-height: 1.28 !important;
           }
           #biodata-print-view table.biodata-print-table td {
-            padding: 6.5px 8px !important;
+            padding: 3px 6px !important;
           }
           #biodata-print-view table.biodata-print-table th {
-            padding: 7px 8px !important;
+            padding: 3.5px 6px !important;
+            font-size: 8.5pt !important;
+          }
+          #biodata-print-view .biodata-footer-section {
+            margin-top: 8px !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
           #biodata-print-view .biodata-photo-box {
-            width: 3cm !important;
-            height: 4cm !important;
+            width: 30mm !important;
+            height: 40mm !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
           #biodata-print-view .biodata-sign-block {
-            width: 6.5cm !important;
+            width: 65mm !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
           #biodata-print-view .biodata-sign-space {
-            height: 1.6cm !important;
+            height: 14mm !important;
+          }
+          #biodata-print-view .biodata-print-footer-bar {
+            margin-top: 6px !important;
+            padding-top: 4px !important;
           }
         }
       `}</style>
@@ -407,7 +426,7 @@ export function BiodataPrint({
             )}
 
             {/* 4. JUDUL DOKUMEN */}
-            <div className="mb-4 text-center">
+            <div className="biodata-doc-title mb-4 text-center">
               <h2 className="text-sm font-black uppercase tracking-[0.06em] text-slate-950">
                 LEMBAR BIODATA WARGA BELAJAR
               </h2>
@@ -576,7 +595,7 @@ export function BiodataPrint({
           </div>
 
           {/* 6. FOOTER TANDA TANGAN, FOTO 3x4 & GARIS DASAR A4 */}
-          <div className="mt-4">
+          <div className="biodata-footer-section mt-4">
             <div className="flex items-end justify-between gap-6">
               {/* Kiri: Pas Foto 3cm x 4cm */}
               <div className="flex flex-col items-center">
@@ -624,7 +643,7 @@ export function BiodataPrint({
             </div>
 
             {/* Pinned footer bar */}
-            <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-1.5 text-[9px] text-slate-400">
+            <div className="biodata-print-footer-bar mt-4 flex items-center justify-between border-t border-slate-200 pt-1.5 text-[9px] text-slate-400">
               <span>{schoolName} • Lembar Biodata Warga Belajar</span>
               <span>*) Coret yang tidak perlu • Dicetak melalui SIPUT PKBM</span>
             </div>
